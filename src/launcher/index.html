@@ -1,0 +1,32 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'">
+<title>BC Client</title>
+<link rel="stylesheet" href="launcher.css">
+</head>
+<body>
+<nav id="side">
+  <div class="brand"><span class="mark">BC</span><div><b>BC Client</b><small id="ver"></small></div></div>
+  <button data-tab="accounts" class="on">Accounts</button>
+  <button data-tab="addons">Add-ons</button>
+  <button data-tab="health">Health</button>
+  <button data-tab="update">Update check <span id="upd-dot" class="dot" hidden></span></button>
+  <button data-tab="report">Bug report</button>
+  <button data-tab="settings">Settings</button>
+  <div class="foot" id="game-line"></div>
+</nav>
+<main>
+  <section id="tab-accounts" class="tab on"></section>
+  <section id="tab-addons" class="tab"></section>
+  <section id="tab-health" class="tab"></section>
+  <section id="tab-update" class="tab"></section>
+  <section id="tab-report" class="tab"></section>
+  <section id="tab-settings" class="tab"></section>
+</main>
+<div id="modal" hidden><div class="box" id="modal-box"></div></div>
+<div id="toast" hidden></div>
+<script src="launcher.js"></script>
+</body>
+</html>

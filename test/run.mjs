@@ -1,0 +1,148 @@
+// npm test: the pieces that don't need a window (userscript headers, @match, the update check's reading of the game's
+// code, versions, the report's hiding, the add-on manager's storage). npm run smoke tries the whole client for real.
+import { createRequire } from "node:module";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+const require = createRequire(import.meta.url);
+const US = require("../src/main/userscript.js");
+const H = require("../src/main/hosts.js");
+const C = require("../src/main/compat.js");
+const R = require("../src/main/report.js");
+const { createAddons, newer } = require("../src/main/addons.js");
+const { createAccounts } = require("../src/main/accounts.js");
+const { attribute } = require("../src/main/logbook.js");
+const store = require("../src/main/store.js");
+
+let pass = 0, fail = 0;
+const ok = (c, name, extra) => { if (c) pass++; else { fail++; console.log("  ✗ " + name + (extra !== undefined ? "  " + JSON.stringify(extra) : "")); } };
+
+// ── userscript headers and @match ────────────────────────────────
+const farm = fs.readFileSync(new URL("./fixtures/smoke.user.js", import.meta.url), "utf8");
+const meta = US.parseHeader(farm);
+ok(meta && meta.name === "BC Client smoke test" && meta.version === "1.0.0" && meta.runAt === "document-end", "header: name, version, run-at", meta);
+ok(meta.grant.includes("GM_xmlhttpRequest") && meta.match.length === 2, "header: grants and matches");
+ok(US.parseHeader("console.log(1)") === null, "no header: not a userscript");
+const game = "https://www.bondageprojects.elementfx.com/R135/BondageClub/";
+ok(US.appliesTo(meta, game), "@match *://*.bondageprojects.elementfx.com/* takes the game");
+ok(!US.appliesTo(meta, "https://example.com/R135/BondageClub/"), "...and not another site");
+ok(US.matchPattern("*://bondageprojects.elementfx.com/*")("https://bondageprojects.elementfx.com/R135/BondageClub/"), "@match without www");
+ok(!US.matchPattern("*://*.bondage-europe.com/*")("https://evilbondage-europe.com/"), "@match *. doesn't take a look-alike");
+ok(US.appliesTo({ ...meta, exclude: ["*R134*"] }, game) && !US.appliesTo({ ...meta, exclude: ["*R135*"] }, game), "@exclude");
+ok(US.appliesTo({ match: [], include: ["/bondage/i"], exclude: [] }, game), "@include as a regular expression");
+ok(US.appliesTo({ match: [], include: [], exclude: [] }, game), "no @match at all: everywhere");
+const wrapped = US.wrap({ id: "x", name: "X" }, "GM_setValue('a', 1);", "0.1.0", "tok123");
+ok(/__t = "tok123"/.test(wrapped) && /sourceURL=bc-client\/addons\/x\.user\.js/.test(wrapped) && /GM_setValue\('a', 1\);/.test(wrapped), "the wrapper carries the key and names the file");
+ok(!/tok123/.test(US.scriptTag({ id: "y", name: "Y" }, "https://a.example/y.js")), "a plain script gets no key");
+ok(/s\.src = "https:\/\/a\.example\/y\.js"/.test(US.scriptTag({ id: "y", name: "Y" }, "https://a.example/y.js")), "a plain script goes in as a script tag");
+
+// ── the game's sites and versions ────────────────────────────────
+ok(H.isGameHost(game) && H.isGameHost("https://bondage-europe.com/R135/BondageClub/") && !H.isGameHost("https://bondageprojects.elementfx.com.evil.com/"), "game hosts");
+ok(H.versionNumber("R135") === 135 && H.versionNumber("r136a") === 136 && H.versionNumber("x") === 0, "version numbers");
+const up = new Set([134, 135]);
+const fake = async (u) => ({ ok: up.has(Number((/R(\d+)/.exec(u) || [])[1])) });
+ok(await H.findNewestVersion(fake, "elementfx", "R134") === "R135", "the newest the site has");
+up.add(137);   // a gap (R136 gone): still finds R137
+ok(await H.findNewestVersion(fake, "elementfx", "R135") === "R137", "...even across a gap");
+ok(newer("1.10.2", "1.9.9") && !newer("1.9.9", "1.10.2") && newer("0.124.2", "0.124.1") && !newer("1.0", "1.0.0"), "add-on versions compare");
+
+// ── the update check's reading of the game's code ─────────────────
+const src = [
+  "var X = 1;",
+  "function A(a, b = 2) {",
+  "\tif (a) {",
+  "\t\treturn b;",
+  "\t}",
+  "}",
+  "",
+  "async function B({ x, y }, z) {",
+  "\treturn 1;",
+  "}",
+  "function One() { return 1; }",
+  "const Arrow = (q) => {",
+  "\treturn q;",
+  "};",
+  "function Multi(",
+  "\tfirst,",
+  "\tsecond",
+  ") {",
+  "\treturn first;",
+  "}",
+].join("\n");
+const f = C.functionsOf(src, "Scripts/T.js");
+ok([...f.keys()].join() === "A,B,One,Arrow,Multi", "every function found, nested braces and all", [...f.keys()]);
+ok(f.get("A").args === "a, b = 2" && f.get("A").lines === 5, "parameters and length", f.get("A"));
+ok(f.get("Multi").args === "first, second", "parameters over several lines", f.get("Multi").args);
+ok(f.get("One").lines === 1, "a one-line function");
+ok(C.paramCount("{ SetPose, AllowActivePose, }") === 1 && C.paramCount("a, b = [1, 2], c,") === 3 && C.paramCount("") === 0, "parameter counting");
+const f2 = C.functionsOf(src.replace("return b;", "return b + 1;").replace("function One() { return 1; }", "").replace("(q)", "(q, r)"), "Scripts/T.js");
+const d = C.diff({ ver: "R1", fns: Object.fromEntries(f) }, { ver: "R2", fns: { ...Object.fromEntries(f2), New: { h: "1", args: "" } } });
+ok(d.changed.map((c) => c.name).join() === "A,Arrow" && d.removed.join() === "One" && d.added.join() === "New", "what changed, what's new, what's gone", d);
+ok(d.changed.find((c) => c.name === "Arrow").argsChanged && !d.changed.find((c) => c.name === "A").argsChanged, "a new parameter is a signature change; a new body isn't");
+ok(C.scriptsOf('<script src="Scripts/lib/x.js"></script><script src="Scripts/A.js"></script><script async src="Screens/B/B.js"></script><script src="https://cdn/x.js"></script>').join() === "Scripts/A.js,Screens/B/B.js", "the game's own scripts from its page, not its libraries");
+const rep = C.report({ d, hooks: [{ name: "A", hookedBy: ["M1"], patchedBy: [] }, { name: "Arrow", hookedBy: [], patchedBy: ["M2"] }, { name: "One", hookedBy: ["M3"], patchedBy: [] }, { name: "B", hookedBy: ["M4"], patchedBy: [], replaced: true }],
+  mods: [{ name: "M1" }, { name: "M2" }, { name: "M3" }, { name: "M4" }, { name: "M5" }], warnings: ["ModSDK: Patching Arrow: Patch q not applied", "ModSDK: Patching Zed: Patch z not applied"],
+  code: [{ id: "c", name: "Code add-on", code: "if (window.One) One();" }] });
+const v = Object.fromEntries(rep.mods.map((m) => [m.mod, m.verdict]));
+ok(v.M2 === "likely broken" && v.M3 === "likely broken" && v.M1 === "probably fine" && v.M5 === "untouched", "verdicts", v);
+ok(rep.mods[0].verdict === "likely broken" && rep.mods[rep.mods.length - 1].verdict === "untouched", "worst first");
+ok(rep.orphanPatches.join() === "Zed" && rep.codeHits.length === 0, "a patch nobody owns; short names aren't hunted for in code", rep.codeHits);
+ok(rep.mods.find((m) => m.mod === "M4").replaced.join() === "B", "a function swapped out behind the SDK");
+ok(/likely broken/.test(C.reportText(rep)), "as text");
+ok(!C.breaking("Text, X, Y, Color, BackColor", "Text, X, Y, Color, BackColor, canvas = MainCanvas"), "a new last parameter with a default breaks nobody (DrawText, R135)");
+ok(C.breaking("C, Group, ItemAsset, NewColor=null, DifficultyFactor=null, ItemMemberNumber=null", "C, group, asset, color=null, difficultyFactor=null"), "one taken away does (CharacterAppearanceSetItem, R135)");
+ok(C.breaking("", "C"), "and so does a new one that has to be given");
+const em = C.functionsOf("function E(data) {\n}\nfunction F() {\n\t// gone: see G\n}\nfunction G() {\n\treturn 1;\n}\nfunction H(data) {}\nfunction I(a = {}) {\n\ta.x = 1;\n}", "T.js");
+ok(em.get("E").empty && em.get("F").empty && em.get("H").empty && !em.get("G").empty && !em.get("I").empty, "an emptied function is spotted (a default {} isn't a body)", Object.fromEntries([...em].map(([k, v]) => [k, v.empty])));
+const de = C.diff({ ver: "a", fns: { E: { h: "1", args: "data", empty: false } } }, { ver: "b", fns: { E: { h: "2", args: "data", empty: true } } });
+const re = C.report({ d: de, hooks: [{ name: "E", hookedBy: ["M"], patchedBy: [] }], mods: [{ name: "M" }] });
+ok(re.mods[0].verdict === "check it" && re.emptied.join() === "E" && /never runs/.test(C.reportText(re)), "hooking a function the game emptied: check it");
+
+// ── the report hides names and numbers ───────────────────────────
+const text = R.build({ client: { version: "0.1.0" }, system: { electron: "45", chrome: "140", os: "Windows" }, status: { ver: "R135", screen: "ChatRoom", room: "B&B Farm" },
+  injected: [{ name: "LSCG", version: "1.0" }], errors: [{ at: Date.now(), level: "error", msg: "Laynie (221397) broke at 12345", who: "LSCG", n: 3 }], hide: true, names: ["Laynie"] });
+ok(!/221397|Laynie/.test(text) && /Player \(#1\)/.test(text) && /x3/.test(text) && /R135/.test(text), "a report hides names and numbers", text.slice(0, 300));
+ok(!/B&B Farm/.test(text), "a report never names the room");
+
+// ── where a console line came from ───────────────────────────────
+const ads = [{ id: "farm", name: "Farm", url: "https://raw.githubusercontent.com/x/y/main/a.user.js" }, { id: "lscg", name: "LSCG", url: "https://littlesera.github.io/LSCG/bundle.js" }];
+ok(attribute({ src: "bc-client/addons/farm.user.js" }, ads, H.isGameHost) === "Farm", "an error from a kept userscript");
+ok(attribute({ src: "https://littlesera.github.io/LSCG/bundle.js?v=1" }, ads, H.isGameHost) === "LSCG", "an error from a loaded script");
+ok(attribute({ src: game + "Scripts/Drawing.js", stack: "at x (https://jomshir98.github.io/bondage-club-extended/bcx.js:1:2)" }, ads, H.isGameHost) === "BCX", "an add-on in the stack beats the game's file");
+ok(attribute({ src: game + "Scripts/Drawing.js" }, ads, H.isGameHost) === "the game", "the game's own");
+
+// ── accounts and the add-on manager, on disk ─────────────────────
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-"));
+const fakeSafe = { isAsyncEncryptionAvailable: async () => true, encryptStringAsync: async (s) => Buffer.from("enc:" + s), decryptStringAsync: async (b) => ({ result: b.toString().replace(/^enc:/, ""), shouldReEncrypt: false }) };
+const acc = createAccounts(tmp, fakeSafe);
+const a1 = acc.add({ label: "Laynie" });
+ok(acc.update(a1.id, { autoRelog: true }).autoRelog === false, "no auto relog without a kept password");
+await acc.setPassword(a1.id, "pw"); acc.update(a1.id, { loginName: "name", autoRelog: true });
+ok(acc.get(a1.id).hasPassword && acc.get(a1.id).autoRelog && !("secret" in acc.get(a1.id)), "a kept password is never handed out with the account");
+ok((await acc.secretFor(a1.id)).pw === "pw", "...only through secretFor");
+const noEnc = createAccounts(fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-")), { isAsyncEncryptionAvailable: async () => false });
+const a2 = noEnc.add({ label: "X" });
+ok((await noEnc.setPassword(a2.id, "pw")).ok === false, "without Windows' encryption, no password is kept at all");
+const fileAddon = path.join(tmp, "mine.user.js");
+fs.writeFileSync(fileAddon, farm);
+const catalog = JSON.parse(fs.readFileSync(new URL("../src/catalog.json", import.meta.url), "utf8"));
+const am = createAddons(tmp, { fetchText: async () => { throw new Error("offline"); }, catalog });
+const x = am.installFile(fileAddon);
+ok(x.id === "bc-client-smoke-test" && am.installFile(fileAddon).id === x.id, "a file add-on goes in once");
+const pg = am.forPage([x.id, "nope"], game, "0.1.0");
+ok(pg.entries.length === 1 && pg.tokens[x.id] && pg.tokens[x.id].length === 32, "it's put in the game's page with its own key");
+ok(am.forPage([x.id], game, "0.1.0").tokens[x.id] !== pg.tokens[x.id], "a fresh key every load");
+ok(am.forPage([x.id], "https://example.com/", "0.1.0").entries.length === 0, "not on a page it isn't meant for");
+fs.writeFileSync(fileAddon, farm.replace("1.0.0", "1.0.1"));
+am.forPage([x.id], game, "0.1.0");
+ok(am.get(x.id).version === "1.0.1", "a file add-on is read fresh each time");
+ok(am.mayFetch(x.id), "it asked for web requests, so it may make them");
+am.gmWrite(a1.id, x.id, { k: '"v"' }); store.flushAll();
+ok(am.gmLoad(a1.id, x.id).k === '"v"' && JSON.stringify(am.gmLoad("other", x.id)) === "{}", "each account its own storage");
+ok(JSON.stringify(am.gmLoad(a1.id, "../evil")) === "{}", "no wandering out of the storage folder");
+ok(catalog.addons.every((c) => /^https:\/\//.test(c.url) && c.id && c.name && c.about), "the list's add-ons all have https addresses");
+store.flushAll();
+fs.rmSync(tmp, { recursive: true, force: true });
+
+console.log(`${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

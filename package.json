@@ -1,0 +1,62 @@
+{
+  "name": "bc-client",
+  "productName": "BC Client",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A desktop client for Bondage Club: several accounts side by side, never slowed in the background, an add-on manager with a safe mode, a crash guard that signs you back in, and an update-day check of your add-ons.",
+  "main": "src/main/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node test/run.mjs",
+    "smoke": "electron . --smoke",
+    "demo": "electron . --demo",
+    "icon": "electron tools/make-icon.js",
+    "dist": "electron-builder --win"
+  },
+  "author": "Laynie",
+  "license": "UNLICENSED",
+  "devDependencies": {
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "club.bcclient.app",
+    "productName": "BC Client",
+    "files": [
+      "src/**/*",
+      "package.json",
+      "test/fixtures/**"
+    ],
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "build/icon.png"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "BC-Client-Setup-${version}.exe",
+      "shortcutName": "BC Client"
+    },
+    "portable": {
+      "artifactName": "BC-Client-${version}-portable.exe"
+    }
+  }
+}
