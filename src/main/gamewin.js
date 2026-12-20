@@ -72,7 +72,15 @@ function createGameWindows(ctx) {
       return w;
     }
     const ver = await ctx.gameVersion(a.site);
-    if (!ver) { dialog.showErrorBox("BC Client", "I couldn't reach the game's site. Is this computer online?"); return null; }
+    if (!ver) {
+      // (a box that doesn't hold everything up: the old one stopped the whole client, every other open tab with it, until
+      // someone pressed OK, and on a test machine nobody ever does)
+      ctx.logbook.event(acctId, "open", "Couldn't open: the game's site didn't answer.");
+      if (!ctx.quiet) dialog.showMessageBox({ type: "warning", title: "BC Client", message: "I couldn't reach the game's site.",
+        detail: "Is this computer online? The site sometimes drops out for a minute, so try again shortly." }).catch(() => {});
+      ctx.onChange();
+      return null;
+    }
     readySession(acctId);
     const view = new WebContentsView({
       webPreferences: {

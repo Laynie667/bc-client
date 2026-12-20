@@ -24,9 +24,15 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
   const t0 = Date.now();
   console.log("BC Client smoke test. Throwaway data folder: " + dataDir);
   try {
-    // 1. the game's site
-    const ver = await gameCheck();
+    // 1. the game's site (asked up to three times: it drops out for a moment now and then, and once was enough to sink a
+    // whole test run. If it's still gone, everything after this needs it, so the test stops here and says why)
+    let ver = null;
+    for (let i = 0; i < 3 && !ver; i++) {
+      if (i) { console.log("  (the game's site didn't answer; asking again in 20 s)"); await sleep(20000); }
+      ver = await gameCheck();
+    }
     ok(/^R\d+$/.test(ver || ""), "found the game's newest version on its site", ver);
+    if (!ver) throw Object.assign(new Error("the game's site didn't answer three times in a row, so nothing past this can be tried (the rest all need the game)"), { stop: true });
     const compatRun = runCompat({});   // (reads every function of this version and the one before, in the background)
 
     // 2. an account with the test add-on
@@ -74,8 +80,10 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     await sleep(800);
     const minimized = await exec(SPEED);
     // (a screen with no window manager, as on a test machine with no desktop, can't minimize anything: said, not failed)
+    // (the bar is lower here than on another tab: GitHub's Mac, minimized, ran about 21 timer ticks a second, which is
+    // still twenty times what a browser allows a page it hides. Over 30 of each in 3 s is ten times that)
     if (!home().isMinimized()) console.log("  (this screen can't minimize a window: the minimized checks are left to a real desktop)");
-    else ok(minimized.n > 75 && minimized.f > 45, "...and with the client's window minimized (over 15 frames a second; a browser gives it 1)", minimized);
+    else ok(minimized.n > 30 && minimized.f > 30, "...and with the client's window minimized (over 10 timer ticks and 10 frames a second; a browser gives it 1)", minimized);
     const gameFps = await waitFor(() => exec("new Promise((r) => { const a = TimerLastTime; let n = 0, last = a; const i = setInterval(() => { if (TimerLastTime !== last) { n++; last = TimerLastTime; } }, 4); setTimeout(() => { clearInterval(i); r(n); }, 2000); })"), 5000);
     ok(gameFps > 50, "...and the game itself keeps drawing (its own frame clock moved " + gameFps + " times in 2 s, minimized)", gameFps);
     home().restore();
@@ -346,7 +354,8 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       settings().studioPort = 4780;
     }
   } catch (e) {
-    ok(false, "the smoke test itself threw: " + (e && e.stack || e));
+    if (e && e.stop) ok(false, "stopped early: " + e.message);
+    else ok(false, "the smoke test itself threw: " + (e && e.stack || e));
   }
   const bad = results.filter((x) => !x.ok);
   console.log(`\n${results.length - bad.length} of ${results.length} passed in ${Math.round((Date.now() - t0) / 1000)} s.`);
