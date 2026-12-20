@@ -99,6 +99,9 @@ jobs:
           # (Ubuntu 24 keeps programs out of their own sandbox unless installed with a profile; the .deb brings one,
           # the copy run straight from node_modules here doesn't)
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          # (where a crashing program's dump goes: a crash reporter here holds a crashed page for a while, which the
+          # client now ends outright after 8 s)
+          echo "crash dumps go to: $(cat /proc/sys/kernel/core_pattern)"
 
       - run: npm ci
 

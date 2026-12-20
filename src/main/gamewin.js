@@ -158,7 +158,7 @@ function createGameWindows(ctx) {
       else if (ctx.onKey && ctx.onKey(w, input)) e.preventDefault();
     });
     wc.on("destroyed", () => {
-      clearTimeout(w.hangTimer); clearTimeout(w.retryTimer);
+      clearTimeout(w.hangTimer); clearTimeout(w.retryTimer); clearTimeout(w.killTimer);
       if (wins.get(w.id) === w) wins.delete(w.id);
       byContents.delete(w.contentsId);
       if (ctx.tabs.has(w.id)) ctx.tabs.remove(w.id);
@@ -225,8 +225,28 @@ function createGameWindows(ctx) {
     w.hangTimer = setTimeout(() => {
       if (!w.hungAt || !alive(w)) return;
       w.killedForHang = true; w.hungAt = 0;
-      try { w.wc.forcefullyCrashRenderer(); } catch (e) { reload(w); }
+      crash(w);
     }, s * 1000);
+  }
+
+  // Ends a game page for good, so it can be reloaded. Linux asks the page to crash itself, and a system that writes a
+  // crash dump first (Ubuntu's crash reporter, GitHub's test machines) can hold it half-dead for minutes with nobody told;
+  // so if it isn't gone in 8 seconds, it's ended outright. (Windows and Mac end it from outside straight away.)
+  function crash(w) {
+    if (!alive(w)) return;
+    let pid = 0;
+    try { pid = w.wc.getOSProcessId(); } catch (e) { /* fine */ }
+    try { w.wc.forcefullyCrashRenderer(); } catch (e) { reload(w); return; }
+    clearTimeout(w.killTimer);
+    if (!pid || process.platform === "win32") return;
+    w.killTimer = setTimeout(() => {
+      try {
+        if (alive(w) && !w.wc.isCrashed() && w.wc.getOSProcessId() === pid) {
+          ctx.logbook.event(w.id, "hang", "The page didn't end when told to, so it was ended outright.");
+          process.kill(pid, "SIGKILL");
+        }
+      } catch (e) { /* already gone */ }
+    }, 8000);
   }
 
   // ── memory and processor, every 15 seconds ───────────────────────
@@ -394,7 +414,7 @@ function createGameWindows(ctx) {
 
   // ── ipc from the page (wired by main.js) ────────────────────────
   return {
-    open, reload, close, askClose, boot, status, tabMenu, setOff, label,
+    open, reload, close, askClose, boot, status, tabMenu, setOff, label, crash,
     get: (id) => wins.get(id) || null,
     all: () => [...wins.values()],
     fromSender: (sender) => byContents.get(sender.id) || null,

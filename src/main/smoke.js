@@ -67,13 +67,15 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     tabs.choose("home");
     await sleep(800);
     const offTab = await exec(SPEED);
-    ok(!w.view.getVisible() && offTab.n > 75 && offTab.f > 120 && !offTab.hidden, "a tab you're not on keeps its timers and its frames at full speed (the game never sees itself hidden)", offTab);
+    // (a browser gives a page it thinks is hidden 1 frame and 1 timer a second, so 3 of each in these 3 s. Over 45 frames is
+    // fifteen times that: a machine with no graphics card, like GitHub's, draws 25-40 a second on the processor)
+    ok(!w.view.getVisible() && offTab.n > 75 && offTab.f > 45 && !offTab.hidden, "a tab you're not on keeps its timers and its frames going (the game never sees itself hidden)", offTab);
     home().minimize();
     await sleep(800);
     const minimized = await exec(SPEED);
     // (a screen with no window manager, as on a test machine with no desktop, can't minimize anything: said, not failed)
     if (!home().isMinimized()) console.log("  (this screen can't minimize a window: the minimized checks are left to a real desktop)");
-    else ok(minimized.n > 75 && minimized.f > 75, "...and with the client's window minimized (over 25 frames a second; a browser gives it 1)", minimized);
+    else ok(minimized.n > 75 && minimized.f > 45, "...and with the client's window minimized (over 15 frames a second; a browser gives it 1)", minimized);
     const gameFps = await waitFor(() => exec("new Promise((r) => { const a = TimerLastTime; let n = 0, last = a; const i = setInterval(() => { if (TimerLastTime !== last) { n++; last = TimerLastTime; } }, 4); setTimeout(() => { clearInterval(i); r(n); }, 2000); })"), 5000);
     ok(gameFps > 50, "...and the game itself keeps drawing (its own frame clock moved " + gameFps + " times in 2 s, minimized)", gameFps);
     home().restore();
@@ -99,10 +101,15 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
 
     // 7. a crash: logged, reloaded, back to the sign-in screen, storage kept
     const crashesBefore = logbook.crashes(a.id).length;
-    w.wc.forcefullyCrashRenderer();
+    // (Linux and Mac: the page is frozen first, the way a crash reporter holds a dying page, so the client has to end it
+    // outright itself)
+    const held = !PF.isWin;
+    if (held) { try { process.kill(w.wc.getOSProcessId(), "SIGSTOP"); } catch (e) { /* fine */ } }
+    games.crash(w);   // (the client's own way, as when a stuck game is restarted)
     // (generous waits from here: a machine with no graphics card, like GitHub's, draws everything on the processor and
     // takes a while to report a crashed page)
-    ok(await waitFor(() => logbook.crashes(a.id).length > crashesBefore, 60000), "a crash is written down");
+    ok(await waitFor(() => logbook.crashes(a.id).length > crashesBefore, 60000),
+      held ? "a crashing page held half-dead is ended outright, and the crash is written down" : "a crash is written down");
     ok(await waitFor(() => w.status.screen === "Login", 120000), "the crashed tab reloads by itself to the sign-in screen");
     const again = await waitFor(() => exec("window.__smoke && window.__smoke.ran ? window.__smoke : null"), 60000);
     ok(again && again.runsBefore === 1, "the add-on's storage survived the crash", again && again.runsBefore);
@@ -252,8 +259,12 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     ok(accounts.get(a.id).addons.includes(ad.id), "...and the account keeps it ticked for next time");
 
     // 15. the update check, on the real game
-    const r = await compatRun;
-    ok(r && r.counts.changed > 0 && r.from && r.to, "the update check read both versions and compared them", r && { from: r.from, to: r.to, ...r.counts });
+    // (started before the game had loaded: on a brand-new machine it may not have known the game's version yet, so once
+    // more now that it does)
+    let r = await compatRun;
+    const firstTry = r ? "" : String(state.game && state.game.error || "");
+    if (!r) r = await runCompat({ to: w.ver || undefined });
+    ok(r && r.counts.changed > 0 && r.from && r.to, "the update check read both versions and compared them", r ? { from: r.from, to: r.to, ...r.counts, firstTry } : { firstTry, then: String(state.game && state.game.error || "") });
 
     // 16. memory and processor are being read
     await sleep(16000);
