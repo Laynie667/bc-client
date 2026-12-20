@@ -28,7 +28,7 @@ const TOOLS = { studio: "Outfit studio", map: "Map studio", trance: "Trance edit
 // own ⌘Q, ⌘W, ⌘H, ⌘M and ⌘, are left alone too.
 const PF = require("./platform");
 const RESERVED = PF.isMac
-  ? /^(Ctrl\+(R|Tab|[0-9]|=|-|PageUp|PageDown|C|V|X|A|Z|Y|Q|W|H|M|,)|Ctrl\+Shift\+(Z|V|\[|\]|Tab)|Ctrl\+Alt\+I|F5|F11|F12)$/
+  ? /^(Ctrl\+(R|Tab|[0-9]|=|-|PageUp|PageDown|C|V|X|A|Z|Y|Q|W|H|M|,)|Ctrl\+Shift\+(I|Z|V|\[|\]|Tab)|Ctrl\+Alt\+I|F5|F11|F12)$/
   : /^(Ctrl\+(R|Tab|[0-9]|=|-|PageUp|PageDown|C|V|X|A|Z|Y)|Ctrl\+Shift\+(I|Tab|Z|V)|F5|F11|F12)$/;
 const KEY = /^(Ctrl\+)?(Alt\+)?(Shift\+)?([A-Z0-9]|F([1-9]|1[0-2])|[`\-=[\];',./])$/;
 

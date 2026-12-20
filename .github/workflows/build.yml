@@ -1,29 +1,63 @@
-# The BC Client built and checked on all three systems, on GitHub's own machines (v0.3, Dec 20). Laynie: "Then we can
-# work on a mac and linux compatible launcher." There's no Mac here to try it on, so GitHub's runs the same checks.
+# The BC Client built and checked on all three systems, on GitHub's own machines, and its installers put on one page
+# (v0.3, Dec 20). Laynie: "Then we can work on a mac and linux compatible launcher", and "make the installers easy to
+# find when it pushes".
 #
-# Runs when asked (Actions → Build → Run workflow), or for a version tag (git tag v0.3.0 && git push --tags). Not on
-# every push: this repo is private, so its runs come out of the account's free Actions minutes, and a Mac minute counts
-# ten times (one full run is roughly 2 hours of the 2,000 a month).
+# When it runs:
+# - A push to main whose package.json has a version with no release yet: every system is built and checked, and if all
+#   of them pass, the installers go up as that version's release (Releases → Latest, at the top of the repo's page).
+# - Any other push: one quick look at the version, nothing built. (This repo is private, so builds come out of the
+#   account's free Actions minutes, and a Mac minute counts ten times: one full build is roughly 2 hours of the 2,000 a
+#   month.)
+# - By hand (Actions → Build → Run workflow): a build to check things, put up as a release only if asked.
 #
 # Each system: the offline checks, the live self-test (the game's own site up to its sign-in screen, never signed in),
-# then the installers, kept for 14 days under the run's Artifacts.
+# then its installers.
 name: Build
 
 on:
+  push:
+    branches: [main]
   workflow_dispatch:
     inputs:
       smoke:
         description: "Run the live self-test too (opens the game's site to its sign-in screen)"
         type: boolean
         default: true
-  push:
-    tags: ["v*"]
+      release:
+        description: "Put the installers up as this version's release (only if it has none yet)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
 
 jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      new: ${{ steps.v.outputs.new }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          V=$(node -p "require('./package.json').version")
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "new=false" >> "$GITHUB_OUTPUT"; echo "v$V already has its release."
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"; echo "v$V has no release yet."
+          fi
+
   build:
+    needs: version
+    if: needs.version.outputs.new == 'true' || github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -32,21 +66,23 @@ jobs:
             name: windows
             dist: --win
             files: |
-              dist/*.exe
+              dist/BC-Client-Setup-*.exe
+              dist/BC-Client-*-portable.exe
           - os: macos-latest
             name: mac
             dist: --mac
             files: |
               dist/*.dmg
-              dist/*-mac-*.zip
+              dist/*.pkg
           - os: ubuntu-24.04
             name: linux
             dist: --linux
             files: |
               dist/*.AppImage
               dist/*.deb
+              dist/*.rpm
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 40
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
@@ -55,11 +91,11 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Linux's extras (a screen for the windows, and what Electron draws with)
+      - name: Linux's extras (a screen for the windows, what Electron draws with, and rpm for the Fedora installer)
         if: matrix.name == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb libgbm1 libasound2t64 libnss3 libgtk-3-0 libnotify4 libxss1 libsecret-1-0
+          sudo apt-get install -y xvfb rpm libgbm1 libasound2t64 libnss3 libgtk-3-0 libnotify4 libxss1 libsecret-1-0
           # (Ubuntu 24 keeps programs out of their own sandbox unless installed with a profile; the .deb brings one,
           # the copy run straight from node_modules here doesn't)
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
@@ -98,3 +134,42 @@ jobs:
           path: ${{ matrix.files }}
           if-no-files-found: error
           retention-days: 14
+
+  release:
+    needs: [version, build]
+    if: needs.version.outputs.new == 'true' && (github.event_name == 'push' || inputs.release)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: The release, with every installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          ls -la out
+          cat > notes.md <<EOF
+          ## Which one do I download?
+
+          | | |
+          |---|---|
+          | **Windows** | \`BC-Client-Setup-$V.exe\` installs it (Start menu, uninstaller). \`BC-Client-$V-portable.exe\` runs without installing. |
+          | **Mac, Apple chip** (M1 and later) | \`BC-Client-$V-mac-arm64.pkg\` installs it with a setup wizard. \`…-mac-arm64.dmg\`: open it and drag BC Client into Applications. |
+          | **Mac, Intel** | \`BC-Client-$V-mac-x64.pkg\` or \`…-mac-x64.dmg\`, the same two ways. |
+          | **Linux: Ubuntu, Debian, Mint** | \`BC-Client-$V-linux-amd64.deb\` (double-click, or \`sudo apt install ./BC-Client-$V-linux-amd64.deb\`) |
+          | **Linux: Fedora, openSUSE** | \`BC-Client-$V-linux-x86_64.rpm\` (\`sudo dnf install ./BC-Client-$V-linux-x86_64.rpm\`) |
+          | **Linux, anything else** | \`BC-Client-$V-linux-x86_64.AppImage\`: make it executable and run it, nothing installed. (On Ubuntu 24 and newer use the .deb.) |
+
+          None of them is signed with a paid certificate, so each system asks once whether you trust it:
+          - **Windows**: "Windows protected your PC" → **More info** → **Run anyway**.
+          - **Mac**: "can't be checked" → **System Settings → Privacy & Security** → **Open Anyway** (on older macOS, right-click → **Open**).
+
+          Built and checked on all three systems by GitHub before going up: offline checks, and the live self-test with the game's own site (never signed in).
+          EOF
+          sed -i 's/^          //' notes.md
+          gh release create "v$V" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "BC Client $V" --notes-file notes.md --latest

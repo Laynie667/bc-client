@@ -176,8 +176,10 @@ const Q = require("../src/main/quick.js");
 ok(Q.hotkey("Ctrl+B") === "Ctrl+B" && Q.hotkey("Alt+Shift+1") === "Alt+Shift+1" && Q.hotkey("F8") === "F8", "hotkeys: Ctrl or Alt with a key, or an F key alone");
 ok(Q.hotkey("B") === "" && Q.hotkey("Shift+B") === "" && Q.hotkey("Ctrl+R") === "" && Q.hotkey("Ctrl+Tab") === "" && Q.hotkey("Ctrl+3") === "" && Q.hotkey("F5") === "" && Q.hotkey("F12") === "" && Q.hotkey("Ctrl+Shift+I") === "",
   "...never a bare key (that would eat your typing), nor one the client keeps (tabs, reload, dev tools)");
-ok(Q.pressed({ type: "keyDown", code: "KeyB", control: true, shift: true }) === "Ctrl+Shift+B" && Q.pressed({ type: "keyDown", code: "Digit4", alt: true }) === "Alt+4" && Q.pressed({ type: "keyUp", code: "KeyB", control: true }) === "",
-  "a key press reads the same way a hotkey is written");
+{ const mac = process.platform === "darwin", modKey = mac ? { meta: true } : { control: true };   // (⌘ on a Mac)
+  ok(Q.pressed({ type: "keyDown", code: "KeyB", shift: true, ...modKey }) === "Ctrl+Shift+B" && Q.pressed({ type: "keyDown", code: "Digit4", alt: true }) === "Alt+4" && Q.pressed({ type: "keyUp", code: "KeyB", ...modKey }) === "",
+    "a key press reads the same way a hotkey is written");
+  ok(!mac || Q.pressed({ type: "keyDown", code: "KeyB", control: true }) === "B", "...and on a Mac only ⌘ counts as the client's Ctrl (the Control key is the Mac's own)"); }
 const qc = Q.clean({ auto: false, hide: ["ext:BCX", 7], names: { "ext:LSCG": "  LS  ", __proto__: { x: 1 } }, keys: { "ext:LSCG": "Ctrl+L", "c:aaaa1": "Ctrl+L", fusam: "Q" },
   custom: [{ id: "c:aaaa1", kind: "say", label: "Moo", text: "?moo" }, { kind: "say", text: "   " }, { kind: "url", url: "javascript:alert(1)" }, { kind: "url", url: "http://x.example" },
     { kind: "room", action: "Kneel" }, { kind: "room", action: "Nope" }, { kind: "screen", screen: "friends", only: ["abcdef123456", "nope!"] }, { kind: "wat" }] });

@@ -108,22 +108,32 @@ it, and copy or save it.
 
 ## Running it
 
+**Where to get them:** the repo's **Releases** (right side of its GitHub page, "Latest"). Every new version pushed to
+GitHub is built and checked on all three systems there, and if everything passes, its installers go up together on one
+page that says which file is for which computer.
+
 None of the builds is signed by a paid developer certificate, so each system asks once whether you trust it.
 
 **Windows:** `BC-Client-Setup-0.3.0.exe` to install, or `BC-Client-0.3.0-portable.exe` to run as it is. Windows shows
 "Windows protected your PC" the first time: click **More info**, then **Run anyway**.
 
-**Mac:** `BC-Client-0.3.0-mac-arm64.dmg` for Apple's own chips (M1 and later), `…-mac-x64.dmg` for an Intel Mac. Open it
-and drag BC Client into Applications. The first time, macOS says it can't check the app: open **System Settings →
-Privacy & Security**, scroll down to BC Client and click **Open Anyway** (on older macOS, right-click the app and choose
-**Open**). The `.zip` files are the same app without the disk image.
+**Mac:** `arm64` is for Apple's own chips (M1 and later), `x64` for an Intel Mac. `BC-Client-0.3.0-mac-arm64.pkg` is a
+setup wizard that puts BC Client in Applications; the `.dmg` is the usual Mac way (open it, drag BC Client into
+Applications). The first time, macOS says it can't check it: open **System Settings → Privacy & Security**, scroll down
+and click **Open Anyway** (on older macOS, right-click it and choose **Open**).
 
-**Linux:** `BC-Client-0.3.0-linux-amd64.deb` for Ubuntu, Debian, Mint and the like (`sudo apt install ./BC-Client-….deb`;
-it puts BC Client in your menu), or `BC-Client-0.3.0-linux-x86_64.AppImage` for anything else (make it executable and
-run it). On Ubuntu 24 and newer the AppImage can't start its sandbox: use the `.deb`, which brings the profile it needs.
+**Linux:** `BC-Client-0.3.0-linux-amd64.deb` for Ubuntu, Debian, Mint and the like (double-click it, or
+`sudo apt install ./BC-Client-….deb`), `BC-Client-0.3.0-linux-x86_64.rpm` for Fedora and openSUSE
+(`sudo dnf install ./BC-Client-….rpm`). Both put BC Client in your menu and uninstall like anything else.
+`BC-Client-0.3.0-linux-x86_64.AppImage` runs without installing (make it executable and run it), but on Ubuntu 24 and
+newer it can't start its sandbox: use the `.deb` there, which brings the profile it needs.
 
-The Mac and Linux builds come from GitHub's own machines (**Actions → Build → Run workflow**), which run the same checks
-on each system first. The Linux build can also be made at home under WSL (`npm run dist:linux`).
+How the builds happen (`.github/workflows/build.yml`): a push to `main` whose `package.json` version has no release yet
+builds and checks all three; any other push only looks at the version. A check run without a release: **Actions → Build
+→ Run workflow**. (This repo is private, so each full build spends about 2 hours of the account's 2,000 free Actions
+minutes a month: a Mac minute counts ten times. So bump the version only for something worth handing out.) The Linux
+packages can also be made at home under WSL (`npx electron-builder --linux AppImage deb`; the `.rpm` needs `rpm`
+installed).
 
 **What differs between them:**
 - The client's own shortcuts use ⌘ on a Mac (⌘R, ⌘1–9, ⌘= / - / 0, ⌥⌘I); Ctrl+Tab is Ctrl+Tab everywhere. A Mac gets
@@ -144,12 +154,12 @@ npm start
 
 | | |
 |---|---|
-| `npm test` | the pieces that don't need a window (87 checks) |
+| `npm test` | the pieces that don't need a window (88 checks) |
 | `npm run smoke` | the whole client tried for real: opens the game in a tab to its sign-in screen (never signs in), checks hidden and minimized tabs keep drawing, pops a tab out and back, puts in a test add-on, crashes and hangs a game on purpose, starts FUSAM and opens and closes it from the quick bar, a stand-in add-on on the Farm page, the shared fits, the studio's pages as tabs (on a port of its own), the update check on the real game, all in a throwaway data folder (79 checks, about 2 minutes) |
 | `npm run check-catalog` | tries every add-on on the client's list: does each address still answer, is it a module or a plain script, is its FUSAM name still on FUSAM's list |
 | `npm run demo -- <folder>` | the popular add-ons loaded for real, and a picture of every screen saved in `<folder>` |
 | `npm run dist` | builds the Windows installer and the portable `.exe` into `dist/` |
-| `npm run dist:mac` / `npm run dist:linux` | the Mac `.dmg` and `.zip` (on a Mac) / the Linux `.AppImage` and `.deb` (on Linux or WSL) |
+| `npm run dist:mac` / `npm run dist:linux` | the Mac `.pkg` and `.dmg` (on a Mac) / the Linux `.AppImage`, `.deb` and `.rpm` (on Linux) |
 | `npm run icon` | redraws `build/icon.png` |
 
 ## How it's put together

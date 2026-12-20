@@ -100,9 +100,11 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     // 7. a crash: logged, reloaded, back to the sign-in screen, storage kept
     const crashesBefore = logbook.crashes(a.id).length;
     w.wc.forcefullyCrashRenderer();
-    ok(await waitFor(() => logbook.crashes(a.id).length > crashesBefore, 10000), "a crash is written down");
+    // (generous waits from here: a machine with no graphics card, like GitHub's, draws everything on the processor and
+    // takes a while to report a crashed page)
+    ok(await waitFor(() => logbook.crashes(a.id).length > crashesBefore, 60000), "a crash is written down");
     ok(await waitFor(() => w.status.screen === "Login", 120000), "the crashed tab reloads by itself to the sign-in screen");
-    const again = await waitFor(() => exec("window.__smoke && window.__smoke.ran ? window.__smoke : null"), 20000);
+    const again = await waitFor(() => exec("window.__smoke && window.__smoke.ran ? window.__smoke : null"), 60000);
     ok(again && again.runsBefore === 1, "the add-on's storage survived the crash", again && again.runsBefore);
 
     // 8. a hang: the game stops answering, and the client restarts it
@@ -110,8 +112,14 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     const hangsBefore = logbook.crashes(a.id).length;
     exec("setTimeout(() => { const end = Date.now() + 120000; while (Date.now() < end) {} }, 100)").catch(() => {});
     await sleep(600);
-    for (let i = 0; i < 6; i++) { try { w.wc.sendInputEvent({ type: "mouseMove", x: 50 + i, y: 50 }); } catch (e) { /* fine */ } await sleep(300); }
-    const hung = await waitFor(() => logbook.crashes(a.id).length > hangsBefore, 60000);
+    // (Chromium only calls a page stuck when input is waiting on it. A mouse move may not wait for an answer, so a key
+    // press goes too: Shift, which does nothing on the sign-in screen)
+    try { w.wc.focus(); } catch (e) { /* fine */ }
+    for (let i = 0; i < 6; i++) {
+      try { w.wc.sendInputEvent({ type: "mouseMove", x: 50 + i, y: 50 }); w.wc.sendInputEvent({ type: "keyDown", keyCode: "Shift" }); w.wc.sendInputEvent({ type: "keyUp", keyCode: "Shift" }); } catch (e) { /* fine */ }
+      await sleep(300);
+    }
+    const hung = await waitFor(() => logbook.crashes(a.id).length > hangsBefore, 90000);
     ok(hung, "a game stuck for good is restarted", hung ? logbook.crashes(a.id).slice(-1)[0].reason : "never seen as stuck (Chromium only notices when input is waiting)");
     settings().hangReloadSec = 90;
     await waitFor(() => w.status.screen === "Login", 120000);
@@ -150,7 +158,7 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     ok(await waitFor(() => exec("!!(window.FUSAM && window.FUSAM.present)"), 30000), "FUSAM starts in the client");
     ok(await waitFor(() => exec("!!document.getElementById('fusam-show-button')"), 20000), "its Addon Manager button is on the sign-in screen");
     await exec("document.getElementById('fusam-show-button').click(); 0");
-    ok(await waitFor(() => exec("!!document.getElementById('fusam-addon-manager-container') && document.querySelectorAll('#fusam-addons > *').length > 10"), 20000), "pressing it opens FUSAM's list of add-ons",
+    ok(await waitFor(() => exec("!!document.getElementById('fusam-addon-manager-container') && document.querySelectorAll('#fusam-addons > *').length > 10"), 60000), "pressing it opens FUSAM's list of add-ons",
       await exec("document.querySelectorAll('#fusam-addons > *').length").catch(() => 0));
     if (process.env.BCC_SHOTS) { await sleep(1500); fs.writeFileSync(path.join(process.env.BCC_SHOTS, "fusam-manager.png"), (await w.wc.capturePage()).toPNG()); }
     ok(w.injected.some((x) => x.id === "themed"), "with nothing picked in FUSAM yet, the client loads its own Themed");

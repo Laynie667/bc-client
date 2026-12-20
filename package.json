@@ -74,7 +74,7 @@
           ]
         },
         {
-          "target": "zip",
+          "target": "pkg",
           "arch": [
             "arm64",
             "x64"
@@ -88,6 +88,12 @@
     },
     "dmg": {
       "title": "BC Client ${version}"
+    },
+    "pkg": {
+      "installLocation": "/Applications",
+      "allowAnywhere": false,
+      "allowCurrentUserHome": false,
+      "isRelocatable": false
     },
     "linux": {
       "category": "Game",
@@ -104,6 +110,12 @@
         },
         {
           "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "rpm",
           "arch": [
             "x64"
           ]
