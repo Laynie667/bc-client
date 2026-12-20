@@ -7,7 +7,10 @@ const { contextBridge, ipcRenderer, webFrame } = require("electron");
 globalThis.ELECTRON_DISABLE_SECURITY_WARNINGS = true;
 
 let boot = null;
-try { boot = ipcRenderer.sendSync("bcc:boot", location.href); } catch (e) { boot = null; }
+// (FUSAM's "this device" picks, from this window's own storage, so the client doesn't load a second copy of them)
+let fusamDevice = null;
+try { fusamDevice = window.localStorage.getItem("fusam.settings"); } catch (e) { fusamDevice = null; }
+try { boot = ipcRenderer.sendSync("bcc:boot", location.href, typeof fusamDevice === "string" ? fusamDevice.slice(0, 20000) : null); } catch (e) { boot = null; }
 if (boot && boot.ok) start(boot);
 
 function start(boot) {

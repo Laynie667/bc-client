@@ -98,12 +98,19 @@ ${code}
 `;
 }
 
-// a plain script (most add-ons' real code): put in the page the way their own loaders do, as a <script> tag
+// a plain script (most add-ons' real code): put in the page the way their own loaders do, as a <script> tag; a module
+// (FUSAM, MoonCEBC: code with import/export in it) as a module script, the same as their loaders' import() does
 function scriptTag(addon, url) {
-  return `(function(){ try { const s = document.createElement("script"); s.src = ${JSON.stringify(url)}; s.crossOrigin = "anonymous";
+  return `(function(){ try { const s = document.createElement("script");${addon.module ? ` s.type = "module";` : ""} s.src = ${JSON.stringify(url)}; s.crossOrigin = "anonymous";
   s.dataset.bccAddon = ${JSON.stringify(addon.id)};
   s.onerror = () => { try { window.__bccAgent.addonError(${JSON.stringify(addon.id)}, ${JSON.stringify(addon.name)}, new Error("couldn't load " + s.src)); } catch (e) { /* fine */ } };
   (document.head || document.documentElement).appendChild(s); } catch (e) { console.error("[BC Client] couldn't add ${addon.name.replace(/[^\w &-]/g, "")}", e); } })();`;
 }
 
-module.exports = { parseHeader, matchPattern, globPattern, appliesTo, wrap, scriptTag };
+// is this code a module (import/export at the top level)? Only compiled to find out, never run.
+function isModule(code) {
+  try { new (require("node:vm").Script)(String(code || "")); return false; }
+  catch (e) { return /import statement outside a module|Unexpected token 'export'|import\.meta/.test(String(e && e.message)); }
+}
+
+module.exports = { parseHeader, matchPattern, globPattern, appliesTo, wrap, scriptTag, isModule };

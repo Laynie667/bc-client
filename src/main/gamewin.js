@@ -8,6 +8,8 @@ const path = require("node:path");
 const { BrowserWindow, Menu, shell, dialog, app, session, Notification } = require("electron");
 const H = require("./hosts");
 const { attribute } = require("./logbook");
+const { fusamPicks } = require("./addons");
+const FUSAM_NAME = /^[\w.-]{1,40}$/;
 
 const KEEP_PERMS = new Set(["notifications", "clipboard-sanitized-write", "clipboard-read", "fullscreen", "pointerLock", "keyboardLock"]);
 
@@ -120,7 +122,7 @@ function createGameWindows(ctx) {
       if (level === "error" && /^Uncaught /.test(msg)) return;   // (the helper sends those itself, with the stack)
       if (/^Electron Security Warning/.test(msg)) return;          // (about the game's site, not about you: noise)
       const src = e.sourceId || "";
-      ctx.logbook.console(w.id, { level, msg, src, line: e.lineNumber, who: level === "error" || level === "warning" ? attribute({ src, msg }, ctx.addons.all(), H.isGameHost) : "" });
+      ctx.logbook.console(w.id, { level, msg, src, line: e.lineNumber, who: level === "error" || level === "warning" ? attribute({ src, msg }, ctx.addons.sources(), H.isGameHost) : "" });
     });
     wc.on("render-process-gone", (_e, d) => gone(w, d));
     wc.on("unresponsive", () => hung(w));
@@ -232,12 +234,16 @@ function createGameWindows(ctx) {
   }, 15000);
 
   // ── from the page ───────────────────────────────────────────────
-  function boot(sender, href) {
+  function boot(sender, href, fusamDevice) {
     const w = byContents.get(sender.id);
     if (!w || !H.isGameHost(href) || !/\/BondageClub\//i.test(href)) return { ok: false };
     const a = ctx.accounts.raw(w.id) || {};
     const ids = w.safe ? [] : (a.addons || []);
-    const { entries, tokens, skipped } = ctx.addons.forPage(ids, href, ctx.clientVersion);
+    // FUSAM's picks: "this device" ones from the window's own storage (always current), the account's own from what
+    // the page told us last time (they only show once you've signed in)
+    const device = fusamPicks(fusamDevice), account = Array.isArray(a.fusamAccount) ? a.fusamAccount : [];
+    w.fusam = ids.includes("fusam") ? { device, account, loaded: {}, warned: [] } : null;
+    const { entries, tokens, skipped } = ctx.addons.forPage(ids, href, ctx.clientVersion, { fusamPicks: [...device, ...account] });
     const gm = {};
     for (const id of Object.keys(tokens)) gm[id] = w.gm[id] = w.gm[id] || ctx.addons.gmLoad(w.id, id);
     w.injected = entries.map((x) => { const ad = ctx.addons.get(x.id) || {}; return { id: x.id, name: x.name, version: ad.version || "" }; });
@@ -253,8 +259,29 @@ function createGameWindows(ctx) {
     if (s.member) ctx.accounts.learn(w.id, { member: s.member, name: s.name, room: s.room });
     if (was.ver !== s.ver && s.ver) ctx.onGameVersion(s.ver);
     if (was.room !== s.room || was.member !== s.member || was.screen !== s.screen) setTitle(w);
+    if (w.fusam && s.fusam && typeof s.fusam === "object") fusamSeen(w, s.fusam);
     signIn(w).catch(() => { /* fine */ });
     ctx.onChange();
+  }
+
+  // what FUSAM says it loaded; and the account's own FUSAM picks, kept for the next time the window opens
+  function fusamSeen(w, f) {
+    const loaded = {};
+    for (const [k, v] of Object.entries(f.loaded && typeof f.loaded === "object" ? f.loaded : {}).slice(0, 200)) if (FUSAM_NAME.test(k)) loaded[k] = String(v).slice(0, 20);
+    w.fusam.loaded = loaded;
+    if (Array.isArray(f.account)) {
+      const acct = f.account.filter((x) => typeof x === "string" && FUSAM_NAME.test(x)).slice(0, 200);
+      if (JSON.stringify(acct) !== JSON.stringify(w.fusam.account)) { w.fusam.account = acct; ctx.accounts.setFusam(w.id, acct); }
+    }
+    // picked in FUSAM after the window opened, while the client loads it too: two copies this time; say so, once
+    for (const x of w.injected) {
+      const ad = ctx.addons.get(x.id);
+      if (!ad || !ad.fusamId || !loaded[ad.fusamId] || w.fusam.warned.includes(x.id)) continue;
+      w.fusam.warned.push(x.id);
+      const text = `${ad.name} is switched on in FUSAM and in the client, so it loaded twice this time. From the next reload, only FUSAM's copy loads.`;
+      ctx.logbook.event(w.id, "addon", text);
+      send(w, "toast", { text: "BC Client: " + text });
+    }
   }
 
   async function signIn(w) {
@@ -339,7 +366,7 @@ function createGameWindows(ctx) {
     hooks(sender, h) { const w = byContents.get(sender.id); if (!w || !h) return; w.hooks = h; ctx.onHooks(w.id, h); },
     log(sender, e) {
       const w = byContents.get(sender.id); if (!w || !e) return;
-      const who = attribute({ src: e.src, stack: e.stack, msg: e.msg }, ctx.addons.all(), H.isGameHost);
+      const who = attribute({ src: e.src, stack: e.stack, msg: e.msg }, ctx.addons.sources(), H.isGameHost);
       ctx.logbook.console(w.id, { level: "error", msg: (e.kind === "rejection" ? "Unhandled promise: " : "") + e.msg, src: e.src, stack: e.stack, who });
     },
     gmSet(sender, id, k, json) { const w = byContents.get(sender.id); if (!w || typeof id !== "string") return; const v = w.gm[id] = w.gm[id] || ctx.addons.gmLoad(w.id, id); v[k] = json; ctx.addons.gmWrite(w.id, id, v); },

@@ -115,6 +115,26 @@
     return { gameVersion: String(W.GameVersion || ""), sdk: sdk.version, mods, fns: out };
   }
 
+  // FUSAM, if it's here: what it loaded ({ BCX: "loaded", … }), and once you're signed in, the add-ons this account
+  // switched on in it (FUSAM keeps those in the account's own extension settings on the game's server)
+  function fusamState() {
+    const F = W.FUSAM; if (!F || !F.present) return null;
+    const loaded = {};
+    for (const [k, v] of Object.entries(F.addons || {})) loaded[k] = String((v && v.status) || "");
+    let account = null;
+    const P = W.Player;
+    if (P && P.MemberNumber && P.ExtensionSettings) {
+      const raw = P.ExtensionSettings.FUSAMSettings;
+      if (!raw) account = [];
+      else {
+        const s = JSON.parse((W.LZString && W.LZString.decompressFromBase64(raw)) || "{}") || {};
+        const d = s.enabledDistributions && typeof s.enabledDistributions === "object" ? s.enabledDistributions : s;
+        account = Object.keys(d || {});
+      }
+    }
+    return { loaded, account };
+  }
+
   // ── where you are, every couple of seconds (and at once when it changes) ──
   let last = "", lastSent = 0;
   function status() {
@@ -131,6 +151,7 @@
       loginBusy: !!W.LoginSubmitted,
       queue: Number(W.LoginQueuePosition) >= 0 ? Number(W.LoginQueuePosition) : -1,
       sdk: !!W.bcModSdk,
+      fusam: safe(fusamState) || null,
     };
     const key = JSON.stringify(s), t = Date.now();
     if (key !== last || t - lastSent > 10000) {

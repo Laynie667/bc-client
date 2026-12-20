@@ -1,7 +1,7 @@
 {
   "name": "bc-client",
   "productName": "BC Client",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "A desktop client for Bondage Club: several accounts side by side, never slowed in the background, an add-on manager with a safe mode, a crash guard that signs you back in, and an update-day check of your add-ons.",
   "main": "src/main/main.js",
@@ -11,7 +11,8 @@
     "smoke": "electron . --smoke",
     "demo": "electron . --demo",
     "icon": "electron tools/make-icon.js",
-    "dist": "electron-builder --win"
+    "dist": "electron-builder --win",
+    "check-catalog": "node tools/check-catalog.js"
   },
   "author": "Laynie",
   "license": "UNLICENSED",

@@ -9,7 +9,7 @@ const US = require("../src/main/userscript.js");
 const H = require("../src/main/hosts.js");
 const C = require("../src/main/compat.js");
 const R = require("../src/main/report.js");
-const { createAddons, newer } = require("../src/main/addons.js");
+const { createAddons, newer, fusamPicks } = require("../src/main/addons.js");
 const { createAccounts } = require("../src/main/accounts.js");
 const { attribute } = require("../src/main/logbook.js");
 const store = require("../src/main/store.js");
@@ -141,6 +141,29 @@ am.gmWrite(a1.id, x.id, { k: '"v"' }); store.flushAll();
 ok(am.gmLoad(a1.id, x.id).k === '"v"' && JSON.stringify(am.gmLoad("other", x.id)) === "{}", "each account its own storage");
 ok(JSON.stringify(am.gmLoad(a1.id, "../evil")) === "{}", "no wandering out of the storage folder");
 ok(catalog.addons.every((c) => /^https:\/\//.test(c.url) && c.id && c.name && c.about), "the list's add-ons all have https addresses");
+
+// ── FUSAM ────────────────────────────────────────────────────────
+ok(/s\.type = "module"/.test(US.scriptTag({ id: "fusam", name: "FUSAM", module: true }, "https://a.example/f.js")) && !/type = "module"/.test(US.scriptTag({ id: "y", name: "Y" }, "https://a.example/y.js")), "a module goes in as a module script, a plain one doesn't");
+ok(US.isModule('import { a } from "./a.js"; a()') && US.isModule("export const x = 1") && !US.isModule("console.log(1); import('./x.js')") && !US.isModule("(function(){})()"), "modules are told from plain scripts (a dynamic import() is still plain)");
+ok(fusamPicks('{"enabledDistributions":{"BCX":"stable","WCE":"stable"}}').join() === "BCX,WCE" && fusamPicks('{"LSCG":"stable"}').join() === "LSCG" && fusamPicks("not json").length === 0 && fusamPicks(null).length === 0, "FUSAM's own picks are read, in both its shapes");
+ok(fusamPicks('{"enabledDistributions":{"<img>":"x","BCX":"stable"}}').join() === "BCX", "...and nothing odd gets through as a name");
+await am.installKnown("fusam"); await am.installKnown("bcx"); await am.installKnown("mooncebc");
+const fp = am.forPage(["fusam", "bcx", "mooncebc"], game, "0.1.0", { fusamPicks: ["BCX"] });
+ok(fp.entries.map((e) => e.id).join() === "fusam,mooncebc" && fp.skipped.length === 1 && fp.skipped[0].id === "bcx" && fp.skipped[0].fusam, "FUSAM loads BCX, so the client's BCX stays off", fp.skipped);
+ok(/type = "module"/.test(fp.entries[0].code) && /type = "module"/.test(fp.entries[1].code), "FUSAM and MoonCEBC go in as modules");
+ok(am.forPage(["bcx"], game, "0.1.0", { fusamPicks: ["BCX"] }).entries.length === 1, "...but only when FUSAM is on for that account");
+const tmp2 = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-"));
+fs.writeFileSync(path.join(tmp2, "addons.json"), JSON.stringify([{ id: "fusam", name: "FUSAM", kind: "script", source: "catalog", url: "https://old.example/fusam.js", fresh: true }]));
+const am2 = createAddons(tmp2, { fetchText: async () => { throw new Error("offline"); }, catalog });
+const oldFusam = am2.forPage(["fusam"], game, "0.1.0").entries[0].code;
+ok(/type = "module"/.test(oldFusam) && /sidiousious\.gitlab\.io/.test(oldFusam), "a FUSAM put in by 0.1.0 loads the new way, without putting it in again");
+am.setFusamList({ addons: [{ id: "WCE", name: "Wholesome Club Extensions (WCE)", versions: [{ distribution: "stable", source: "https://wce.netlify.app/wce.js" }, { distribution: "dev", source: "javascript:alert(1)" }] }] });
+ok(attribute({ src: "https://wce.netlify.app/wce.js?v=1", msg: "x" }, am.sources(), H.isGameHost) === "Wholesome Club Extensions (WCE)", "errors from an add-on FUSAM loaded carry its name");
+ok(am.sources().filter((s) => /^javascript:/.test(s.url)).length === 0, "...and only https addresses are taken from FUSAM's list");
+const ftext = R.build({ client: { version: "0.1.1" }, system: { electron: "45", chrome: "140", os: "Windows" }, status: { ver: "R135", screen: "Login" }, injected: [{ name: "FUSAM" }],
+  fusam: { loaded: { WCE: "loaded", BCX: "error" } }, hide: true, names: [] });
+ok(/Through FUSAM: WCE, BCX \(error\)/.test(ftext), "a bug report lists what FUSAM loaded");
+fs.rmSync(tmp2, { recursive: true, force: true });
 store.flushAll();
 fs.rmSync(tmp, { recursive: true, force: true });
 

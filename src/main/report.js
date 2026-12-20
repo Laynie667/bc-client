@@ -28,6 +28,7 @@ function build(what) {
     `- Game: ${what.status.ver || "?"} (${what.status.screen || "?"} screen${what.status.room ? ", in a room" : ""})`,
     `- Client: BC Client ${what.client.version} (Electron ${what.system.electron}, Chromium ${what.system.chrome}), ${what.system.os}`,
     `- Add-ons: ${what.safe ? "none (safe mode)" : (what.injected || []).map((a) => a.name + (a.version ? " " + a.version : "")).join(", ") || "none"}`);
+  if (what.fusam && Object.keys(what.fusam.loaded || {}).length) add(`- Through FUSAM: ${Object.entries(what.fusam.loaded).map(([id, st]) => id + (st === "loaded" ? "" : " (" + st + ")")).join(", ")}`);
   if (what.mods && what.mods.length) add(`- Registered with the mod SDK: ${what.mods.map((m) => (m.fullName || m.name) + (m.version ? " " + m.version : "")).join(", ")}`);
   if (what.skipped && what.skipped.length) add(`- Not loaded: ${what.skipped.map((s) => s.name + " (" + s.why + ")").join("; ")}`);
   if (what.memMB) add(`- Memory: ${what.memMB} MB for this window${what.status.heap ? ", " + what.status.heap + " MB of it the page's own" : ""}`);

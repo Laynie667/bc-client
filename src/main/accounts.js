@@ -27,6 +27,7 @@ function createAccounts(dir, safeStorage) {
     rejoin: a.rejoin !== false,
     fullSpeed: a.fullSpeed !== false,
     addons: Array.isArray(a.addons) ? a.addons.slice() : [],
+    fusamAccount: Array.isArray(a.fusamAccount) ? a.fusamAccount.slice() : [],
     member: a.member || 0,
     name: a.name || "",
     lastRoom: a.lastRoom || "",
@@ -67,6 +68,8 @@ function createAccounts(dir, safeStorage) {
       if (room && a.lastRoom !== room) { a.lastRoom = room; a.lastRoomAt = Date.now(); changed = true; }
       if (changed) save();
     },
+    // the add-ons this account switched on in FUSAM itself (FUSAM keeps those on the game's server)
+    setFusam(id, list) { const a = get(id); if (!a || !Array.isArray(list)) return; a.fusamAccount = list.slice(0, 200); save(); },
 
     async setPassword(id, password) {
       await ready;

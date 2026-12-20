@@ -108,18 +108,46 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     const sent = await waitFor(() => exec("window.__sent.find((x) => x[0] === 'ChatRoomJoin') || null"), 15000);
     ok(sent && sent[1].Name === "Smoke Test Room", "after a crash it asks to join the same room again", sent);
 
-    // 10. safe mode: no add-ons at all
+    // 10. FUSAM: it starts (it's a module), its Addon Manager opens on the sign-in screen, and an add-on picked in it is
+    //     loaded by FUSAM while the client's own copy of the same add-on stays off
+    await addons.installKnown("fusam"); await addons.installKnown("themed");
+    accounts.update(a.id, { addons: ["fusam", ad.id, "themed"] });
+    await games.reload(w, {});
+    await waitFor(() => w.status.screen === "Login", 120000);
+    ok(await waitFor(() => exec("!!(window.FUSAM && window.FUSAM.present)"), 30000), "FUSAM starts in the client");
+    ok(await waitFor(() => exec("!!document.getElementById('fusam-show-button')"), 20000), "its Addon Manager button is on the sign-in screen");
+    await exec("document.getElementById('fusam-show-button').click(); 0");
+    ok(await waitFor(() => exec("!!document.getElementById('fusam-addon-manager-container') && document.querySelectorAll('#fusam-addons > *').length > 10"), 20000), "pressing it opens FUSAM's list of add-ons",
+      await exec("document.querySelectorAll('#fusam-addons > *').length").catch(() => 0));
+    if (process.env.BCC_SHOTS) { await sleep(1500); fs.writeFileSync(path.join(process.env.BCC_SHOTS, "fusam-manager.png"), (await w.win.webContents.capturePage()).toPNG()); }
+    ok(w.injected.some((x) => x.id === "themed"), "with nothing picked in FUSAM yet, the client loads its own Themed");
+    // (a pick made in FUSAM after the window opened, while the client loads it too: said once)
+    await exec("window.FUSAM.addons.Themed = { distribution: 'stable', status: 'loaded' }; 0");
+    ok(await waitFor(() => logbook.events(a.id, 20).some((e) => /Themed BC is switched on in FUSAM and in the client/.test(e.text || e.msg || "")), 10000), "picked in both: the client says so");
+    await exec("delete window.FUSAM.addons.Themed; localStorage.setItem('fusam.settings', JSON.stringify({ enabledDistributions: { Themed: 'stable' } })); 0");
+    await games.reload(w, {});
+    await waitFor(() => w.status.screen === "Login", 120000);
+    // (FUSAM leaves a good load at "loading": it only writes "loaded" over an empty status. So: is FUSAM's copy in the
+    // page, and did Themed register with the mod SDK?)
+    const fz = await waitFor(() => w.fusam && w.fusam.loaded && /^(loaded|loading)$/.test(w.fusam.loaded.Themed || "") ? w.fusam : null, 30000);
+    const fzIn = await waitFor(() => exec("document.querySelectorAll('script[src*=\"protokink.github.io/Themed/themed.js\"]').length === 1 && bcModSdk.getModsInfo().some((m) => /themed/i.test(m.name))"), 30000);
+    ok(fz && fzIn, "a pick made in FUSAM is loaded by FUSAM (its copy is in the page and registered with the mod SDK)", { fusam: w.fusam, inPage: !!fzIn });
+    ok(w.skipped.some((s) => s.id === "themed" && s.fusam) && !w.injected.some((x) => x.id === "themed") && await exec("document.querySelectorAll('script[data-bcc-addon=themed]').length") === 0,
+      "...and the client's own copy of it stays off", { skipped: w.skipped, injected: w.injected.map((x) => x.id) });
+    ok(w.injected.some((x) => x.id === "fusam") && w.injected.some((x) => x.id === ad.id), "the rest still load as before");
+
+    // 11. safe mode: no add-ons at all
     await games.reload(w, { safe: true });
     await waitFor(() => w.status.screen === "Login", 120000);
     await sleep(1500);
     ok(await exec("typeof window.__smoke") === "undefined" && w.injected.length === 0, "safe mode loads no add-ons");
     ok(/SAFE MODE/.test(w.win.getTitle()), "and says so in the title", w.win.getTitle());
 
-    // 11. the update check, on the real game
+    // 12. the update check, on the real game
     const r = await compatRun;
     ok(r && r.counts.changed > 0 && r.from && r.to, "the update check read both versions and compared them", r && { from: r.from, to: r.to, ...r.counts });
 
-    // 12. memory is being read
+    // 13. memory is being read
     await sleep(16000);
     ok(w.mem > 50, "memory is read for each window", w.mem + " MB");
   } catch (e) {

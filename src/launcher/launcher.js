@@ -81,6 +81,7 @@ function drawAccounts() {
   for (const a of S.accounts) {
     const L = a.live;
     const names = a.addons.map((id) => (S.addons.find((x) => x.id === id) || { name: id }).name);
+    const viaFusam = new Set((L.skipped || []).filter((s) => s.fusam).map((s) => s.id));
     out.push(h("div", { class: "card" + (L.open ? " live" : "") },
       h("div", { class: "row" },
         h("div", { class: "grow" },
@@ -100,11 +101,25 @@ function drawAccounts() {
         h("button", { class: "btn sm", title: "Move up", onclick: () => bcc.ask("acct-move", a.id, -1) }, "↑"),
         h("button", { class: "btn sm", title: "Move down", onclick: () => bcc.ask("acct-move", a.id, 1) }, "↓")),
       h("div", { class: "row small", style: "margin-top:8px" }, h("span", { class: "muted" }, "Add-ons: "),
-        names.length ? names.map((n) => chip(n)) : h("span", { class: "muted" }, "none"),
+        names.length ? names.map((n, i) => viaFusam.has(a.addons[i]) ? chip(n + " · FUSAM loads it", "info") : chip(n)) : h("span", { class: "muted" }, "none"),
         h("button", { class: "btn sm", onclick: () => pickAddons(a) }, "Choose…"),
-        L.open && names.length ? h("span", { class: "muted" }, " (changes take effect on the next reload)") : null)));
+        L.open && names.length ? h("span", { class: "muted" }, " (changes take effect on the next reload)") : null),
+      a.addons.includes("fusam") && !(L.open && L.safe) ? fusamRow(a, L) : null));
   }
   return out;
+}
+
+// what this account picked in FUSAM: its account picks (kept on the game's server, known once you've signed in) and
+// this device's (kept in the window), and how each one loaded
+function fusamRow(a, L) {
+  const f = L.open && L.fusam ? L.fusam : null;
+  const device = f ? f.device || [] : [], account = f ? f.account || [] : a.fusamAccount || [], loaded = f ? f.loaded || {} : {};
+  const all = [...new Set([...account, ...device, ...Object.keys(loaded)])];
+  const odd = (id) => loaded[id] && !/^(loaded|loading)$/.test(loaded[id]);
+  return h("div", { class: "row small", style: "margin-top:6px" }, h("span", { class: "muted" }, "Picked in FUSAM: "),
+    all.length ? all.map((id) => chip(id + (device.includes(id) && !account.includes(id) ? " (this device)" : "") + (odd(id) ? " · " + loaded[id] : ""), odd(id) ? "bad" : null))
+      : h("span", { class: "muted" }, "nothing yet."),
+    h("span", { class: "muted" }, " Pick them with FUSAM's Addon Manager button, on the game's sign-in screen or on the main Preferences page."));
 }
 
 function editAccount(a) {
@@ -168,7 +183,7 @@ function pickAddons(a) {
   modal(h("h1", null, "Add-ons for " + a.label),
     h("p", { class: "muted small" }, "They go into the game in this order, each time the window opens or reloads."),
     boxes.map(({ x, el }) => h("label", { class: "check" }, el, h("span", null, x.name + (x.version ? " " + x.version : ""),
-      h("small", null, x.botOnly ? "Only on the farm's bot account. " : "", x.fusam ? "FUSAM can load this too: switch it on in one place, not both. " : "", x.description || x.about || "")))),
+      h("small", null, x.botOnly ? "Only on the farm's bot account. " : "", x.fusamId ? "Also on FUSAM's list: if FUSAM is on here and you pick it there, FUSAM's copy loads and the client's stays off. " : "", x.description || x.about || "")))),
     h("div", { class: "row" }, h("span", { class: "grow" }), h("button", { class: "btn", onclick: closeModal }, "Cancel"),
       h("button", { class: "btn main", onclick: async () => {
         for (const { x, el } of boxes) if (el.checked !== a.addons.includes(x.id)) await bcc.ask("addon-for", x.id, a.id, el.checked);
@@ -189,7 +204,8 @@ function drawAddons() {
     S.addons.map((x) => h("tr", null,
       h("td", null, x.name, h("div", { class: "sub" }, x.source === "file" ? "File: " + x.path + " (read fresh every time a window opens)" : x.kind === "script" ? "Loads from " + hostOf(x.url) + " each time (always its newest)" : "Kept copy from " + hostOf(x.url)),
         x.hosts && x.hosts.length ? h("div", { class: "sub" }, "Has talked to: " + x.hosts.join(", ")) : null,
-        x.fusam && fusamOn.some((a) => a.addons.includes(x.id)) ? h("div", { class: "sub", style: "color:var(--warn)" }, "FUSAM is on for " + fusamOn.filter((a) => a.addons.includes(x.id)).map((a) => a.label).join(", ") + " too: if FUSAM loads this one as well, switch it off in one place.") : null),
+        x.id === "fusam" ? h("div", { class: "sub" }, "Pick your add-ons with its Addon Manager button: on the game's sign-in screen, and on the main Preferences page.") : null,
+        x.fusamId && fusamOn.some((a) => a.addons.includes(x.id)) ? h("div", { class: "sub" }, "FUSAM is on for " + fusamOn.filter((a) => a.addons.includes(x.id)).map((a) => a.label).join(", ") + " too: if you switch " + x.fusamId + " on in FUSAM, FUSAM's copy loads and this one stays off.") : null),
       h("td", null, x.version || h("span", { class: "muted" }, x.kind === "script" ? "newest" : "?"), x.updated ? h("div", { class: "sub" }, "updated " + ago(x.updated)) : null),
       h("td", null, S.accounts.length ? S.accounts.map((a) => h("label", { class: "check small", style: "margin:2px 0" },
         h("input", { type: "checkbox", checked: a.addons.includes(x.id), onchange: (e) => act(bcc.ask("addon-for", x.id, a.id, e.target.checked), a.live.open ? "Saved. Reload " + a.label + " to use it." : null) }), h("span", null, a.label))) : h("span", { class: "muted" }, "no accounts")),
@@ -234,7 +250,10 @@ function drawHealth() {
         : h("p", { class: "muted small" }, L.safe ? "Safe mode: no add-ons running." : "Nothing measured yet (it comes in every 15 seconds, once add-ons have hooked the game)."),
       h("h2", null, "Loaded"),
       h("div", { class: "chips" }, L.injected.length ? L.injected.map((x) => chip(x.name + (x.version ? " " + x.version : ""))) : chip("none")),
-      L.skipped.length ? h("p", { class: "small", style: "color:var(--warn)" }, "Not loaded: " + L.skipped.map((s) => s.name + " (" + s.why + ")").join("; ")) : null,
+      L.fusam && Object.keys(L.fusam.loaded || {}).length ? h("div", { class: "chips" }, h("span", { class: "muted small" }, "Through FUSAM: "),
+        Object.entries(L.fusam.loaded).map(([id, st]) => chip(id + (/^(loaded|loading)$/.test(st) ? "" : " · " + st), /^(loaded|loading)$/.test(st) ? null : "bad"))) : null,
+      L.skipped.filter((s) => s.fusam).length ? h("p", { class: "small muted" }, "FUSAM loads these, so the client's copies stay off: " + L.skipped.filter((s) => s.fusam).map((s) => s.name).join(", ") + ".") : null,
+      L.skipped.filter((s) => !s.fusam).length ? h("p", { class: "small", style: "color:var(--warn)" }, "Not loaded: " + L.skipped.filter((s) => !s.fusam).map((s) => s.name + " (" + s.why + ")").join("; ")) : null,
       h("div", { class: "row", style: "margin-top:10px" },
         h("button", { class: "btn", onclick: () => act(bcc.ask("reload", a.id, {}), "Reloading…") }, "Reload"),
         h("button", { class: "btn", onclick: () => show("report", a.id) }, "Make a bug report"))));

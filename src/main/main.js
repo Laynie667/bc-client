@@ -239,7 +239,7 @@ app.whenReady().then(async () => {
         const w = games.get(a.id);
         return { ...a, live: w ? { open: true, safe: w.safe, ver: w.ver, screen: w.status.screen || "", room: w.status.room || "", member: w.status.member || 0,
           name: w.status.name || "", connected: !!w.status.connected, mem: w.mem, heap: w.status.heap || 0, hung: !!w.hungAt, crashes: w.crashes.length,
-          injected: w.injected, skipped: w.skipped, cost: games.heaviest(w), menu: w.menu.length, loginPaused: w.login.paused } : { open: false } };
+          injected: w.injected, skipped: w.skipped, cost: games.heaviest(w), menu: w.menu.length, loginPaused: w.login.paused, fusam: w.fusam || null } : { open: false } };
       }),
       addons: addons.all().map((x) => ({ ...x, path: x.path || "" })),
       catalog: addons.catalog(),
@@ -249,7 +249,7 @@ app.whenReady().then(async () => {
   }
 
   // ── the page's messages (game windows) ──────────────────────────
-  ipcMain.on("bcc:boot", (e, href) => { try { e.returnValue = games.boot(e.sender, String(href || "")); } catch (err) { console.error(err); e.returnValue = { ok: false }; } });
+  ipcMain.on("bcc:boot", (e, href, fusamDevice) => { try { e.returnValue = games.boot(e.sender, String(href || ""), typeof fusamDevice === "string" ? fusamDevice : ""); } catch (err) { console.error(err); e.returnValue = { ok: false }; } });
   ipcMain.on("bcc:status", (e, s) => games.status(e.sender, s));
   ipcMain.on("bcc:cost", (e, c) => games.cost(e.sender, c));
   ipcMain.on("bcc:hooks", (e, h) => games.hooks(e.sender, h));
@@ -307,6 +307,7 @@ app.whenReady().then(async () => {
     // keep the list's order: managers (FUSAM) first, so they're in before the ones that might lean on them
     const order = addons.all().map((x) => x.id);
     const r = accounts.update(acctId, { addons: [...set].sort((x, y) => (x === "fusam" ? -1 : y === "fusam" ? 1 : order.indexOf(x) - order.indexOf(y))) });
+    if (on && addonId === "fusam") setTimeout(() => fusamListTick(), 0);
     changed(); return r;
   });
   L("settings", (f) => {
@@ -322,7 +323,7 @@ app.whenReady().then(async () => {
     const compat = state.compat ? compatFor(state.compat, w) : "";
     return Report.build({
       client: { version: VERSION }, system: { electron: process.versions.electron, chrome: process.versions.chrome, os: `${os.type()} ${os.release()} (${os.arch()})` },
-      status: st, safe: w ? w.safe : false, injected: w ? w.injected : [], skipped: w ? w.skipped : [], mods: w && w.hooks ? w.hooks.mods : [],
+      status: st, safe: w ? w.safe : false, injected: w ? w.injected : [], skipped: w ? w.skipped : [], mods: w && w.hooks ? w.hooks.mods : [], fusam: w ? w.fusam : null,
       memMB: w ? w.mem : 0, errors: logbook.errors(acctId, o.errors || 40), crashes: logbook.crashes(acctId, 6), events: logbook.events(acctId, 20),
       cost: w ? games.heaviest(w) : [], compat, about: o.about || "", hide: o.hide !== false, names: [a.name, st.name, a.label, a.loginName].filter(Boolean),
     });
@@ -342,6 +343,20 @@ app.whenReady().then(async () => {
     const keep = names.size ? r.mods.filter((m) => names.has(m.mod)) : r.mods;
     return C.reportText({ ...r, mods: keep });
   }
+
+  // FUSAM's own list (who loads from where), so errors from add-ons FUSAM put in carry the right name. Kept, so it
+  // works offline too; fetched again twice a day while any account uses FUSAM.
+  const fusamListFile = path.join(dataDir, "fusam-list.json");
+  addons.setFusamList(readJson(fusamListFile, null));
+  const fusamListTick = async () => {
+    if (!accounts.all().some((a) => a.addons.includes("fusam"))) return;
+    try {
+      const m = JSON.parse(await fetchText("https://sidiousious.gitlab.io/bc-addon-loader/manifest.json"));
+      if (m && Array.isArray(m.addons)) { addons.setFusamList(m); writeJson(fusamListFile, m, 50); }
+    } catch (e) { /* offline: the kept one does */ }
+  };
+  setTimeout(fusamListTick, 5000);
+  setInterval(fusamListTick, 12 * 3600000);
 
   // ── timers ───────────────────────────────────────────────────────
   if (DEMO) {

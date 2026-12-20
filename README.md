@@ -21,6 +21,13 @@ ULTRAbc, Themed, Responsive, TTS, MoonCEBC, NFT and the farm's own), by address,
 - A file add-on is read fresh every time a window opens, so you can edit it and just reload.
 - **Safe mode** opens the game with no add-ons at all.
 
+**FUSAM works too**, for picking add-ons from its own list (about 50).
+- Put FUSAM in and tick it for the account.
+- Its **Addon Manager** button is on the game's sign-in screen and on the main Preferences page.
+- FUSAM's "Browser" picks are kept in that account's own window. Its "Account" picks are kept on the game's server, and can only be changed once you've signed in.
+- Anything you switch on in FUSAM, the client stops loading its own copy of, so nothing loads twice. If you pick one in FUSAM while the client is already running it, the client says so once, and from the next reload only FUSAM's copy loads.
+- The account card shows what you picked in FUSAM. Health and bug reports list what FUSAM loaded, and errors from those add-ons carry their names.
+
 **Crash guard.**
 - A crashed window reloads by itself. After three crashes in 10 minutes it stops and asks, and offers safe mode.
 - A window that's been stuck too long is restarted.
@@ -57,7 +64,7 @@ it, and copy or save it.
 
 ## Running it
 
-- Installed: `dist/BC-Client-Setup-0.1.0.exe`, or the portable `dist/BC-Client-0.1.0-portable.exe`. Neither is
+- Installed: `dist/BC-Client-Setup-0.1.1.exe`, or the portable `dist/BC-Client-0.1.1-portable.exe`. Neither is
   code-signed, so Windows shows "Windows protected your PC" the first time: click **More info**, then **Run anyway**.
 - From the source:
 
@@ -68,8 +75,9 @@ npm start
 
 | | |
 |---|---|
-| `npm test` | the pieces that don't need a window (55 checks) |
-| `npm run smoke` | the whole client tried for real: opens the game to its sign-in screen (never signs in), puts in a test add-on, crashes and hangs a window on purpose, checks the update check on the real game, all in a throwaway data folder (30 checks, about 2 minutes) |
+| `npm test` | the pieces that don't need a window (66 checks) |
+| `npm run smoke` | the whole client tried for real: opens the game to its sign-in screen (never signs in), puts in a test add-on, crashes and hangs a window on purpose, starts FUSAM and opens its Addon Manager, checks the update check on the real game, all in a throwaway data folder (38 checks, about 2 minutes) |
+| `npm run check-catalog` | tries every add-on on the client's list: does each address still answer, is it a module or a plain script, is its FUSAM name still on FUSAM's list |
 | `npm run demo -- <folder>` | the popular add-ons loaded for real, and a picture of every screen saved in `<folder>` |
 | `npm run dist` | builds the installer and the portable `.exe` into `dist/` |
 | `npm run icon` | redraws `build/icon.png` |

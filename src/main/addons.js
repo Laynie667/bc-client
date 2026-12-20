@@ -32,6 +32,15 @@ function createAddons(dir, { fetchText, catalog }) {
   const get = (id) => list.find((a) => a.id === id) || null;
   const known = new Map((catalog.addons || []).map((c) => [c.id, c]));
   const codePath = (id) => path.join(codeDir, id + ".user.js");
+  // a list add-on as the list has it now: its address, whether it's a module and its name on FUSAM's list can change
+  // after it was put in, and the newer client knows better
+  const current = (a) => {
+    const c = a && a.source === "catalog" ? known.get(a.id) : null;
+    if (!c) return a;
+    return { ...a, name: c.name, url: c.kind === "script" ? c.url : a.url, home: c.home || a.home || "", fresh: !!c.fresh, module: !!c.module, fusamId: c.fusamId || "", botOnly: !!c.botOnly };
+  };
+  // FUSAM's own list (names and where each loads from), so errors from add-ons FUSAM put in get the right name
+  let fusamList = [];
 
   // (never one of the list's own names, so a list add-on put in later doesn't collide)
   function uniqueId(base) { let id = slug(base), n = 2; while (get(id) || known.has(id)) id = slug(base).slice(0, 36) + "-" + n++; return id; }
@@ -61,13 +70,21 @@ function createAddons(dir, { fetchText, catalog }) {
   const api = {
     newer,
     catalog: () => (catalog.addons || []).map((c) => ({ ...c, installed: !!get(c.id) })),
-    all: () => list.map((a) => ({ ...a })),
-    get: (id) => { const a = get(id); return a ? { ...a } : null; },
+    all: () => list.map((a) => ({ ...current(a) })),
+    get: (id) => { const a = get(id); return a ? { ...current(a) } : null; },
+
+    // every add-on the client could name: yours, then the ones on FUSAM's list
+    sources: () => list.map(current).concat(fusamList),
+    setFusamList(m) {
+      fusamList = ((m && m.addons) || []).flatMap((x) => (x.versions || [])
+        .filter((v) => v && typeof v.source === "string" && /^https:\/\//.test(v.source))
+        .map((v) => ({ id: "", name: String(x.name || x.id || "").slice(0, 80), url: v.source, fusamId: String(x.id || "") }))).slice(0, 600);
+    },
 
     async installKnown(id) {
       const c = known.get(id); if (!c) throw new Error("not on the list: " + id);
       if (get(id)) return get(id);
-      const a = { id, name: c.name, kind: c.kind, source: "catalog", url: c.url, home: c.home || "", fresh: !!c.fresh, fusam: !!c.fusam, botOnly: !!c.botOnly, added: Date.now() };
+      const a = { id, name: c.name, kind: c.kind, source: "catalog", url: c.url, home: c.home || "", fresh: !!c.fresh, module: !!c.module, fusamId: c.fusamId || "", botOnly: !!c.botOnly, added: Date.now() };
       if (c.kind === "userscript") {
         const code = await fetchText(c.url);
         const meta = US.parseHeader(code); if (!meta) throw new Error("that address didn't give a userscript");
@@ -86,7 +103,7 @@ function createAddons(dir, { fetchText, catalog }) {
       const name = meta && meta.name || decodeURIComponent(u.split("/").pop().split("?")[0]).replace(/\.(user\.)?js$/, "") || "Add-on";
       const a = { id: uniqueId(name), name, kind: meta ? "userscript" : "script", source: "url", url: u, added: Date.now() };
       if (meta) { fromMeta(a, meta); keepCode(a, code); a.updated = Date.now(); }
-      else { a.runAt = "document-idle"; a.fresh = true; }
+      else { a.runAt = "document-idle"; a.fresh = true; a.module = US.isModule(code); }
       list.push(a); save();
       return { ...a };
     },
@@ -132,11 +149,15 @@ function createAddons(dir, { fetchText, catalog }) {
       return out;
     },
 
-    // what goes into one game page: [{ id, name, runAt, code }] (code already wrapped), and each add-on's key
-    forPage(ids, url, clientVersion) {
+    // what goes into one game page: [{ id, name, runAt, code }] (code already wrapped), and each add-on's key.
+    // fusamPicks: what FUSAM loads for this account (its names); when FUSAM is on, those are FUSAM's to load, not ours.
+    forPage(ids, url, clientVersion, { fusamPicks = [] } = {}) {
       const entries = [], tokens = {}, skipped = [];
+      const viaFusam = new Set((ids || []).includes("fusam") ? fusamPicks : []);
       for (const id of ids || []) {
-        const a = get(id); if (!a) continue;
+        const raw = get(id); if (!raw) continue;
+        const a = current(raw);
+        if (a.fusamId && viaFusam.has(a.fusamId)) { skipped.push({ id, name: a.name, why: "FUSAM loads it (it's switched on there), so the client's own copy stays off", fusam: true }); continue; }
         if (a.kind === "script") {
           const src = a.source === "file" ? null : a.url + (a.fresh ? (a.url.includes("?") ? "&" : "?") + "_=" + Date.now() : "");
           if (src) entries.push({ id, name: a.name, runAt: a.runAt || "document-idle", code: US.scriptTag(a, src) });
@@ -146,7 +167,7 @@ function createAddons(dir, { fetchText, catalog }) {
         if (code == null) { skipped.push({ id, name: a.name, why: a.source === "file" ? "the file isn't there any more: " + a.path : "no kept copy" }); continue; }
         const meta = US.parseHeader(code);
         if (meta && !US.appliesTo(meta, url)) { skipped.push({ id, name: a.name, why: "it isn't meant for the game's page" }); continue; }
-        if (a.source === "file" && meta) { a.version = meta.version || a.version; a.runAt = meta.runAt || a.runAt; a.grants = meta.grant || []; }
+        if (a.source === "file" && meta) { raw.version = a.version = meta.version || a.version; raw.runAt = a.runAt = meta.runAt || a.runAt; raw.grants = a.grants = meta.grant || []; }
         const token = crypto.randomBytes(16).toString("hex");
         tokens[id] = token;
         entries.push({ id, name: a.name, runAt: (meta && meta.runAt) || a.runAt || "document-idle", code: US.wrap(a, code, clientVersion, token) });
@@ -166,4 +187,14 @@ function createAddons(dir, { fetchText, catalog }) {
   return api;
 }
 
-module.exports = { createAddons, newer };
+// FUSAM's "this device" picks, as it keeps them in the page's own storage under "fusam.settings":
+// { enabledDistributions: { BCX: "stable", … } }, or the bare map from its first version. Just the names.
+function fusamPicks(text) {
+  try {
+    const s = JSON.parse(String(text || "{}")) || {};
+    const d = s && typeof s.enabledDistributions === "object" && s.enabledDistributions ? s.enabledDistributions : s;
+    return Object.keys(d && typeof d === "object" ? d : {}).filter((k) => /^[\w.-]{1,40}$/.test(k)).slice(0, 200);
+  } catch (e) { return []; }
+}
+
+module.exports = { createAddons, newer, fusamPicks };
