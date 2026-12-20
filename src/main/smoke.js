@@ -1,6 +1,6 @@
 // npm run smoke: the client tried for real, start to finish, in a throwaway data folder. It opens the real game (up to
 // its sign-in screen: it never signs in to anything), puts in a test add-on, and checks every piece. The sign-in step is
-// tried against a stand-in for the game's sign-in function inside the test window, so nothing reaches the server.
+// tried against a stand-in for the game's sign-in function inside the test tab, so nothing reaches the server.
 "use strict";
 const path = require("node:path");
 const fs = require("node:fs");
@@ -16,8 +16,10 @@ async function waitFor(fn, ms, step = 400) {
   while (Date.now() - t0 < ms) { try { const v = await fn(); if (v) return v; } catch (e) { /* not yet */ } await sleep(step); }
   return null;
 }
+// timers and the page's own frames, over 3 seconds (50 timer ticks a second asked for)
+const SPEED = "new Promise((r) => { let n = 0, f = 0; const i = setInterval(() => n++, 20); const raf = () => { f++; if (go) requestAnimationFrame(raf); }; let go = true; requestAnimationFrame(raf); setTimeout(() => { go = false; clearInterval(i); r({ n, f, vis: document.visibilityState, hidden: document.hidden }); }, 3000); })";
 
-async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck, settings, dataDir }) {
+async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck, settings, state, dataDir, tabs, runQuick, home, tools, farm }) {
   const t0 = Date.now();
   console.log("BC Client smoke test. Throwaway data folder: " + dataDir);
   try {
@@ -32,15 +34,18 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     ok(ad.id === "bc-client-smoke-test" && ad.runAt === "document-end", "a userscript from a file goes in, header read", { id: ad.id, runAt: ad.runAt });
     accounts.update(a.id, { addons: [ad.id] });
 
-    // 3. its window, up to the sign-in screen
+    // 3. its tab, up to the sign-in screen
     const w = await games.open(a.id);
-    const exec = (code) => w.win.webContents.executeJavaScript(code);
+    const exec = (code) => w.wc.executeJavaScript(code);
+    ok(tabs.has(a.id) && tabs.active === a.id && !tabs.popped(a.id) && home() && home().contentView.children.includes(w.view), "it opens as a tab in the client's window, and that tab is up");
     const atLogin = await waitFor(() => w.status.screen === "Login" && w.status.ver, 120000);
     ok(atLogin, "the game loads to its sign-in screen", { screen: w.status.screen, ver: w.status.ver, connected: w.status.connected });
     ok(await waitFor(() => w.status.connected, 30000), "the game connected to its server");
     const early = await exec("window.__bccEarly");
     ok(early && early.game === "undefined", "the client's helper is in before the game's own scripts", early);
     ok(await exec("typeof window.__bccAgent === 'object' && Object.isFrozen(window.__bccAgent)"), "the helper's handle can't be swapped out");
+    const view = w.view.getBounds(), [cw, ch] = home().getContentSize();
+    ok(view.y >= 60 && view.y <= 90 && view.width === cw && Math.abs(view.y + view.height - ch) <= 2, "the game sits under the strip and the quick bar, filling the rest of the window", { view, content: [cw, ch] });
 
     // 4. the add-on and its GM_ functions
     const smoke = await waitFor(() => exec("window.__smoke && (window.__smoke.xhrStatus || window.__smoke.xhrError) ? window.__smoke : null"), 30000);
@@ -52,38 +57,63 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     ok(smoke && smoke.info === "BC Client", "GM_info");
     ok(smoke && smoke.xhrStatus === 200 && smoke.xhrHasGame, "GM_xmlhttpRequest goes through the client", { status: smoke && smoke.xhrStatus, error: smoke && smoke.xhrError });
     const menu = await waitFor(() => w.menu.length ? w.menu : null, 5000);
-    ok(menu && menu[0].caption === "Say hello" && menu[0].addonName === "BC Client smoke test", "GM_registerMenuCommand shows in the window's Add-ons menu");
+    ok(menu && menu[0].caption === "Say hello" && menu[0].addonName === "BC Client smoke test", "GM_registerMenuCommand reaches the client (the tab's menu and the quick bar)");
     if (menu) { games.send(w, "menu", { id: menu[0].id }); }
     ok(await waitFor(() => exec("window.__smoke.menuClicked"), 5000) === 1, "clicking it runs the add-on's command");
     ok(w.gm[ad.id] && w.gm[ad.id].runs === "1", "the add-on's storage reached the client");
 
-    // 5. full speed when hidden
-    w.win.hide();
+    // 5. full speed when you're not looking: on another tab, and with the whole window out of sight
+    tabs.choose("home");
     await sleep(800);
-    const ticks = await exec("new Promise((r) => { let n = 0; const i = setInterval(() => n++, 20); setTimeout(() => { clearInterval(i); r({ n, vis: document.visibilityState }); }, 3000); })");
-    ok(ticks.n > 75, "a hidden window keeps its timers at full speed (50 a second asked for)", ticks);
-    w.win.show();
+    const offTab = await exec(SPEED);
+    ok(!w.view.getVisible() && offTab.n > 75 && offTab.f > 120 && !offTab.hidden, "a tab you're not on keeps its timers and its frames at full speed (the game never sees itself hidden)", offTab);
+    home().minimize();
+    await sleep(800);
+    const minimized = await exec(SPEED);
+    ok(minimized.n > 75 && minimized.f > 75, "...and with the client's window minimized (over 25 frames a second; a browser gives it 1)", minimized);
+    const gameFps = await waitFor(() => exec("new Promise((r) => { const a = TimerLastTime; let n = 0, last = a; const i = setInterval(() => { if (TimerLastTime !== last) { n++; last = TimerLastTime; } }, 4); setTimeout(() => { clearInterval(i); r(n); }, 2000); })"), 5000);
+    ok(gameFps > 50, "...and the game itself keeps drawing (its own frame clock moved " + gameFps + " times in 2 s, minimized)", gameFps);
+    home().restore();
+    tabs.choose(a.id);
+    await sleep(300);
 
-    // 6. a crash: logged, reloaded, back to the sign-in screen, storage kept
+    // 6. tabs: popped out into its own window and back, without the game reloading; the keys that switch tabs
+    await exec("window.__keepMe = 42; 0");
+    tabs.popOut(a.id);
+    await sleep(1200);
+    const own = tabs.hostOf(a.id);
+    ok(tabs.popped(a.id) && own && own !== home() && own.contentView.children.includes(w.view) && !home().contentView.children.includes(w.view), "pop out: the game moves into a window of its own");
+    ok(await exec("window.__keepMe") === 42 && w.status.screen === "Login", "...without reloading (the page kept what it had)");
+    const ownView = w.view.getBounds();
+    ok(ownView.y >= 30 && ownView.y <= 50 && ownView.width === own.getContentSize()[0], "...under its own quick bar", ownView);
+    tabs.popIn(a.id);
+    await sleep(800);
+    ok(!tabs.popped(a.id) && home().contentView.children.includes(w.view) && tabs.active === a.id && await exec("window.__keepMe") === 42, "back in the tabs, still without a reload");
+    tabs.key({ type: "keyDown", key: "Tab", control: true, shift: false });
+    ok(tabs.active === "home", "Ctrl+Tab steps to the next tab (Home, here)", tabs.active);
+    tabs.key({ type: "keyDown", key: "2", control: true });
+    ok(tabs.active === a.id, "Ctrl+2 picks the second tab", tabs.active);
+
+    // 7. a crash: logged, reloaded, back to the sign-in screen, storage kept
     const crashesBefore = logbook.crashes(a.id).length;
-    w.win.webContents.forcefullyCrashRenderer();
+    w.wc.forcefullyCrashRenderer();
     ok(await waitFor(() => logbook.crashes(a.id).length > crashesBefore, 10000), "a crash is written down");
-    ok(await waitFor(() => w.status.screen === "Login", 120000), "the crashed window reloads by itself to the sign-in screen");
+    ok(await waitFor(() => w.status.screen === "Login", 120000), "the crashed tab reloads by itself to the sign-in screen");
     const again = await waitFor(() => exec("window.__smoke && window.__smoke.ran ? window.__smoke : null"), 20000);
     ok(again && again.runsBefore === 1, "the add-on's storage survived the crash", again && again.runsBefore);
 
-    // 7. a hang: the window stops answering, and the client restarts it
+    // 8. a hang: the game stops answering, and the client restarts it
     settings().hangReloadSec = 5;
     const hangsBefore = logbook.crashes(a.id).length;
     exec("setTimeout(() => { const end = Date.now() + 120000; while (Date.now() < end) {} }, 100)").catch(() => {});
     await sleep(600);
-    for (let i = 0; i < 6; i++) { try { w.win.webContents.sendInputEvent({ type: "mouseMove", x: 50 + i, y: 50 }); } catch (e) { /* fine */ } await sleep(300); }
+    for (let i = 0; i < 6; i++) { try { w.wc.sendInputEvent({ type: "mouseMove", x: 50 + i, y: 50 }); } catch (e) { /* fine */ } await sleep(300); }
     const hung = await waitFor(() => logbook.crashes(a.id).length > hangsBefore, 60000);
-    ok(hung, "a window stuck for good is restarted", hung ? logbook.crashes(a.id).slice(-1)[0].reason : "never seen as stuck (Chromium only notices when input is waiting)");
+    ok(hung, "a game stuck for good is restarted", hung ? logbook.crashes(a.id).slice(-1)[0].reason : "never seen as stuck (Chromium only notices when input is waiting)");
     settings().hangReloadSec = 90;
     await waitFor(() => w.status.screen === "Login", 120000);
 
-    // 8. signing in: with a stand-in for the game's own sign-in function, so nothing goes to the server
+    // 9. signing in: with a stand-in for the game's own sign-in function, so nothing goes to the server
     await waitFor(() => exec("typeof window.LoginDoLogin === 'function'"), 10000);
     await exec("window.__loginCalls = []; window.LoginDoLogin = (n, p) => { window.__loginCalls.push([n, p.length]); }; 0");
     const pw = "stand-in-" + Math.random().toString(36).slice(2);
@@ -102,13 +132,13 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       ok(!accounts.raw(a.id).secret && !accounts.get(a.id).autoLogin, "forgetting the password turns auto sign-in off");
     } else ok(true, "(Windows can't encrypt here, so the sign-in step is skipped: " + setPw.why + ")");
 
-    // 9. walking back into a room after a crash (the game's own join message, caught before it's sent)
+    // 10. walking back into a room after a crash (the game's own join message, caught before it's sent)
     await exec("window.__sent = []; window.ServerSend = (e, d) => { window.__sent.push([e, d]); }; window.Player.MemberNumber = 1; window.CurrentScreen = 'MainHall'; 0");
     w.restore = { room: "Smoke Test Room", until: Date.now() + 60000, tries: 0 };
     const sent = await waitFor(() => exec("window.__sent.find((x) => x[0] === 'ChatRoomJoin') || null"), 15000);
     ok(sent && sent[1].Name === "Smoke Test Room", "after a crash it asks to join the same room again", sent);
 
-    // 10. FUSAM: it starts (it's a module), its Addon Manager opens on the sign-in screen, and an add-on picked in it is
+    // 11. FUSAM: it starts (it's a module), its Addon Manager opens on the sign-in screen, and an add-on picked in it is
     //     loaded by FUSAM while the client's own copy of the same add-on stays off
     await addons.installKnown("fusam"); await addons.installKnown("themed");
     accounts.update(a.id, { addons: ["fusam", ad.id, "themed"] });
@@ -119,9 +149,9 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     await exec("document.getElementById('fusam-show-button').click(); 0");
     ok(await waitFor(() => exec("!!document.getElementById('fusam-addon-manager-container') && document.querySelectorAll('#fusam-addons > *').length > 10"), 20000), "pressing it opens FUSAM's list of add-ons",
       await exec("document.querySelectorAll('#fusam-addons > *').length").catch(() => 0));
-    if (process.env.BCC_SHOTS) { await sleep(1500); fs.writeFileSync(path.join(process.env.BCC_SHOTS, "fusam-manager.png"), (await w.win.webContents.capturePage()).toPNG()); }
+    if (process.env.BCC_SHOTS) { await sleep(1500); fs.writeFileSync(path.join(process.env.BCC_SHOTS, "fusam-manager.png"), (await w.wc.capturePage()).toPNG()); }
     ok(w.injected.some((x) => x.id === "themed"), "with nothing picked in FUSAM yet, the client loads its own Themed");
-    // (a pick made in FUSAM after the window opened, while the client loads it too: said once)
+    // (a pick made in FUSAM after the game opened, while the client loads it too: said once)
     await exec("window.FUSAM.addons.Themed = { distribution: 'stable', status: 'loaded' }; 0");
     ok(await waitFor(() => logbook.events(a.id, 20).some((e) => /Themed BC is switched on in FUSAM and in the client/.test(e.text || e.msg || "")), 10000), "picked in both: the client says so");
     await exec("delete window.FUSAM.addons.Themed; localStorage.setItem('fusam.settings', JSON.stringify({ enabledDistributions: { Themed: 'stable' } })); 0");
@@ -136,26 +166,145 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       "...and the client's own copy of it stays off", { skipped: w.skipped, injected: w.injected.map((x) => x.id) });
     ok(w.injected.some((x) => x.id === "fusam") && w.injected.some((x) => x.id === ad.id), "the rest still load as before");
 
-    // 11. safe mode: no add-ons at all
+    // 12. the quick bar: every add-on page the game lists gets a button; FUSAM opens from it and ✕ Close shuts it; the
+    //     buttons that need a room say so instead of doing anything
+    await exec("PreferenceRegisterExtensionSetting({ Identifier: 'SmokeTestPage', ButtonText: 'Smoke page', Image: 'Icons/Preference.png', load() {}, run() {}, click() {}, exit() {} }); 0");
+    const ext = await waitFor(() => (w.ext || []).find((e) => e.id === "SmokeTestPage"), 8000);
+    ok(ext && ext.label === "Smoke page" && /^https:\/\/.+\/Icons\/Preference\.png$/.test(ext.image), "an add-on's page in the game's list reaches the quick bar, picture and all", ext);
+    const btns = require("./quick").buttonsFor(settings().quick, { acct: a.id, ext: w.ext, fusam: !!w.fusam });
+    ok(btns.some((b) => b.id === "ext:SmokeTestPage") && btns.some((b) => b.id === "fusam"), "the bar shows a button for it, and FUSAM's", btns.map((b) => b.id));
+    const fOpen = await runQuick(a.id, "fusam");
+    ok(fOpen && fOpen.ok && await waitFor(() => exec("!!document.getElementById('fusam-addon-manager-container')"), 8000), "FUSAM's Addon Manager opens from the quick bar", fOpen);
+    const fClose = await runQuick(a.id, "close");
+    ok(fClose && fClose.ok && await waitFor(() => exec("!document.getElementById('fusam-addon-manager-container')"), 5000), "✕ Close shuts it again", fClose);
+    const pageNoSignIn = await runQuick(a.id, "ext:SmokeTestPage");
+    ok(pageNoSignIn && !pageNoSignIn.ok && /sign in/.test(pageNoSignIn.why), "an add-on's page waits for you to sign in", pageNoSignIn);
+    settings().quick = require("./quick").clean({ custom: [{ id: "c:smoke1", kind: "say", label: "Moo", text: "?moo" }] });
+    const sayOut = await runQuick(a.id, "c:smoke1");
+    ok(sayOut && !sayOut.ok && /chat room/.test(sayOut.why), "a say button outside a room says so and sends nothing", sayOut);
+
+    // 12b. an add-on's own page in the client (the Farm page) and its alerts
+    settings().alerts = "off";   // (no desktop alerts popping up while the test runs)
+    await exec(`(() => { const A = window.__bccAgent; let on = false, n = 3;
+      window.__provOk = A.provide("smoke", { name: "Smoke test", version: "1", acts: [["poke", "Poke it"]],
+        state: () => ({ badge: on ? "on" : "off", cards: [{ title: "Status", rows: [["Switch", on ? "on" : "off", on ? "ok" : ""], ["Count", String(n)]] }] }),
+        settings: () => [{ key: "on", type: "bool", label: "A switch", value: on, group: "Main" }, { key: "n", type: "number", label: "Count", value: n, min: 0, max: 10, group: "Main" },
+          { key: "hard", type: "bool", label: "A locked one", value: true, locked: true, why: "hardcore is on", group: "Main" }, { key: "<bad key>", type: "bool", label: "x", value: 1 }],
+        set: (k, v) => { if (k === "on") on = v; else if (k === "n") n = v; else return { ok: false, why: "no" }; A.changed("smoke"); return { ok: true }; },
+        act: (name) => { if (name !== "poke") return { ok: false }; let sent = 0; for (let i = 0; i < 10; i++) if (A.notify("smoke", { title: "Poked", body: "smoke alert " + i, tag: i < 9 ? "" : "last" })) sent++; window.__sent = sent; return { ok: true }; } });
+      return 0; })()`);
+    const prov = await waitFor(() => (w.provided || []).find((p) => p.id === "smoke"), 6000);
+    ok(prov && prov.name === "Smoke test" && prov.state.badge === "off" && prov.settings.length === 3 && prov.state.cards[0].rows[1][1] === "3", "an add-on hands its page to the client (status, settings; a malformed one left out)", prov);
+    const ask = (q) => games.ask(w, "provider", { id: "smoke", ...q }, 8000);
+    const s1 = await ask({ what: "set", key: "on", value: true });
+    ok(s1 && s1.ok && await waitFor(() => { const p = (w.provided || []).find((x) => x.id === "smoke"); return p && p.state.badge === "on"; }, 6000), "a setting changed on the Farm page goes through the add-on's own setter, and the page follows", s1);
+    const s2 = await ask({ what: "set", key: "n", value: 99 });
+    ok(s2 && s2.ok && await waitFor(() => { const p = (w.provided || []).find((x) => x.id === "smoke"); return p && p.settings.find((x) => x.key === "n").value === 10; }, 6000), "...a number past its limit stops at the limit", s2);
+    const s3 = await ask({ what: "set", key: "hard", value: false });
+    ok(s3 && !s3.ok && /hardcore/.test(s3.why), "...a locked setting is refused, with its reason", s3);
+    const s4 = await ask({ what: "set", key: "nope", value: 1 });
+    ok(s4 && !s4.ok, "...and one it doesn't have is refused", s4);
+    const before = farm.alerts().length;
+    const s5 = await ask({ what: "act", name: "poke" });
+    const nSent = await exec("window.__sent");
+    ok(s5 && s5.ok && nSent === 8 && await waitFor(() => farm.alerts().length - before === 8, 5000), "its alerts reach the client, at most 8 a minute", { sent: nSent, got: farm.alerts().length - before });
+    ok(farm.alerts().slice(-1)[0].body === "smoke alert 7" && farm.alerts().slice(-1)[0].who === "Smoke", "...each with which game and what it said", farm.alerts().slice(-1)[0]);
+    ok(!JSON.stringify(farm.alerts()).includes("<bad key>"), "...and nothing it didn't hand over properly");
+    settings().alerts = "all";
+
+    // 12c. the drawn body's fits, kept by the client for every account
+    const fitRound = await exec(`(async () => { const F = window.__bccAgent.fits; const c = document.createElement("canvas"); c.width = 6; c.height = 4; c.getContext("2d").fillRect(0, 0, 3, 3);
+      const b = await new Promise((r) => c.toBlob(r, "image/png")); const png = new Uint8Array(await b.arrayBuffer());
+      const put = await F.put("smoke|R0", { h: "abcd1", k: "smoke|fit", tx: 1, ty: 2, ww: 6, wh: 4, w: 6, ht: 4 }, png);
+      const junk = await F.put("smoke|R0", { h: "abcd2", k: "smoke|junk" }, new TextEncoder().encode("not a picture at all"));
+      const list = await F.list("smoke|R0", 0); const g = await F.get("smoke|R0", "abcd1");
+      const bmp = await createImageBitmap(new Blob([g.png], { type: "image/png" }));
+      await F.clear("smoke|R0");
+      return { put, junk, n: list.length, k: g.k, tx: g.tx, w: bmp.width, h: bmp.height, after: (await F.list("smoke|R0", 0)).length }; })()`);
+    ok(fitRound && fitRound.put && !fitRound.junk && fitRound.n === 1 && fitRound.k === "smoke|fit" && fitRound.tx === 1 && fitRound.w === 6 && fitRound.h === 4 && fitRound.after === 0,
+      "a game page keeps a fitted picture in the client's shared store and gets it back whole (and only pictures go in)", fitRound);
+
+    // 13. safe mode: no add-ons at all
     await games.reload(w, { safe: true });
     await waitFor(() => w.status.screen === "Login", 120000);
     await sleep(1500);
     ok(await exec("typeof window.__smoke") === "undefined" && w.injected.length === 0, "safe mode loads no add-ons");
-    ok(/SAFE MODE/.test(w.win.getTitle()), "and says so in the title", w.win.getTitle());
+    ok(/SAFE MODE/.test(games.label(w)) && /SAFE MODE/.test(home().getTitle()), "and says so in the window's title", home().getTitle());
 
-    // 12. the update check, on the real game
+    // 14. switching one add-on off for this tab only
+    await games.reload(w, { safe: false });
+    await waitFor(() => w.status.screen === "Login", 120000);
+    await games.setOff(w, ad.id, true);
+    await waitFor(() => w.status.screen === "Login", 120000);
+    await sleep(1500);
+    ok(await exec("typeof window.__smoke") === "undefined" && w.skipped.some((s) => s.id === ad.id && s.off) && w.injected.some((x) => x.id === "fusam"), "an add-on switched off for this tab stays out; the others load", { injected: w.injected.map((x) => x.id) });
+    ok(accounts.get(a.id).addons.includes(ad.id), "...and the account keeps it ticked for next time");
+
+    // 15. the update check, on the real game
     const r = await compatRun;
     ok(r && r.counts.changed > 0 && r.from && r.to, "the update check read both versions and compared them", r && { from: r.from, to: r.to, ...r.counts });
 
-    // 13. memory is being read
+    // 16. memory and processor are being read
     await sleep(16000);
-    ok(w.mem > 50, "memory is read for each window", w.mem + " MB");
+    ok(w.mem > 50, "memory is read for each tab", w.mem + " MB");
+    ok(w.status.heapMax > 0 && w.status.fps && w.status.fps.max >= 0, "the page's memory ceiling and the game's own frame caps come through", { heapMax: w.status.heapMax, fps: w.status.fps });
+    // power: the game on screen is first in line for the processor; the graphics card is named
+    tabs.choose(w.id);
+    const P = require("node:os").constants.priority;
+    const pr = await waitFor(() => { const p = require("node:os").getPriority(w.wc.getOSProcessId()); return p === P.PRIORITY_ABOVE_NORMAL ? p : 0; }, 8000);
+    ok(pr === P.PRIORITY_ABOVE_NORMAL, "the game on screen gets a higher priority on the processor", pr);
+    tabs.choose("home");
+    const low = await waitFor(() => { const p = require("node:os").getPriority(w.wc.getOSProcessId()); return p === P.PRIORITY_NORMAL ? "normal" : ""; }, 8000);
+    ok(low === "normal", "...and gives it back when you look away", low);
+    tabs.choose(w.id);
+    const card = await waitFor(() => state.gpu && state.gpu.card, 10000);
+    ok(!!card && state.gpu.started === "high", "the graphics card it draws on is named (the fast one asked for)", { card, started: state.gpu.started, accel: state.gpu.accel });
+
+    // 17. closing the tab
+    games.close(w);
+    await sleep(800);
+    ok(!tabs.has(a.id) && !games.get(a.id) && tabs.active === "home", "closing it takes the tab away and Home comes up");
+
+    // ── the studio, as tabs ─────────────────────────────────────────
+    // (on a port of its own, so a studio you run on 4780 is never touched; only the studio this test started is stopped)
+    settings().studioPort = 4796;
+    if (!tools.folder()) console.log("  (no farm folder on this computer: the studio checks are skipped)");
+    else {
+      const r1 = await tools.openTool("map");
+      const st1 = tools.state();
+      ok(r1.ok && st1.state === "up" && st1.ours, "the client starts the farm's own studio from its folder", { r1, state: st1.state, ours: st1.ours, folder: st1.folder, said: st1.out.slice(-4) });
+      ok(tabs.has("tool:map") && tabs.kind("tool:map") === "tool" && tabs.active === "tool:map", "the map studio opens as a tab", tabs.list());
+      const mapWc = () => tools.tabs().find((t) => t.id === "tool:map") && require("electron").webContents.getAllWebContents().find((x) => /:4796\/map/.test(x.getURL()));
+      const mapUp = await waitFor(async () => { const x = mapWc(); if (!x || x.isLoading()) return null; const n = await x.executeJavaScript("document.body ? document.body.children.length : 0"); return n > 0 ? { title: x.getTitle(), kids: n } : null; }, 40000);
+      ok(!!mapUp, "its page loads from the studio", mapUp);
+      const mx = mapWc();
+      if (mx) {
+        await mx.executeJavaScript("location.href = 'http://localhost:1/'; 0").catch(() => 0);
+        await sleep(800);
+        ok(/:4796\/map/.test(mx.getURL()), "a studio page can't wander off to anywhere else", mx.getURL());
+      }
+      const r2 = await tools.openTool("trance");
+      const trUp = await waitFor(async () => { const x = require("electron").webContents.getAllWebContents().find((y) => /:4796\/trance/.test(y.getURL())); if (!x || x.isLoading()) return null; return x.getTitle() || "loaded"; }, 30000);
+      ok(r2 && r2.ok && tabs.list().includes("tool:trance") && !!trUp, "the trance editor opens as a tab beside it", { title: trUp, strip: tabs.list() });
+      tabs.popOut("tool:map");
+      await sleep(1200);
+      ok(tabs.popped("tool:map") && !tabs.list().includes("tool:map"), "a studio page pops out into its own window too");
+      tabs.popIn("tool:map");
+      await sleep(600);
+      ok(!tabs.popped("tool:map") && tabs.active === "tool:map" && /:4796\/map/.test((mapWc() || { getURL: () => "" }).getURL()), "...and back, still on its page");
+      tools.closeTool("tool:map"); tools.closeTool("tool:trance");
+      ok(!tabs.has("tool:map") && !tabs.has("tool:trance"), "closing a studio tab takes it away");
+      tools.stop();
+      const down = await waitFor(() => tools.state().state === "off", 8000);
+      ok(!!down, "the studio the client started stops when asked", tools.state().state);
+      settings().studioPort = 4780;
+    }
   } catch (e) {
     ok(false, "the smoke test itself threw: " + (e && e.stack || e));
   }
   const bad = results.filter((x) => !x.ok);
   console.log(`\n${results.length - bad.length} of ${results.length} passed in ${Math.round((Date.now() - t0) / 1000)} s.`);
-  for (const w of games.all()) { try { w.win.destroy(); } catch (e) { /* fine */ } }
+  for (const w of games.all()) { try { games.close(w); } catch (e) { /* fine */ } }
   setTimeout(() => { try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch (e) { /* Windows may hold it a moment */ } app.exit(bad.length ? 1 : 0); }, 500);
 }
 

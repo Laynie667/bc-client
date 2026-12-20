@@ -1,4 +1,5 @@
-// Your accounts. Each one opens in its own window with its own storage, so several can be signed in at once.
+// Your accounts. Each one opens in its own tab (or its own window) with its own storage, so several can be signed in at
+// once.
 // A password is only ever kept if you type it in yourself and tick "remember". It's encrypted by Windows for your
 // Windows user (Electron's safeStorage), it never leaves this computer, and it's only handed to the game's own sign-in.
 "use strict";
@@ -26,6 +27,7 @@ function createAccounts(dir, safeStorage) {
     autoLogin: !!a.autoLogin,
     rejoin: a.rejoin !== false,
     fullSpeed: a.fullSpeed !== false,
+    popped: a.popped === true,
     addons: Array.isArray(a.addons) ? a.addons.slice() : [],
     fusamAccount: Array.isArray(a.fusamAccount) ? a.fusamAccount.slice() : [],
     member: a.member || 0,
@@ -52,7 +54,7 @@ function createAccounts(dir, safeStorage) {
     update(id, fields) {
       const a = get(id); if (!a) return null;
       for (const k of ["label", "site", "loginName"]) if (typeof fields[k] === "string") a[k] = fields[k].slice(0, 80);
-      for (const k of ["autoRelog", "autoLogin", "rejoin", "fullSpeed"]) if (typeof fields[k] === "boolean") a[k] = fields[k];
+      for (const k of ["autoRelog", "autoLogin", "rejoin", "fullSpeed", "popped"]) if (typeof fields[k] === "boolean") a[k] = fields[k];
       if (Array.isArray(fields.addons)) a.addons = fields.addons.filter((x) => typeof x === "string");
       if (!a.secret) { a.autoRelog = false; a.autoLogin = false; }   // (nothing to sign in with)
       save();

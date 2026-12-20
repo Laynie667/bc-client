@@ -1,12 +1,13 @@
-// BC Client: the main process. It opens the home window (your accounts, add-ons, health, update check, bug reports)
-// and one game window per account, and ties the pieces together.
+// BC Client: the main process. It opens the client's window (Home: your accounts, add-ons, health, update check, bug
+// reports; and a tab for each open game, any of which can pop out into a window of its own), and ties the pieces
+// together.
 "use strict";
 const ICON_PATH = require("node:path").join(__dirname, "../../build/icon.png");
 const ICON = require("node:fs").existsSync(ICON_PATH) ? ICON_PATH : undefined;
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
-const { app, BrowserWindow, ipcMain, dialog, shell, clipboard, net, session, safeStorage, Notification } = require("electron");
+const { app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard, net, session, safeStorage, Notification } = require("electron");
 
 // (Electron's own notice that the game's site sets no content-security policy: true, nothing we can change, and only noise)
 process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = "true";
@@ -17,8 +18,15 @@ const THROWAWAY = SMOKE || !!DEMO;
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.commandLine.appendSwitch("disable-background-timer-throttling");
 app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
-app.setAppUserModelId("BC Client");
+// (the installed copy's Start-menu shortcut carries the build's id: alerts from Windows need the two to match)
+app.setAppUserModelId(app.isPackaged ? "club.bcclient.app" : "BC Client");
 if (THROWAWAY) app.setPath("userData", fs.mkdtempSync(path.join(os.tmpdir(), "bc-client-" + (SMOKE ? "smoke" : "demo") + "-")));
+// which graphics card draws (read before the app starts: Chromium picks it once). On a laptop with two, the browser
+// usually draws on the power-saving one; the client asks for the fast one unless you say otherwise.
+const GPU = (() => { try { return JSON.parse(fs.readFileSync(path.join(app.getPath("userData"), "settings.json"), "utf8")).gpu || "high"; } catch (e) { return "high"; } })();
+if (GPU === "high") app.commandLine.appendSwitch("force_high_performance_gpu");
+else if (GPU === "low") app.commandLine.appendSwitch("force_low_power_gpu");
+else if (GPU === "off") app.disableHardwareAcceleration();
 
 const H = require("./hosts");
 const C = require("./compat");
@@ -27,21 +35,30 @@ const { createAccounts } = require("./accounts");
 const { createAddons } = require("./addons");
 const { createLogbook } = require("./logbook");
 const { createGameWindows } = require("./gamewin");
+const { createTabs } = require("./tabs");
+const { createTools } = require("./tools");
+const { createFitStore } = require("./fitstore");
 const Report = require("./report");
+const Q = require("./quick");
 
 const VERSION = require("../../package.json").version;
-const DEFAULTS = { site: "elementfx", gameCheckMin: 30, autoUpdateAddons: true, addonCheckHours: 6, crashReload: true, hangReloadSec: 90, memWarnMB: 3000, menuBar: true, lastGameVersion: "", compatFrom: "" };
+const DEFAULTS = { site: "elementfx", gameCheckMin: 30, autoUpdateAddons: true, addonCheckHours: 6, crashReload: true, hangReloadSec: 90, memWarnMB: 3000, openIn: "tabs", bgFps: 60, gpu: "high", boost: true, studioFolder: "", studioPort: 4780, alerts: "all", alertsPrivate: false, lastGameVersion: "", compatFrom: "" };
 
 if (!THROWAWAY && !app.requestSingleInstanceLock()) { app.quit(); }
 
 let home = null;
-const state = { game: { newest: "", checkedAt: 0, checking: false, progress: "" }, compat: null };
+let toolsQuit = null, fitsFlush = null, fitsStats = null;   // (stops a studio the client started, when it quits)
+let powerNow = { total: 0, gpuMem: 0, gpuCpu: 0 };
+const state = { game: { newest: "", checkedAt: 0, checking: false, progress: "" }, compat: null, gpu: { started: GPU, card: "", accel: {} } };
 
 app.whenReady().then(async () => {
   const dataDir = app.getPath("userData");
   const compatDir = path.join(dataDir, "compat");
   const settingsFile = path.join(dataDir, "settings.json");
   let settings = { ...DEFAULTS, ...readJson(settingsFile, {}) };
+  settings.quick = Q.clean(settings.quick);
+  if (!settings.quickSeen || typeof settings.quickSeen !== "object") settings.quickSeen = {};
+  if (!settings.alertsMute || typeof settings.alertsMute !== "object" || Array.isArray(settings.alertsMute)) settings.alertsMute = {};
   const saveSettings = () => writeJson(settingsFile, settings, 50);
   const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, "../catalog.json"), "utf8"));
   const agentCode = fs.readFileSync(path.join(__dirname, "../game/agent.js"), "utf8") + "\n//# sourceURL=bc-client/agent.js\n";
@@ -202,45 +219,149 @@ app.whenReady().then(async () => {
   let changeTimer = 0;
   function changed() {
     if (changeTimer) return;
-    changeTimer = setTimeout(() => { changeTimer = 0; if (home && !home.isDestroyed()) home.webContents.send("L:changed", snapshot()); }, 300);
+    changeTimer = setTimeout(() => {
+      changeTimer = 0;
+      const snap = snapshot();
+      if (home && !home.isDestroyed()) home.webContents.send("L:changed", snap);
+      for (const id of tabs.poppedIds()) { const h = tabs.hostOf(id); if (h && !h.isDestroyed() && !h.webContents.isLoading()) h.webContents.send("L:changed", snap); }
+    }, 300);
   }
   logbook.onEvent(() => changed());
 
+  // the client's window: Home (accounts, add-ons, health…) and a tab for each open game
+  function makeHome() {
+    if (home && !home.isDestroyed()) return home;
+    const b = settings.homeBounds && typeof settings.homeBounds === "object" ? settings.homeBounds : {};
+    home = new BrowserWindow({ width: b.width || 1320, height: b.height || 880, x: b.x, y: b.y, minWidth: 820, minHeight: 560, title: "BC Client", backgroundColor: "#17131a", autoHideMenuBar: true,
+      show: false, icon: ICON,
+      webPreferences: { preload: path.join(__dirname, "../launcher/preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false } });
+    if (b.maximized) home.maximize();
+    home.setMenu(null);
+    home.loadFile(path.join(__dirname, "../launcher/index.html"));
+    home.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//i.test(url)) shell.openExternal(url); return { action: "deny" }; });
+    home.webContents.on("will-navigate", (e) => e.preventDefault());
+    home.webContents.on("before-input-event", (e, input) => { if (tabs.key(input)) e.preventDefault(); });
+    home.on("resize", () => tabs.relayout());
+    home.on("enter-full-screen", () => tabs.relayout()); home.on("leave-full-screen", () => tabs.relayout());
+    const me = home;
+    me.on("close", (e) => {
+      const inTabs = tabs.list().filter((id) => tabs.kind(id) === "game" && games.get(id));
+      const signedIn = inTabs.filter((id) => games.get(id).status.member);
+      if (!me.__sure && signedIn.length && !THROWAWAY) {
+        e.preventDefault();
+        const names = signedIn.map((id) => (accounts.get(id) || {}).label).join(", ");
+        dialog.showMessageBox(me, { type: "question", buttons: ["Close them", "Keep them open"], defaultId: 0, cancelId: 1, title: "BC Client",
+          message: `Close the client's window and its game tabs?`, detail: `${names} ${signedIn.length > 1 ? "are" : "is"} signed in. Closing signs out of the game. (A game popped out into its own window stays open.)` })
+          .then((r) => { if (r.response === 0) { me.__sure = true; me.close(); } }).catch(() => { /* fine */ });
+        return;
+      }
+      try { settings.homeBounds = { ...me.getNormalBounds(), maximized: me.isMaximized() }; saveSettings(); } catch (err) { /* fine */ }
+      for (const id of tabs.homeClosing()) { const w = games.get(id); if (w) games.close(w); else tabs.remove(id); }
+    });
+    me.on("closed", () => { if (home === me) home = null; });
+    me.once("ready-to-show", () => me.show());
+    return home;
+  }
   function showHome(tab, acct) {
-    if (!home || home.isDestroyed()) {
-      home = new BrowserWindow({ width: 1100, height: 760, minWidth: 820, minHeight: 560, title: "BC Client", backgroundColor: "#17131a", autoHideMenuBar: true,
-        icon: ICON,
-        webPreferences: { preload: path.join(__dirname, "../launcher/preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false } });
-      home.setMenu(null);
-      home.loadFile(path.join(__dirname, "../launcher/index.html"));
-      home.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//i.test(url)) shell.openExternal(url); return { action: "deny" }; });
-      home.webContents.on("will-navigate", (e) => e.preventDefault());
-      home.on("closed", () => { home = null; });
-    }
+    makeHome();
+    tabs.choose("home");
     if (tab) home.webContents.once("did-finish-load", () => home.webContents.send("L:tab", tab, acct || ""));
     if (tab && !home.webContents.isLoading()) home.webContents.send("L:tab", tab, acct || "");
-    if (home.isMinimized()) home.restore();
-    home.show(); home.focus();
   }
 
+  const tabs = createTabs({
+    home: makeHome, homeIfAny: () => (home && !home.isDestroyed() ? home : null), icon: ICON,
+    onChange: () => changed(), onTabs: () => tabsChanged(),
+    bounds: (id) => (accounts.raw(id) || {}).bounds || null,
+    saveBounds: (id, b) => { if (accounts.raw(id)) accounts.bounds(id, b); },
+    order: () => accounts.all().map((a) => a.id).concat(toolOrder()),
+    title: (id) => { const w = games.get(id); return w ? games.label(w) : toolTitle(id); },
+    closePopped: (id) => { const w = games.get(id); if (w) games.close(w); else closeTool(id); },
+  });
+  // the studio's pages are tabs too (tools.js, made once the games are)
+  let tools = null;
+  const toolOrder = () => (tools ? tools.order() : []), toolTitle = (id) => (tools ? tools.title(id) : "BC Client"), closeTool = (id) => { if (tools) tools.closeTool(id); else tabs.remove(id); }, toolTabs = () => (tools ? tools.tabs() : []);
+  // the strip changes right away (not on the slower state tick)
+  function tabsChanged() {
+    const t = tabsState();
+    if (typeof readAlerts === "function" && t.active !== "home") readAlerts(t.active);
+    if (home && !home.isDestroyed()) home.webContents.send("L:tabs", t);
+    for (const id of tabs.poppedIds()) { const h = tabs.hostOf(id); if (h && !h.isDestroyed()) h.webContents.send("L:tabs", t); }
+    changed();
+  }
+  function tabsState() { return { active: tabs.active, strip: tabs.list(), popped: tabs.poppedIds() }; }
+
   const games = createGameWindows({
-    accounts, addons, logbook, clientVersion: VERSION,
+    accounts, addons, logbook, tabs, clientVersion: VERSION, quiet: THROWAWAY,
     settings: () => settings, agentCode: () => agentCode,
     gameVersion, onChange: changed, onHooks, showHome,
+    onKey: (w, input) => { const b = Q.forKey(settings.quick, Q.pressed(input)); if (!b) return false; runQuick(w.id, b).then((r) => { if (r && !r.ok && r.why) games.send(w, "toast", { text: "BC Client: " + r.why }); }); return true; },
+    onExt: (w) => { let n = 0; for (const e of w.ext) if (settings.quickSeen[e.id] !== e.label) { settings.quickSeen[e.id] = e.label; n++; } if (n) { const ks = Object.keys(settings.quickSeen); for (const k of ks.slice(0, Math.max(0, ks.length - 150))) delete settings.quickSeen[k]; saveSettings(); } },
     onGameVersion: (ver) => sawVersion(ver, "page"),
+    onNotify: (w, n) => alert(w, n),
   });
+
+  // ── alerts from add-ons (their own pages' notify()) ─────────────
+  // Kept in memory only (the newest 100). A desktop alert comes up when that game isn't on screen, or always when the
+  // add-on says it matters; clicking it brings the game up. Off, muted per add-on, or with what it says hidden, in Settings.
+  const alerts = [];
+  let alertSeq = 0;
+  const alertTimes = new Map();   // acct -> recent times (the page's helper keeps to 8 a minute an add-on; this holds even if something goes round it)
+  function alert(w, n) {
+    const t = (alertTimes.get(w.id) || []).filter((x) => Date.now() - x < 60000);
+    if (t.length >= 12) return;
+    t.push(Date.now()); alertTimes.set(w.id, t);
+    const acct = accounts.get(w.id) || {};
+    const a = { n: ++alertSeq, at: Date.now(), acct: w.id, who: acct.label || "", id: String(n.id || ""), name: String(n.name || n.id || "An add-on").slice(0, 60),
+      title: String(n.title || "").slice(0, 90), body: String(n.body || "").slice(0, 300), kind: /^(ok|warn|bad|info)$/.test(n.kind) ? n.kind : "info", important: !!n.important, tag: String(n.tag || "").slice(0, 40), read: false };
+    if (a.tag) { const i = alerts.findIndex((x) => x.acct === a.acct && x.id === a.id && x.tag === a.tag); if (i >= 0) alerts.splice(i, 1); }
+    const seen = tabs.seen(w.id) && (() => { const host = tabs.hostOf(w.id); return host && !host.isDestroyed() && host.isFocused(); })();
+    if (seen) a.read = true;
+    alerts.push(a); if (alerts.length > 100) alerts.shift();
+    const muted = settings.alertsMute && settings.alertsMute[a.id];
+    if (settings.alerts !== "off" && !muted && (!seen || (a.important && settings.alerts === "all"))) desktopAlert(a);
+    changed();
+  }
+  const shownAlerts = new Map();   // (Windows forgets an alert if nothing holds on to it: these are held till clicked or closed)
+  function desktopAlert(a) {
+    try {
+      if (!Notification.isSupported()) return;
+      const hide = settings.alertsPrivate;
+      const title = (a.who ? a.who + " · " : "") + (hide ? a.name : (a.title || a.name));
+      const body = hide ? "Something happened. Open the client to see." : (a.body || (a.title ? a.name : ""));
+      const note = new Notification({ title, body, icon: ICON, silent: !a.important, urgency: a.important ? "critical" : "normal" });
+      note.on("click", () => { shownAlerts.delete(a.n); readAlerts(a.acct); if (games.get(a.acct)) tabs.choose(a.acct); else showHome("farm"); });
+      note.on("close", () => shownAlerts.delete(a.n));
+      note.on("failed", () => shownAlerts.delete(a.n));
+      shownAlerts.set(a.n, note);
+      if (shownAlerts.size > 20) shownAlerts.delete(shownAlerts.keys().next().value);
+      note.show();
+      const host = tabs.hostOf(a.acct);
+      if (host && !host.isDestroyed() && !host.isFocused()) host.flashFrame(true);
+    } catch (e) { /* no alerts on this computer */ }
+  }
+  function readAlerts(acct) { let n = 0; for (const a of alerts) if (!a.read && (!acct || a.acct === acct)) { a.read = true; n++; } if (n) changed(); }
+  toolsQuit = () => tools && tools.quitting();
+  tools = createTools({ tabs, settings: () => settings, save: () => saveSettings(), onChange: () => changed(), event: (text) => logbook.event(null, "studio", text),
+    home: makeHome, showHome: (t) => showHome(t), icon: ICON });
 
   function snapshot() {
     return {
       client: { version: VERSION, electron: process.versions.electron, chrome: process.versions.chrome, data: dataDir, smoke: SMOKE },
+      gpu: state.gpu, power: powerNow, fits: fitsStats ? fitsStats() : [],
       settings, canEncrypt: accounts.canEncrypt(),
       game: { ...state.game, lastSeen: settings.lastGameVersion },
       accounts: accounts.all().map((a) => {
         const w = games.get(a.id);
         return { ...a, live: w ? { open: true, safe: w.safe, ver: w.ver, screen: w.status.screen || "", room: w.status.room || "", member: w.status.member || 0,
-          name: w.status.name || "", connected: !!w.status.connected, mem: w.mem, heap: w.status.heap || 0, hung: !!w.hungAt, crashes: w.crashes.length,
-          injected: w.injected, skipped: w.skipped, cost: games.heaviest(w), menu: w.menu.length, loginPaused: w.login.paused, fusam: w.fusam || null } : { open: false } };
+          name: w.status.name || "", connected: !!w.status.connected, mem: w.mem, cpu: w.cpu, heap: w.status.heap || 0, heapMax: w.status.heapMax || 0, hung: !!w.hungAt, crashes: w.crashes.length,
+          injected: w.injected, skipped: w.skipped, cost: games.heaviest(w), menu: w.menu.length, commands: w.menu.map((m) => ({ id: m.id, addonName: m.addonName, caption: m.caption })),
+          loginPaused: w.login.paused, fusam: w.fusam || null, ext: w.ext || [], fps: w.fps, off: [...w.off], popped: tabs.popped(a.id), seen: tabs.seen(a.id), provided: w.provided || [] } : { open: false } };
       }),
+      tabs: tabsState(),
+      toolTabs: toolTabs(), studio: tools ? tools.state() : null,
+      alerts: alerts.slice(-60), unread: alerts.reduce((m, a) => { if (!a.read) m[a.acct] = (m[a.acct] || 0) + 1; return m; }, {}),
+      quickButtons: Object.fromEntries(accounts.all().map((a) => { const w = games.get(a.id); return [a.id, w ? Q.buttonsFor(settings.quick, { acct: a.id, ext: w.ext || [], fusam: !!(w.fusam && !w.safe) }) : []]; })),
       addons: addons.all().map((x) => ({ ...x, path: x.path || "" })),
       catalog: addons.catalog(),
       events: logbook.events(null, 80),
@@ -255,6 +376,28 @@ app.whenReady().then(async () => {
   ipcMain.on("bcc:hooks", (e, h) => games.hooks(e.sender, h));
   ipcMain.on("bcc:log", (e, x) => games.log(e.sender, x));
   ipcMain.on("bcc:menu", (e, list) => games.menu(e.sender, list));
+  ipcMain.on("bcc:ext", (e, list) => games.ext(e.sender, list));
+  ipcMain.on("bcc:provided", (e, list) => games.provided(e.sender, list));
+  // the drawn body's fits, one store for every account (fitstore.js); a new one is told to the other games
+  const fits = createFitStore(path.join(dataDir, "fits"));
+  fitsFlush = () => fits.flush(); fitsStats = () => fits.stats();
+  let fitsNewT = null; const fitsNewFrom = new Set();
+  ipcMain.handle("bcc:fits", (e, op, stamp, a, b) => {
+    const w = games.fromSender(e.sender); if (!w) return null;
+    stamp = String(stamp || "");
+    if (op === "list") return fits.list(stamp, Number(a) || 0);
+    if (op === "get") { const r = fits.get(stamp, String(a || "")); return r ? { ...r, png: r.png ? new Uint8Array(r.png) : null } : null; }
+    if (op === "put") {
+      const ok = fits.put(stamp, a, b);
+      if (ok) { fitsNewFrom.add(w.id); if (!fitsNewT) fitsNewT = setTimeout(() => { fitsNewT = null; const from = new Set(fitsNewFrom); fitsNewFrom.clear(); for (const o of games.all()) if (!from.has(o.id) || from.size > 1) games.send(o, "fits-new", { stamp }); }, 3000); }
+      return ok;
+    }
+    if (op === "touch") { fits.touch(stamp, Array.isArray(a) ? a.map(String) : []); return true; }
+    if (op === "clear") { fits.clear(stamp); return true; }
+    if (op === "stats") return fits.stats();
+    return null;
+  });
+  ipcMain.on("bcc:notify", (e, n) => games.notify(e.sender, n));
   ipcMain.on("bcc:answer", (_e, ask, v) => games.answer(ask, v));
   ipcMain.on("bcc:gm-set", (e, id, k, json) => games.gmSet(e.sender, id, String(k), String(json)));
   ipcMain.on("bcc:gm-del", (e, id, k) => games.gmDel(e.sender, id, String(k)));
@@ -278,20 +421,88 @@ app.whenReady().then(async () => {
   });
 
   // ── the home window's asks ──────────────────────────────────────
+  // the home window may ask anything below; a popped-out game's own bar only a few things, and only about its own game
+  const BAR_ASKS = new Set(["state", "stage", "tab-menu", "pop-in", "quick", "show-home", "close", "reload", "tab"]);
   const L = (name, fn) => ipcMain.handle("L:" + name, async (e, ...a) => {
-    if (!home || e.sender !== home.webContents) throw new Error("not from the home window");
-    return fn(...a);
+    if (home && !home.isDestroyed() && e.sender === home.webContents) return fn(...a);
+    const mine = tabs.barFor(e.sender);
+    if (mine && BAR_ASKS.has(name)) {
+      if (name !== "state" && name !== "stage" && name !== "show-home" && a[0] !== mine) throw new Error("a window's bar only speaks for its own game");
+      return fn(...a);
+    }
+    throw new Error("not from the client's own pages");
   });
+  // (the stage is said by the page itself, so it needs the sender)
+  ipcMain.handle("L:stage", (e, r) => { tabs.stage(e.sender, r); return true; });
+  L("tab", (id) => { tabs.choose(String(id || "home")); return true; });
+  L("cover", (on) => { tabs.cover(!!on); return true; });
+  L("show-home", (tab, acct) => { showHome(tab || "", acct || ""); return true; });
+  L("tab-menu", (id) => { const w = games.get(id); if (w) games.tabMenu(w, tabs.hostOf(id)); else toolMenu(id); return true; });
+  L("pop-out", (id) => { if (accounts.raw(id)) accounts.update(id, { popped: true }); tabs.popOut(id); return true; });
+  L("pop-in", (id) => { if (accounts.raw(id)) accounts.update(id, { popped: false }); tabs.popIn(id); return true; });
+  // the strip's +: open an account (or a studio page)
+  L("open-menu", () => {
+    const closed = accounts.all().filter((a) => !games.get(a.id));
+    const tpl = closed.length ? closed.map((a) => ({ label: "Open " + a.label.replace(/&/g, "&&"), click: () => games.open(a.id) }))
+      .concat([{ label: "In safe mode (no add-ons)", submenu: closed.map((a) => ({ label: a.label.replace(/&/g, "&&"), click: () => games.open(a.id, { safe: true }) })) }])
+      : [{ label: accounts.all().length ? "Every account is open" : "No accounts yet: add one on Home", enabled: false }];
+    const tools = toolMenuItems();
+    if (tools.length) tpl.push({ type: "separator" }, ...tools);
+    tpl.push({ type: "separator" }, { label: "Accounts on Home…", click: () => showHome("accounts") });
+    Menu.buildFromTemplate(tpl).popup({ window: makeHome() });
+    return true;
+  });
+  const toolMenuItems = () => (tools ? tools.menuItems() : []);
+  L("tab-close", (id) => { const w = games.get(id); if (w) games.askClose(w); else closeTool(id); return true; });
+  const toolMenu = (id) => { if (tools) tools.toolMenu(id); };
+  // the quick bar: a button pressed over one game (or its hotkey)
+  async function runQuick(acctId, buttonId) {
+    const w = games.get(acctId); if (!w) return { ok: false, why: "that game isn't open" };
+    const a = Q.actionFor(settings.quick, buttonId, { acct: acctId });
+    if (!a) return { ok: false, why: "there's no such button any more" };
+    if (a.client) {
+      if (a.client.kind === "url") { shell.openExternal(a.client.url).catch(() => {}); return { ok: true }; }
+      if (a.client.kind === "tab") { if (games.get(a.client.acct)) tabs.choose(a.client.acct); else if (accounts.raw(a.client.acct)) await games.open(a.client.acct); else return { ok: false, why: "that account isn't in the client any more" }; return { ok: true }; }
+      if (a.client.kind === "tool") return openTool(a.client.tool);
+      return { ok: false, why: "unknown button" };
+    }
+    const r = await games.ask(w, "quick", { q: a.page }, 15000);
+    try { if (!w.wc.isDestroyed()) w.wc.focus(); } catch (e) { /* fine */ }
+    return r || { ok: false, why: "the game didn't answer (is it still loading?)" };
+  }
+  const openTool = (tool) => (tools ? tools.openTool(tool) : Promise.resolve({ ok: false, why: "not ready yet" }));
+  L("studio-open", (tool) => openTool(String(tool || "")));
+  L("studio-start", () => tools.ensure());
+  L("studio-stop", () => tools.stop());
+  L("studio-restart", () => tools.restart());
+  L("studio-folder", () => tools.pickFolder());
+  L("studio-folder-clear", () => { settings.studioFolder = ""; saveSettings(); changed(); return true; });
+  // the Farm page: change an add-on's setting, or press one of its buttons, in one game (through the add-on's own set())
+  L("provider-set", async (acctId, id, key, value) => {
+    const w = games.get(String(acctId || "")); if (!w) return { ok: false, why: "that game isn't open" };
+    const r = await games.ask(w, "provider", { id: String(id || ""), what: "set", key: String(key || ""), value: typeof value === "object" ? null : value }, 10000);
+    return r || { ok: false, why: "the game didn't answer" };
+  });
+  L("provider-act", async (acctId, id, name) => {
+    const w = games.get(String(acctId || "")); if (!w) return { ok: false, why: "that game isn't open" };
+    const r = await games.ask(w, "provider", { id: String(id || ""), what: "act", name: String(name || "") }, 10000);
+    return r || { ok: false, why: "the game didn't answer" };
+  });
+  L("alerts-read", (acctId) => { readAlerts(acctId ? String(acctId) : ""); return true; });
+  L("alerts-mute", (id, on) => { settings.alertsMute = settings.alertsMute || {}; if (on) settings.alertsMute[String(id).slice(0, 40)] = true; else delete settings.alertsMute[String(id)]; saveSettings(); changed(); return true; });
+  L("quick", (acctId, buttonId) => runQuick(String(acctId || ""), String(buttonId || "")));
+  L("quick-config", (q) => { settings.quick = Q.clean(q); saveSettings(); changed(); return settings.quick; });
+  L("quick-kinds", () => ({ kinds: Q.KINDS, room: Q.ROOM, screens: Q.SCREENS, tools: Q.TOOLS }));
   L("state", () => snapshot());
   L("acct-add", (f) => { const a = accounts.add(f || {}); changed(); return a; });
   L("acct-update", (id, f) => { const a = accounts.update(id, f || {}); if (a && typeof f.fullSpeed === "boolean") games.setFullSpeed(id, f.fullSpeed); changed(); return a; });
   L("acct-password", async (id, pw) => { const r = await accounts.setPassword(id, typeof pw === "string" ? pw : ""); changed(); return r; });
-  L("acct-remove", (id, forget) => { const w = games.get(id); if (w) w.win.close(); const ok = accounts.remove(id); if (ok && forget) { addons.gmForget(id); logbook.forget(id); session.fromPartition("persist:acct-" + id).clearStorageData().catch(() => {}); } changed(); return ok; });
+  L("acct-remove", (id, forget) => { const w = games.get(id); if (w) games.close(w); const ok = accounts.remove(id); if (ok && forget) { addons.gmForget(id); logbook.forget(id); session.fromPartition("persist:acct-" + id).clearStorageData().catch(() => {}); } changed(); return ok; });
   L("acct-move", (id, dir) => { accounts.move(id, dir); changed(); });
   L("open", (id, o) => games.open(id, o || {}).then(() => true));
   L("reload", (id, o) => { const w = games.get(id); return w ? games.reload(w, { ...(o || {}), why: (o && o.safe) ? "Reloaded in safe mode." : "Reloaded from the home window." }).then(() => true) : false; });
-  L("focus", (id) => { const w = games.get(id); if (w) { if (w.win.isMinimized()) w.win.restore(); w.win.show(); w.win.focus(); } return !!w; });
-  L("close", (id) => { const w = games.get(id); if (w) w.win.close(); return !!w; });
+  L("focus", (id) => { const w = games.get(id); if (w) tabs.choose(id); return !!w; });
+  L("close", (id) => { const w = games.get(id); if (w) games.askClose(w); return !!w; });
   L("addon-known", async (id) => { const a = await addons.installKnown(id); changed(); return a; });
   L("addon-url", async (url) => { const a = await addons.installUrl(url); changed(); return a; });
   L("addon-file", async () => {
@@ -311,9 +522,15 @@ app.whenReady().then(async () => {
     changed(); return r;
   });
   L("settings", (f) => {
-    for (const k of Object.keys(DEFAULTS)) if (k in (f || {}) && typeof f[k] === typeof DEFAULTS[k]) settings[k] = f[k];
+    for (const k of Object.keys(DEFAULTS)) if (k !== "studioFolder" && k in (f || {}) && typeof f[k] === typeof DEFAULTS[k]) settings[k] = f[k];   // (the farm folder only through its own picker)
     if (!H.SITES[settings.site]) settings.site = "elementfx";
-    saveSettings(); games.rebuildMenus(); changed(); return settings;
+    if (!/^(tabs|windows)$/.test(settings.openIn)) settings.openIn = "tabs";
+    if (![0, 15, 30, 60].includes(settings.bgFps)) settings.bgFps = 60;
+    if (!/^(high|low|auto|off)$/.test(settings.gpu)) settings.gpu = "high";
+    settings.boost = settings.boost !== false;
+    if (!/^(all|away|off)$/.test(settings.alerts)) settings.alerts = "all";
+    if (!(Number.isInteger(settings.studioPort) && settings.studioPort >= 1024 && settings.studioPort <= 65535)) settings.studioPort = 4780;
+    saveSettings(); games.confAll(); changed(); return settings;
   });
   L("game-check", () => gameCheck());
   L("compat-run", (o) => runCompat(o || {}));
@@ -336,6 +553,18 @@ app.whenReady().then(async () => {
   L("copy", (text) => { clipboard.writeText(String(text)); return true; });
   L("open-external", (url) => { if (/^https:\/\//i.test(String(url))) shell.openExternal(String(url)); return true; });
   L("open-data", () => shell.openPath(dataDir));
+  // start the client again (a new graphics card choice is read at start-up): asks first if any game is signed in
+  L("restart", async () => {
+    const signedIn = games.all().filter((w) => w.status.member);
+    if (signedIn.length && !THROWAWAY) {
+      const r = await dialog.showMessageBox(home, { type: "question", buttons: ["Restart", "Not now"], defaultId: 0, cancelId: 1, title: "BC Client",
+        message: "Restart the client?", detail: signedIn.map((w) => (accounts.get(w.id) || {}).label || "A game").join(", ") + (signedIn.length > 1 ? " are" : " is") + " signed in. Restarting signs out of the game; the client opens your games again if you've set them to." });
+      if (r.response !== 0) return false;
+    }
+    if (home && !home.isDestroyed()) home.__sure = true;
+    app.relaunch(); app.quit();
+    return true;
+  });
 
   // the update check, cut down to the add-ons running in one window
   function compatFor(r, w) {
@@ -358,9 +587,39 @@ app.whenReady().then(async () => {
   setTimeout(fusamListTick, 5000);
   setInterval(fusamListTick, 12 * 3600000);
 
+  // ── power: which card draws, and the tab you're looking at first in line for the processor ──
+  // The card's name comes from the home page itself (the same drawing the games get).
+  async function readCard() {
+    try {
+      await app.getGPUInfo("complete");
+      const f = app.getGPUFeatureStatus();
+      state.gpu.accel = { canvas: f["2d_canvas"], webgl: f.webgl, compositing: f.gpu_compositing, video: f.video_decode };
+      if (home && !home.isDestroyed()) state.gpu.card = String(await home.webContents.executeJavaScript("(() => { const c = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl'); if (!c) return ''; const e = c.getExtension('WEBGL_debug_renderer_info'); const r = String(e ? c.getParameter(e.UNMASKED_RENDERER_WEBGL) : c.getParameter(c.RENDERER)); const m = /ANGLE \\([^,]+, ([^(]+?)\\s*(\\(|Direct|$)/.exec(r); return m ? m[1].trim() : r; })()")).slice(0, 120);
+      changed();
+    } catch (e) { /* fine: it shows as unknown */ }
+  }
+  setTimeout(readCard, 4000);
+  // every few seconds: the games you can see get "above normal" priority, the rest normal; the graphics process too
+  const prio = new Map();
+  function setPrio(pid, p) { if (!pid || prio.get(pid) === p) return; try { os.setPriority(pid, p); prio.set(pid, p); } catch (e) { prio.set(pid, p); } }
+  function powerTick() {
+    const P = os.constants.priority;
+    let anySeen = false;
+    for (const w of games.all()) {
+      if (w.wc.isDestroyed()) continue;
+      const seen = tabs.seen(w.id); anySeen = anySeen || seen;
+      setPrio(w.wc.getOSProcessId(), settings.boost && seen ? P.PRIORITY_ABOVE_NORMAL : P.PRIORITY_NORMAL);
+    }
+    const m = app.getAppMetrics();
+    const gpu = m.find((x) => x.type === "GPU");
+    if (gpu) setPrio(gpu.pid, settings.boost && anySeen ? P.PRIORITY_ABOVE_NORMAL : P.PRIORITY_NORMAL);
+    powerNow = { total: Math.round(m.reduce((s, x) => s + (x.memory ? x.memory.workingSetSize : 0), 0) / 1024), gpuMem: gpu && gpu.memory ? Math.round(gpu.memory.workingSetSize / 1024) : 0, gpuCpu: gpu && gpu.cpu ? Math.round(gpu.cpu.percentCPUUsage * 10) / 10 : 0 };
+  }
+  setInterval(powerTick, 3000);
+
   // ── timers ───────────────────────────────────────────────────────
   if (DEMO) {
-    require("./demo").run({ app, games, accounts, addons, logbook, runCompat, gameCheck, showHome, home: () => home, dataDir, outDir: DEMO });
+    require("./demo").run({ app, games, accounts, addons, logbook, runCompat, gameCheck, showHome, home: () => home, dataDir, outDir: DEMO, tabs, tools, settings: () => settings });
   } else if (!SMOKE) {
     gameCheck().catch(() => { /* offline */ });
     setInterval(() => gameCheck().catch(() => {}), Math.max(5, settings.gameCheckMin) * 60000);
@@ -374,11 +633,11 @@ app.whenReady().then(async () => {
     setInterval(addonTick, Math.max(1, settings.addonCheckHours) * 3600000);
     showHome();
   } else {
-    require("./smoke").run({ app, games, accounts, addons, logbook, runCompat, gameCheck, settings: () => settings, state, dataDir });
+    require("./smoke").run({ app, games, accounts, addons, logbook, runCompat, gameCheck, settings: () => settings, state, dataDir, tabs, runQuick, home: () => home, tools, farm: { alerts: () => alerts } });
   }
 
-  app.on("second-instance", () => showHome());
+  app.on("second-instance", () => { makeHome(); const h = home; if (h.isMinimized()) h.restore(); h.show(); h.focus(); });
 });
 
 app.on("window-all-closed", () => { flushAll(); app.quit(); });
-app.on("before-quit", () => flushAll());
+app.on("before-quit", () => { flushAll(); try { if (fitsFlush) fitsFlush(); } catch (e) { /* fine */ } try { if (toolsQuit) toolsQuit(); } catch (e) { /* fine */ } });

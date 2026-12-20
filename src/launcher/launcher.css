@@ -5,7 +5,46 @@
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-body { margin: 0; display: flex; height: 100vh; overflow: hidden; }
+body { margin: 0; display: flex; flex-direction: column; height: 100vh; overflow: hidden; }
+#homeui { flex: 1; display: flex; min-height: 0; }
+#stage { flex: 1; background: #000; min-height: 0; }
+
+/* the strip: Home, the games, the studio pages */
+#strip { flex: none; height: 38px; display: flex; align-items: stretch; gap: 2px; padding: 4px 6px 0; background: #120e15; border-bottom: 1px solid var(--line); overflow: hidden; -webkit-user-select: none; user-select: none; }
+.tab-btn { display: flex; align-items: center; gap: 7px; padding: 0 6px 0 10px; max-width: 230px; min-width: 0; border-radius: 9px 9px 0 0; color: var(--dim); cursor: pointer; border: 1px solid transparent; border-bottom: 0; }
+.tab-btn:hover { background: var(--panel); color: var(--text); }
+.tab-btn.on { background: var(--panel); color: var(--text); border-color: var(--line); box-shadow: inset 0 2px 0 var(--pink); }
+.tab-btn.home { padding-right: 12px; }
+.tab-btn .tab-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.tab-btn small { color: var(--faint); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 90px; }
+.tab-btn .tab-x { background: none; border: 0; color: var(--faint); border-radius: 5px; width: 20px; height: 20px; line-height: 18px; padding: 0; cursor: pointer; flex: none; }
+.tab-btn .tab-x:hover { background: var(--panel2); color: var(--bad); }
+.tab-btn .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--faint); }
+.dot.good { background: var(--good); } .dot.info { background: var(--info); } .dot.warn { background: var(--warn); } .dot.bad { background: var(--bad); }
+.mark.sm { width: 20px; height: 20px; border-radius: 6px; font-size: 10px; background: linear-gradient(135deg, var(--pink), #8d4fd0); display: grid; place-items: center; font-weight: 700; color: #fff; }
+.tab-add { align-self: center; background: none; border: 1px solid transparent; color: var(--dim); border-radius: 7px; width: 28px; height: 26px; font-size: 18px; line-height: 1; cursor: pointer; }
+.tab-add:hover { border-color: var(--line); color: var(--text); }
+.tab-popped { align-self: center; background: var(--panel2); border: 1px solid var(--line); color: var(--dim); border-radius: 7px; padding: 2px 9px; font-size: 12px; cursor: pointer; margin-left: 4px; }
+.tab-popped:hover { border-color: var(--pink); color: var(--text); }
+#strip > .muted { align-self: center; }
+
+/* the quick bar over a game */
+#quick { flex: none; height: 36px; display: flex; align-items: center; gap: 6px; padding: 0 8px; background: var(--panel); border-bottom: 1px solid var(--line); overflow: hidden; -webkit-user-select: none; user-select: none; }
+#quick .chips, #quick .chip { margin: 0; white-space: nowrap; }
+.qb-who { font-weight: 600; white-space: nowrap; }
+.qb-sep { width: 1px; align-self: stretch; margin: 7px 2px; background: var(--line); flex: none; }
+.qb-btns { flex: 1; display: flex; gap: 4px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; min-width: 0; align-items: center; }
+.qb { display: inline-flex; align-items: center; gap: 5px; flex: none; background: var(--panel2); border: 1px solid var(--line); border-radius: 7px; padding: 3px 9px; font-size: 12.5px; cursor: pointer; white-space: nowrap; color: var(--text); }
+.qb:hover { border-color: var(--pink); }
+.qb:disabled { opacity: .45; cursor: default; border-color: var(--line); }
+.qb.mine { border-color: #4b3a55; }
+.qb img { width: 18px; height: 18px; object-fit: contain; }
+.qb-icon { font-size: 14px; }
+.qb-msg { font-size: 12px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40%; }
+.qb-msg.warn { color: var(--warn); } .qb-msg.bad { color: var(--bad); }
+body.bar-page { background: var(--panel); }
+input.keybox { width: 150px; cursor: pointer; text-align: center; }
+body.gametab #toast { bottom: auto; top: 40px; right: 120px; padding: 5px 12px; white-space: nowrap; max-width: 55vw; overflow: hidden; text-overflow: ellipsis; }
 button, input, select, textarea { font: inherit; color: inherit; }
 a { color: var(--pink2); }
 
@@ -81,3 +120,25 @@ ul.tight li { margin: 2px 0; }
 #toast { position: fixed; bottom: 18px; right: 18px; background: var(--panel2); border: 1px solid var(--pink); border-radius: 10px; padding: 10px 14px; max-width: 420px; z-index: 20; }
 .addon-pick { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px; }
 .addon-pick .card { margin: 0; }
+
+/* the Studio page */
+.studio-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; margin: 12px 0; }
+.studio-card { display: flex; flex-direction: column; margin: 0; }
+.studio-card p { flex: 1; }
+.studio-card .btn { align-self: flex-start; }
+.events.mono { font-family: ui-monospace, Consolas, monospace; font-size: 12px; max-height: 260px; overflow: auto; }
+
+/* the Farm page */
+.count { display: inline-block; min-width: 16px; padding: 0 5px; border-radius: 9px; background: var(--pink); color: #fff; font-size: 11px; line-height: 16px; text-align: center; margin-left: 6px; }
+.prov { border-top: 1px solid var(--line); margin-top: 12px; padding-top: 10px; }
+.prov h3 { margin: 0; }
+.prov-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 10px; margin: 10px 0; }
+.prov-card { margin: 0; padding: 10px 12px; }
+.prov-card.k-warn { border-color: var(--warn); } .prov-card.k-bad { border-color: var(--bad); } .prov-card.k-ok { border-color: var(--good); }
+table.kv { width: 100%; font-size: 13px; margin-top: 4px; } table.kv td { padding: 2px 4px; border: 0; vertical-align: top; } table.kv td:first-child { width: 45%; }
+td.k-warn { color: var(--warn); } td.k-bad { color: var(--bad); } td.k-ok { color: var(--good); }
+.prov-group { margin: 8px 0; } .prov-group summary { cursor: pointer; color: var(--dim); font-size: 13px; margin-bottom: 6px; }
+.prov-row { display: flex; gap: 10px; align-items: center; margin: 6px 0; }
+label.check.inline { margin: 0; }
+.alerts div.unread { border-left: 3px solid var(--pink); padding-left: 6px; }
+button.link { background: none; border: 0; color: var(--info); cursor: pointer; font-size: 12px; margin-left: 6px; padding: 0; }

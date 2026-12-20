@@ -38,7 +38,14 @@ function start(boot) {
     hooks(h) { ipcRenderer.send("bcc:hooks", h); },
     log(e) { ipcRenderer.send("bcc:log", e); },
     menu(list) { ipcRenderer.send("bcc:menu", list); },
+    ext(list) { ipcRenderer.send("bcc:ext", list); },
+    provided(list) { ipcRenderer.send("bcc:provided", list); },
+    // the drawn body's fits, shared by every account (the client's fitstore.js)
+    fits(op, stamp, a, b) { return /^(list|get|put|touch|clear|stats)$/.test(op) ? ipcRenderer.invoke("bcc:fits", op, stamp, a, b) : Promise.resolve(null); },
+    notify(n) { ipcRenderer.send("bcc:notify", n); },
     answer(ask, v) { ipcRenderer.send("bcc:answer", ask, v); },
+    // how the helper should behave in this tab (frames when hidden)
+    conf: Object.freeze({ ...(boot.conf || {}) }),
     // the client's asks go to the first one who listens: the helper, which is put in before anything else
     onEvent(fn) { if (!listener && typeof fn === "function") listener = fn; },
   });

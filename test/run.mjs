@@ -164,6 +164,62 @@ const ftext = R.build({ client: { version: "0.1.1" }, system: { electron: "45", 
   fusam: { loaded: { WCE: "loaded", BCX: "error" } }, hide: true, names: [] });
 ok(/Through FUSAM: WCE, BCX \(error\)/.test(ftext), "a bug report lists what FUSAM loaded");
 fs.rmSync(tmp2, { recursive: true, force: true });
+
+// ── the quick bar ────────────────────────────────────────────────
+const Q = require("../src/main/quick.js");
+ok(Q.hotkey("Ctrl+B") === "Ctrl+B" && Q.hotkey("Alt+Shift+1") === "Alt+Shift+1" && Q.hotkey("F8") === "F8", "hotkeys: Ctrl or Alt with a key, or an F key alone");
+ok(Q.hotkey("B") === "" && Q.hotkey("Shift+B") === "" && Q.hotkey("Ctrl+R") === "" && Q.hotkey("Ctrl+Tab") === "" && Q.hotkey("Ctrl+3") === "" && Q.hotkey("F5") === "" && Q.hotkey("F12") === "" && Q.hotkey("Ctrl+Shift+I") === "",
+  "...never a bare key (that would eat your typing), nor one the client keeps (tabs, reload, dev tools)");
+ok(Q.pressed({ type: "keyDown", code: "KeyB", control: true, shift: true }) === "Ctrl+Shift+B" && Q.pressed({ type: "keyDown", code: "Digit4", alt: true }) === "Alt+4" && Q.pressed({ type: "keyUp", code: "KeyB", control: true }) === "",
+  "a key press reads the same way a hotkey is written");
+const qc = Q.clean({ auto: false, hide: ["ext:BCX", 7], names: { "ext:LSCG": "  LS  ", __proto__: { x: 1 } }, keys: { "ext:LSCG": "Ctrl+L", "c:aaaa1": "Ctrl+L", fusam: "Q" },
+  custom: [{ id: "c:aaaa1", kind: "say", label: "Moo", text: "?moo" }, { kind: "say", text: "   " }, { kind: "url", url: "javascript:alert(1)" }, { kind: "url", url: "http://x.example" },
+    { kind: "room", action: "Kneel" }, { kind: "room", action: "Nope" }, { kind: "screen", screen: "friends", only: ["abcdef123456", "nope!"] }, { kind: "wat" }] });
+ok(!qc.auto && qc.hide.join() === "ext:BCX" && qc.names["ext:LSCG"] === "LS", "the bar's settings are cleaned: names trimmed, junk dropped");
+ok(qc.keys["ext:LSCG"] === "Ctrl+L" && !qc.keys["c:aaaa1"] && !qc.keys.fusam, "...one hotkey per button, never two buttons on the same keys");
+ok(qc.custom.map((c) => c.kind).join() === "say,room,screen" && qc.custom[0].id === "c:aaaa1" && qc.custom[2].only.join() === "abcdef123456", "...and only finished buttons of known kinds are kept (no empty text, no javascript: or http: pages, no made-up room buttons)", qc.custom.map((c) => c.kind));
+const qb = Q.buttonsFor(Q.clean({ hide: ["ext:WCE"], order: ["c:zzzz9", "ext:LSCG"], names: { "ext:BCX": "B" }, keys: { "ext:BCX": "Alt+B" },
+  custom: [{ id: "c:zzzz9", kind: "say", label: "Moo", text: "?moo" }, { id: "c:yyyy8", kind: "say", label: "Only bot", text: "hi", only: ["bbbbbb222222"] }] }),
+  { acct: "aaaaaa111111", ext: [{ id: "BCX", label: "BCX" }, { id: "LSCG", label: "LSCG" }, { id: "WCE", label: "WCE" }], fusam: true });
+ok(qb.map((b) => b.id).join() === "c:zzzz9,ext:LSCG,ext:BCX,fusam" && qb.find((b) => b.id === "ext:BCX").label === "B" && qb.find((b) => b.id === "ext:BCX").keys === "Alt+B",
+  "the buttons over a game: in your order, hidden ones out, renamed ones renamed, one account's own buttons only over that account", qb.map((b) => b.id));
+const qcfg = Q.clean({ custom: [{ id: "c:abcd1", kind: "fill", text: "hello", label: "x" }, { id: "c:abcd2", kind: "tab", acct: "bbbbbb222222" }, { id: "c:abcd3", kind: "say", text: "x", only: ["bbbbbb222222"] }] });
+ok(JSON.stringify(Q.actionFor(qcfg, "c:abcd1")) === JSON.stringify({ page: { kind: "say", text: "hello", send: false } }) && Q.actionFor(qcfg, "c:abcd2").client.kind === "tab" &&
+  Q.actionFor(qcfg, "ext:BCX").page.id === "BCX" && Q.actionFor(qcfg, "close").page.kind === "close" && Q.actionFor(qcfg, "c:nope") === null && Q.actionFor(qcfg, "c:abcd3", { acct: "aaaaaa111111" }) === null,
+  "what each button asks for (and nothing for a button that isn't there, or isn't for this game)");
+ok(Q.forKey(Q.clean({ keys: { fusam: "Alt+F" } }), "Alt+F") === "fusam" && Q.forKey(Q.clean({}), "Alt+F") === null, "a hotkey finds its button");
+// ── the shared fit store ─────────────────────────────────────────
+{
+  const { createFitStore } = require("../src/main/fitstore.js");
+  const fdir = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-fits-"));
+  const png = (n) => Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), Buffer.alloc(n, 7)]);
+  const F = createFitStore(fdir, { maxMB: 1 });
+  ok(F.put("drawA|R135", { h: "abc1", k: "Cloth|x|y", tx: 2, ty: 3, ww: 10, wh: 20, w: 10, ht: 20 }, png(1000)) && F.put("drawA|R135", { h: "abc2", k: "Cloth|none", f: true }, null), "a fit and a 'nothing to fit' go in");
+  const g = F.get("drawA|R135", "abc1");
+  ok(g && g.k === "Cloth|x|y" && g.tx === 2 && g.png.length === 1008 && F.get("drawA|R135", "abc2").f === true, "...and come back as they went in");
+  ok(!F.put("drawA|R135", { h: "bad1", k: "x" }, Buffer.from("<html>not a picture</html>")) && !F.put("drawA|R135", { h: "../x", k: "x" }, png(10)) && !F.put("", { h: "abc3", k: "x" }, png(10)),
+    "only pictures go in, under plain names, for a real stamp");
+  ok(F.list("drawA|R135").length === 2 && F.list("drawB|R135").length === 0, "each drawing version keeps its own");
+  for (let i = 0; i < 12; i++) F.put("drawA|R135", { h: "big" + i, k: "big" + i, w: 1, ht: 1 }, png(150000));
+  ok(F.list("drawA|R135").length < 14 && F.stats()[0].mb <= 1, "past its room, the ones used longest ago go", F.stats());
+  F.flush();
+  const F2 = createFitStore(fdir, { maxMB: 1 });
+  ok(F2.list("drawA|R135").length === F.list("drawA|R135").length, "what's kept is still there after a restart");
+  F2.put("drawB|R136", { h: "n1", k: "new", w: 1, ht: 1 }, png(10)); F2.flush();
+  await new Promise((r) => setTimeout(r, 30));
+  F2.put("drawC|R137", { h: "n2", k: "newer", w: 1, ht: 1 }, png(10)); F2.flush();
+  const kept = fs.readdirSync(fdir).filter((x) => fs.statSync(path.join(fdir, x)).isDirectory());
+  ok(kept.length === 2, "only the newest two drawing versions stay on disk", kept);
+  fs.rmSync(fdir, { recursive: true, force: true });
+}
+
+const tmp3 = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-"));
+const ac3 = createAccounts(tmp3, { isEncryptionAvailable: () => false });
+await ac3.ready;
+const p3 = ac3.add({ label: "P" });
+ok(ac3.get(p3.id).popped === false && ac3.update(p3.id, { popped: true }).popped === true && ac3.update(p3.id, { popped: "yes" }).popped === true, "an account remembers being popped out into its own window");
+store.flushAll();
+fs.rmSync(tmp3, { recursive: true, force: true });
 store.flushAll();
 fs.rmSync(tmp, { recursive: true, force: true });
 

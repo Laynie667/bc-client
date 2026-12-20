@@ -1,7 +1,8 @@
 // The client's helper inside the game's page. It runs before the game and before any add-on, and it never changes the
-// game: it watches (where you are, whether you're connected, how much each add-on costs), carries the add-ons' menu
-// commands and web requests to the client, and does the two things the client asks of it: sign in (with the game's
-// own LoginDoLogin, the same thing pressing Enter does) and walk back into a room after a crash.
+// game (it only keeps frames coming to a tab nobody's looking at, see below): it watches (where you are, whether you're connected, how much each add-on costs), carries the add-ons' menu
+// commands and web requests to the client, and does what the client asks of it: sign in (with the game's own
+// LoginDoLogin, the same thing pressing Enter does), walk back into a room after a crash, and the quick bar's buttons
+// (through the game's own doors: its "open this add-on's page", the room's own menu actions, the chat box).
 /* global window, document, performance */
 (function () {
   "use strict";
@@ -10,6 +11,40 @@
   if (!bridge) return;
   const W = window;
   const safe = (fn) => { try { return fn(); } catch (e) { return undefined; } };
+
+  // ── frames when you're not looking ───────────────────────────────
+  // The game draws (and runs most of its screen logic, and so do add-ons) once per animation frame. A browser stops
+  // handing out frames to a page nobody can see: a tab you aren't on while Home is up, a minimized window. The game
+  // then crawls along on its own fallback timer at about 2 a second. So when frames stop coming, this hands them out
+  // from a timer instead, at up to the rate the client says (the game's own frame caps still apply on top); while real
+  // frames are coming it does nothing at all. Off for an account set to slow down in the background.
+  const conf = { pumpMs: Number(bridge.conf && bridge.conf.pumpMs) || 0 };
+  (function pump() {
+    const realRAF = W.requestAnimationFrame.bind(W), realCAF = W.cancelAnimationFrame.bind(W);
+    const waiting = new Map();
+    let seq = 0, lastReal = performance.now(), prevReal = 0;
+    W.requestAnimationFrame = function requestAnimationFrame(cb) {
+      const id = ++seq;
+      const run = (t, real) => {
+        if (real) { const n = performance.now(); if (n - lastReal > 1) { prevReal = lastReal; lastReal = n; } }
+        const p = waiting.get(id); if (!p) return;
+        waiting.delete(id);
+        if (p.r) realCAF(p.r);
+        if (p.t) clearTimeout(p.t);
+        cb(t);
+      };
+      // (real frames coming one after another: the timer only stands by, a long way behind them. None, or only the odd
+      // stray one a hidden page still gets now and then: the timer's turn)
+      const flowing = performance.now() - lastReal < 100 && lastReal - prevReal < 100;
+      const wait = conf.pumpMs > 0 ? (flowing ? 250 : conf.pumpMs) : 0;
+      waiting.set(id, { r: realRAF((t) => run(t, true)), t: wait ? setTimeout(() => run(performance.now(), false), wait) : 0 });
+      return id;
+    };
+    W.cancelAnimationFrame = function cancelAnimationFrame(id) {
+      const p = waiting.get(id); if (!p) return;
+      waiting.delete(id); if (p.r) realCAF(p.r); if (p.t) clearTimeout(p.t);
+    };
+  })();
 
   // ── add-on menu commands (GM_registerMenuCommand) ─────────────────
   const menu = new Map();   // id -> { addon, addonName, caption, fn }
@@ -135,6 +170,139 @@
     return { loaded, account };
   }
 
+  // ── the quick bar ──────────────────────────────────────────────────
+  // Every add-on settings page the game knows about (add-ons register them with PreferenceRegisterExtensionSetting),
+  // so the client can put a button up for each; and the things those buttons do. They go through the same doors the
+  // game's own buttons use (its own "open this add-on's page", the room's own menu actions, the chat box), so whatever
+  // an add-on or an owner's rules put on those doors still holds.
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  // (the game keeps that list in a top-level "let", which every script can see by name but isn't on window)
+  /* global PreferenceExtensionsSettings */
+  const extSettings = () => { try { return typeof PreferenceExtensionsSettings === "object" ? PreferenceExtensionsSettings : null; } catch (e) { return null; } };
+  let quickFrom = "";   // the screen you were on when a quick button took you into Preferences
+  function extList() {
+    const S = extSettings(); if (!S || typeof S !== "object") return [];
+    return Object.keys(S).slice(0, 60).map((id) => {
+      const s = S[id] || {};
+      const label = String(safe(() => typeof s.ButtonText === "function" ? s.ButtonText() : s.ButtonText) || id).replace(/\s+/g, " ").trim().slice(0, 60);
+      let image = safe(() => typeof s.Image === "function" ? s.Image() : s.Image);
+      image = typeof image === "string" && image ? safe(() => new URL(image, W.location.href).href) || "" : "";
+      if (!/^(https:|data:image\/)/.test(image) || image.length > 300000) image = "";
+      return { id: String(id).slice(0, 80), label, image };
+    });
+  }
+  let extSig = "";
+  function extPublish() {
+    const S = extSettings();
+    const sig = S && typeof S === "object" ? Object.keys(S).join("|") : "";
+    if (sig === extSig) return;
+    extSig = sig;
+    bridge.ext(extList());
+  }
+  const signedIn = () => !!(W.Player && W.Player.MemberNumber && W.ServerIsConnected && !/^(Login|Relog)$/.test(String(W.CurrentScreen)));
+  const inRoom = () => String(W.CurrentScreen) === "ChatRoom" && !!safe(() => W.ServerPlayerIsInChatRoom());
+  const fusamBox = () => document.getElementById("fusam-addon-manager-container");
+  function closeFusam() { const d = fusamBox(); if (!d) return false; safe(() => (typeof d.close === "function" ? d.close() : d.remove())); return true; }
+  function rememberFrom() { const s = String(W.CurrentScreen || ""); if (s !== "Preference" && s !== "InformationSheet") quickFrom = s; }
+  const ROOM_ACTIONS = new Set(["Kneel", "Dress", "Profile", "RoomAdmin", "Camera", "Icons", "CharacterView", "MapView", "Exit"]);
+
+  async function openExt(id) {
+    if (!signedIn()) return { ok: false, why: "sign in first" };
+    const S = extSettings();
+    if (!S || !S[id]) return { ok: false, why: "that add-on's page isn't here (is the add-on loaded in this tab?)" };
+    if (typeof W.PreferenceSubscreenExtensionsOpen !== "function") return { ok: false, why: "this version of the game can't open an add-on's page directly" };
+    closeFusam(); rememberFrom();
+    await W.PreferenceSubscreenExtensionsOpen(id);
+    return { ok: true };
+  }
+  async function openFusam() {
+    if (!W.FUSAM || !W.FUSAM.present) return { ok: false, why: "FUSAM isn't loaded in this tab" };
+    if (fusamBox()) return { ok: true };
+    const scr = String(W.CurrentScreen || "");
+    const onMain = scr === "Preference" && W.PreferenceSubscreen && W.PreferenceSubscreen.name === "Main";
+    if (scr !== "Login" && !onMain) {
+      if (!signedIn()) return { ok: false, why: "wait for the sign-in screen" };
+      if (typeof W.PreferenceOpenSubscreen !== "function") return { ok: false, why: "this version of the game can't open Preferences from here" };
+      rememberFrom();
+      await W.PreferenceOpenSubscreen("Main");
+    }
+    for (let i = 0; i < 30 && !document.getElementById("fusam-show-button"); i++) await sleep(100);
+    const b = document.getElementById("fusam-show-button");
+    if (!b) return { ok: false, why: "FUSAM's button didn't come up" };
+    b.click();
+    return { ok: true };
+  }
+  // back out of add-on pages, Preferences and FUSAM, the game's own way, to where you were
+  async function closeScreens() {
+    let did = closeFusam();
+    for (let i = 0; i < 12 && String(W.CurrentScreen) === "Preference"; i++) { did = true; safe(() => W.PreferenceExit()); await sleep(150); }
+    const sel = W.InformationSheetSelection;
+    if (String(W.CurrentScreen) === "InformationSheet" && quickFrom && sel && sel.IsPlayer && sel.IsPlayer()) { safe(() => W.InformationSheetExit()); did = true; }
+    if (String(W.CurrentScreen) !== "Preference") quickFrom = "";
+    return did ? { ok: true } : { ok: false, why: "nothing open to close" };
+  }
+  function sayIt(text, send) {
+    if (!inRoom()) return { ok: false, why: "only in a chat room" };
+    const el = document.getElementById("InputChat");
+    if (!el || typeof W.ChatRoomSendChat !== "function") return { ok: false, why: "no chat box here" };
+    text = String(text || "").slice(0, 1000);
+    if (!text.trim()) return { ok: false, why: "nothing to say" };
+    if (!send) { el.value = text; safe(() => { el.focus(); el.setSelectionRange(text.length, text.length); }); return { ok: true }; }
+    const draft = el.value;   // (what you were typing stays put)
+    el.value = text;
+    W.ChatRoomSendChat();
+    if (draft && !el.value) el.value = draft;
+    return { ok: true };
+  }
+  async function openScreen(name) {
+    if (!signedIn()) return { ok: false, why: "sign in first" };
+    const room = inRoom(), scr = String(W.CurrentScreen);
+    switch (name) {
+      case "prefs": case "extensions":
+        if (typeof W.PreferenceOpenSubscreen !== "function") return { ok: false, why: "not in this version of the game" };
+        closeFusam(); rememberFrom(); await W.PreferenceOpenSubscreen(name === "prefs" ? "Main" : "Extensions"); return { ok: true };
+      case "friends":
+        if (typeof W.FriendListShow !== "function") return { ok: false, why: "not in this version of the game" };
+        await W.FriendListShow(); return { ok: true };
+      case "wardrobe":
+        if (room) { W.ChatRoomMenuPerformAction("Dress", new MouseEvent("click")); return { ok: true }; }
+        if (scr === "MainHall" && typeof W.CharacterAppearanceLoadCharacter === "function") { W.CharacterAppearanceLoadCharacter(W.Player); return { ok: true }; }
+        return { ok: false, why: "from a room or the main hall" };
+      case "profile":
+        if (room) { W.ChatRoomMenuPerformAction("Profile", new MouseEvent("click")); return { ok: true }; }
+        if (typeof W.InformationSheetLoadCharacter === "function") { W.InformationSheetLoadCharacter(W.Player); return { ok: true }; }
+        return { ok: false, why: "not here" };
+    }
+    return { ok: false, why: "no such screen" };
+  }
+  async function quick(q) {
+    switch (q && q.kind) {
+      case "ext": return openExt(String(q.id || ""));
+      case "fusam": return openFusam();
+      case "close": return closeScreens();
+      case "say": return sayIt(q.text, !!q.send);
+      case "screen": return openScreen(String(q.screen || ""));
+      case "room":
+        if (!ROOM_ACTIONS.has(q.action)) return { ok: false, why: "no such room button" };
+        if (!inRoom() || typeof W.ChatRoomMenuPerformAction !== "function") return { ok: false, why: "only in a chat room" };
+        W.ChatRoomMenuPerformAction(q.action, new MouseEvent("click"));
+        return { ok: true };
+      case "command": {
+        for (const [id, m] of menu) if (m.addonName === q.addon && m.caption === q.caption) { m.fn(); return { ok: true, id }; }
+        return { ok: false, why: "that add-on command isn't here" };
+      }
+    }
+    return { ok: false, why: "unknown button" };
+  }
+
+  // how fast the game is drawing (from its own frame timer), and its own caps on that
+  let fpsSamples = [];
+  function fpsNow() {
+    const iv = Number(W.TimerRunInterval);
+    if (iv > 0 && iv < 5000) { fpsSamples.push(1000 / iv); if (fpsSamples.length > 5) fpsSamples.shift(); }
+    return fpsSamples.length ? Math.round(fpsSamples.reduce((a, b) => a + b, 0) / fpsSamples.length) : 0;
+  }
+
   // ── where you are, every couple of seconds (and at once when it changes) ──
   let last = "", lastSent = 0;
   function status() {
@@ -153,10 +321,14 @@
       sdk: !!W.bcModSdk,
       fusam: safe(fusamState) || null,
     };
+    const fps = fpsNow();
     const key = JSON.stringify(s), t = Date.now();
     if (key !== last || t - lastSent > 10000) {
       last = key; lastSent = t;
       s.heap = safe(() => performance.memory && Math.round(performance.memory.usedJSHeapSize / 1048576)) || 0;
+      s.heapMax = safe(() => performance.memory && Math.round(performance.memory.jsHeapSizeLimit / 1048576)) || 0;
+      const G = P && P.GraphicsSettings;
+      s.fps = { now: fps, max: G ? Number(G.MaxFPS) || 0 : 60, unfocused: G ? Number(G.MaxUnfocusedFPS) || 0 : 0 };
       bridge.status(s);
     }
   }
@@ -178,6 +350,91 @@
     return true;
   }
 
+  // ── add-ons' own pages in the client (its Farm page), and their alerts ─────
+  // An add-on hands over what it wants shown: a little status (cards of rows), its settings, and alerts. It decides
+  // what goes in: never logs or anything private (the farm's add-ons keep those in the game). The client only ever
+  // asks it to change a setting you changed on the Farm page, through the add-on's own set(), which refuses whatever
+  // it refuses in the game (hardcore and the like). Nothing it hands over is kept on disk.
+  const providers = new Map();   // id -> { name, version, state(), settings(), set(key, value), act(name) }
+  const txt = (v, n) => String(v == null ? "" : v).replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, "").slice(0, n);
+  const KINDS = /^(ok|warn|bad|info)$/;
+  function cleanState(st) {
+    const cards = Array.isArray(st && st.cards) ? st.cards.slice(0, 16) : [];
+    return { badge: txt(st && st.badge, 40), cards: cards.map((c) => ({ title: txt(c && c.title, 80), note: txt(c && c.note, 400), kind: KINDS.test(c && c.kind) ? c.kind : "",
+      rows: (Array.isArray(c && c.rows) ? c.rows.slice(0, 40) : []).map((r) => Array.isArray(r) ? [txt(r[0], 80), txt(r[1], 200), KINDS.test(r[2]) ? r[2] : ""] : [txt(r, 200), "", ""]) })) };
+  }
+  const TYPES = /^(bool|choice|number|text|button)$/;
+  function cleanSettings(list) {
+    return (Array.isArray(list) ? list.slice(0, 200) : []).filter((x) => x && TYPES.test(x.type) && /^[A-Za-z0-9_.:-]{1,60}$/.test(String(x.key || ""))).map((x) => ({
+      key: String(x.key), type: x.type, label: txt(x.label || x.key, 100), help: txt(x.help, 300), group: txt(x.group, 60), locked: !!x.locked, why: txt(x.why, 160),
+      value: x.type === "bool" ? !!x.value : x.type === "number" ? (Number.isFinite(+x.value) ? +x.value : 0) : x.type === "button" ? null : txt(x.value, 400),
+      min: x.min != null && Number.isFinite(+x.min) ? +x.min : null, max: x.max != null && Number.isFinite(+x.max) ? +x.max : null,
+      choices: x.type === "choice" && Array.isArray(x.choices) ? x.choices.slice(0, 40).map((c) => Array.isArray(c) ? [txt(c[0], 80), txt(c[1] == null ? c[0] : c[1], 100)] : [txt(c, 80), txt(c, 100)]) : null,
+    }));
+  }
+  let provTimer = 0, provSig = "";
+  function provPublish() {
+    provTimer = 0;
+    const list = [];
+    for (const [id, p] of providers) {
+      const st = safe(() => cleanState(p.state ? p.state() : null)) || { badge: "", cards: [] };
+      const set = safe(() => cleanSettings(p.settings ? p.settings() : null)) || [];
+      list.push({ id, name: txt(p.name || id, 60), version: txt(p.version, 30), state: st, settings: set, acts: Array.isArray(p.acts) ? p.acts.slice(0, 12).map((a) => [txt(a[0], 40), txt(a[1], 60)]) : [] });
+    }
+    let json = JSON.stringify(list);
+    if (json.length > 300000) json = JSON.stringify(list.map((x) => ({ ...x, state: { badge: x.state.badge, cards: [{ title: "Too much to show", rows: [], note: "", kind: "warn" }] } })));
+    if (json === provSig) return;
+    provSig = json;
+    bridge.provided(JSON.parse(json));
+  }
+  const provSoon = (ms = 300) => { if (!provTimer) provTimer = setTimeout(provPublish, ms); };
+  const notes = new Map();   // id -> times of its recent alerts (at most 8 a minute each)
+  function notify(id, n) {
+    if (!providers.has(id) || !n) return false;
+    const now = Date.now(), t = (notes.get(id) || []).filter((x) => now - x < 60000);
+    if (t.length >= 8) return false;
+    t.push(now); notes.set(id, t);
+    bridge.notify({ id, name: txt(providers.get(id).name || id, 60), title: txt(n.title, 90), body: txt(n.body, 300), kind: KINDS.test(n.kind) ? n.kind : "info", important: !!n.important, tag: txt(n.tag, 40) });
+    return true;
+  }
+  async function provAsk(d) {
+    const p = providers.get(String(d.id || "")); if (!p) return { ok: false, why: "that add-on isn't here" };
+    if (d.what === "set") {
+      const def = (cleanSettings(safe(() => p.settings()) || [])).find((x) => x.key === d.key);
+      if (!def) return { ok: false, why: "no such setting" };
+      if (def.locked) return { ok: false, why: def.why || "locked" };
+      let v = d.value;
+      if (def.type === "bool") v = !!v;
+      else if (def.type === "number") { v = Number(v); if (!Number.isFinite(v)) return { ok: false, why: "not a number" }; if (def.min != null) v = Math.max(def.min, v); if (def.max != null) v = Math.min(def.max, v); }
+      else if (def.type === "choice") { if (!def.choices.some((c) => c[0] === String(v))) return { ok: false, why: "not one of its choices" }; v = String(v); }
+      else if (def.type === "text") v = txt(v, 400);
+      else if (def.type === "button") v = true;
+      const r = await p.set(def.key, v);
+      provSoon(50);
+      return r && typeof r === "object" ? { ok: r.ok !== false, why: txt(r.why, 200) } : { ok: r !== false };
+    }
+    if (d.what === "act") {
+      if (typeof p.act !== "function") return { ok: false, why: "nothing to do" };
+      const r = await p.act(txt(d.name, 40));
+      provSoon(50);
+      return r && typeof r === "object" ? { ok: r.ok !== false, why: txt(r.why, 200) } : { ok: r !== false };
+    }
+    return { ok: false };
+  }
+
+  // the drawn body's fits, shared by every account (see the client's fitstore.js); onNew hears when another game kept some
+  const fitsHeard = new Set();
+  const fitsApi = Object.freeze({
+    version: 1,
+    list: (stamp, since) => bridge.fits("list", String(stamp), Number(since) || 0),
+    get: (stamp, h) => bridge.fits("get", String(stamp), String(h)),
+    put: (stamp, rec, png) => bridge.fits("put", String(stamp), rec && typeof rec === "object" ? { ...rec } : null, png instanceof Uint8Array ? png : png instanceof ArrayBuffer ? new Uint8Array(png) : null),
+    touch: (stamp, hs) => bridge.fits("touch", String(stamp), Array.isArray(hs) ? hs.slice(0, 2000).map(String) : []),
+    clear: (stamp) => bridge.fits("clear", String(stamp)),
+    stats: () => bridge.fits("stats", ""),
+    onNew(fn) { if (typeof fn === "function" && fitsHeard.size < 8) fitsHeard.add(fn); },
+  });
+
   bridge.onEvent((type, d) => {
     switch (type) {
       case "menu": { const m = menu.get(d.id); if (m) { try { m.fn(); } catch (e) { report("error", "menu command " + m.caption + ": " + (e && e.message), e && e.stack, ""); } } break; }
@@ -186,6 +443,10 @@
       case "join": bridge.answer(d.ask, join(d.room)); break;
       case "hooks": bridge.answer(d.ask, hooksSnapshot()); break;
       case "toast": safe(() => W.ToastManager ? W.ToastManager.info(String(d.text)) : console.info("[BC Client]", d.text)); break;
+      case "conf": if (d && typeof d.pumpMs === "number") conf.pumpMs = Math.max(0, Math.min(1000, d.pumpMs)); break;
+      case "fits-new": for (const f of fitsHeard) safe(() => f(String(d.stamp || ""))); break;
+      case "provider": Promise.resolve().then(() => provAsk(d)).then((r) => bridge.answer(d.ask, r), (e) => bridge.answer(d.ask, { ok: false, why: String(e && e.message || e).slice(0, 200) })); break;
+      case "quick": Promise.resolve().then(() => quick(d.q)).then((r) => bridge.answer(d.ask, r || { ok: false }), (e) => bridge.answer(d.ask, { ok: false, why: String(e && e.message || e).slice(0, 200) })); break;
     }
   });
 
@@ -194,9 +455,21 @@
     menuRemove(id) { if (menu.delete(id)) menuPublish(); },
     xhr,
     addonError(id, name, e) { report("addon", name + ": " + (e && e.message || e), e && e.stack, "bc-client/addons/" + id); },
+    // an add-on's own page in the client (see above): provide once, say changed() when something moves, notify() for alerts
+    provide(id, p) {
+      id = String(id || "");
+      if (!/^[A-Za-z0-9_.-]{1,40}$/.test(id) || !p || typeof p !== "object") return false;
+      providers.set(id, { name: p.name, version: p.version, acts: p.acts, state: typeof p.state === "function" ? p.state : null, settings: typeof p.settings === "function" ? p.settings : null,
+        set: typeof p.set === "function" ? p.set : () => ({ ok: false, why: "it can't be changed from here" }), act: typeof p.act === "function" ? p.act : null });
+      provSoon(); return true;
+    },
+    changed(id) { if (providers.has(String(id))) provSoon(); },
+    notify(id, n) { return notify(String(id || ""), n); },
+    fits: fitsApi,
+    version: 1,
   }) });
 
-  setInterval(() => { safe(watchSdk); safe(status); }, 2000);
+  setInterval(() => { safe(watchSdk); safe(status); safe(extPublish); if (providers.size) provSoon(0); }, 2000);
   setInterval(() => safe(costPublish), 15000);
   // tell the client what the add-ons hook, whenever that changes (they come in at their own pace: some only once
   // you've signed in), a few seconds after it settles

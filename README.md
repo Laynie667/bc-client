@@ -7,14 +7,57 @@ site, the same as a browser does, and never changes it or hosts a copy. What it 
 
 ## What it does
 
-**Several accounts at once.** Each account has its own window and its own storage, so you can be signed in on all of
-them together. No window ever slows down in the background (timers, drawing and the connection stay at full speed
-when it's hidden or behind others). That can be switched per account.
+**Several accounts at once, in tabs.** Each account opens in a tab of the client's window, with its own storage, so
+you can be signed in on all of them together.
+- **Pop out** any tab into a window of its own, and put it back, without the game reloading. An account remembers
+  being popped out. Settings can open every game in its own window instead.
+- **Ctrl+Tab** / **Ctrl+Shift+Tab** step through the tabs, **Ctrl+1** to **Ctrl+8** pick one and **Ctrl+9** the last.
+  Right-click a tab for its menu; middle-click closes it.
+- **No tab slows down when you're not looking.** A browser all but stops a page nobody can see: the game drops to about
+  2 frames a second, and so does every add-on that works frame by frame. The client keeps timers and frames coming (up
+  to 60 a second, set in Settings) for tabs you aren't on and for minimized windows. It can be switched per account.
+  The game's own frame caps (Preferences → Graphics) still apply; Health warns when the "unfocused" one is slowing
+  your games.
+
+**More power for drawing.**
+- The client asks Windows for the fast graphics card. On a laptop with two, browsers usually get the power-saving one;
+  on Laynie's computer that's the Intel chip against the RTX 4060, and canvas drawing went from 466 ms to 260 ms in a
+  test.
+- The game you're looking at, and the graphics work, go first in line for the processor.
+- Health shows each tab's processor use, frames a second, the game's own caps, and how full its memory is. Each page
+  can hold about 4 GB; that's Electron's own limit and can't be raised.
+
+**The quick bar** over each game.
+- A button for every add-on that has its own page in the game (Preferences → Extensions), with its picture, and one for
+  FUSAM's Addon Manager. **✕ Close** backs out of all of that to where you were.
+- Your own buttons: something to say (or put in the chat box), a room button (kneel, wardrobe, profile, room admin,
+  camera, map…), a game screen, an add-on's menu command, another account's tab, a studio page, a web page. Each can
+  have a hotkey, and can be just for some accounts.
+- Everything goes through the game's own functions, so whatever an add-on restricts (BCX, LSCG) still holds.
+- Any add-on can be switched off for one tab only (right-click the tab), without changing the account.
+
+**The Farm page.** The Farmhand Companion and the Dispensary (from their Dec 20 versions) hand the client a short look
+at you, their switches and their alerts, for every open game.
+- A switch changed here goes through the add-on itself, so whatever it refuses in the game (hardcore, a keyholder's
+  lock) it refuses here too.
+- Nothing private comes over: no record, no staff log, no diagnostics, no keys.
+- Their alerts come up on the desktop when you're looking at another game (and the ones that matter always). Click one
+  to go to that game. They can be muted per add-on, or kept to "something happened" while you stream.
+- Any add-on can do the same: see [docs/addon-api.md](docs/addon-api.md).
+
+**The drawn body's fits, shared.** The Farmhand Companion fits each worn piece to a body once and keeps the picture.
+In a browser every account keeps its own copy, so three accounts in one room fit the same characters three times. In
+the client they're kept once, on this computer, and each account picks up what the others fitted, even while they're
+all open.
+
+**The studio, built in.** The farm's outfit studio, map studio and trance editor open as tabs (Home → Studio, the +
+at the end of the tabs, or a quick-bar button). The client runs the farm's own studio from its folder, on this
+computer only, or uses the one you already started from its .bat.
 
 **Add-ons without Tampermonkey.** Put add-ons in from the built-in list (FUSAM, BCX, LSCG, MBS, ECHS, Littlish Club,
 ULTRAbc, Themed, Responsive, TTS, MoonCEBC, NFT and the farm's own), by address, or from a file on your computer.
 - Userscripts get everything they expect: `GM_getValue`/`GM_setValue` (kept per account, and per add-on), menu
-  commands (in the window's **Add-ons** menu), `GM_xmlhttpRequest` (only for add-ons that ask for it), `GM_addStyle`,
+  commands (in the tab's menu and the quick bar), `GM_xmlhttpRequest` (only for add-ons that ask for it), `GM_addStyle`,
   `GM_info` and the rest.
 - Each add-on's storage is locked with a key only that add-on holds. Nothing else in the page can read it.
 - Add-ons that load from their own site are always their newest. Userscripts are checked for updates every few hours.
@@ -64,7 +107,7 @@ it, and copy or save it.
 
 ## Running it
 
-- Installed: `dist/BC-Client-Setup-0.1.1.exe`, or the portable `dist/BC-Client-0.1.1-portable.exe`. Neither is
+- Installed: `dist/BC-Client-Setup-0.2.0.exe`, or the portable `dist/BC-Client-0.2.0-portable.exe`. Neither is
   code-signed, so Windows shows "Windows protected your PC" the first time: click **More info**, then **Run anyway**.
 - From the source:
 
@@ -75,8 +118,8 @@ npm start
 
 | | |
 |---|---|
-| `npm test` | the pieces that don't need a window (66 checks) |
-| `npm run smoke` | the whole client tried for real: opens the game to its sign-in screen (never signs in), puts in a test add-on, crashes and hangs a window on purpose, starts FUSAM and opens its Addon Manager, checks the update check on the real game, all in a throwaway data folder (38 checks, about 2 minutes) |
+| `npm test` | the pieces that don't need a window (83 checks) |
+| `npm run smoke` | the whole client tried for real: opens the game in a tab to its sign-in screen (never signs in), checks hidden and minimized tabs keep drawing, pops a tab out and back, puts in a test add-on, crashes and hangs a game on purpose, starts FUSAM and opens and closes it from the quick bar, a stand-in add-on on the Farm page, the shared fits, the studio's pages as tabs (on a port of its own), the update check on the real game, all in a throwaway data folder (79 checks, about 2 minutes) |
 | `npm run check-catalog` | tries every add-on on the client's list: does each address still answer, is it a module or a plain script, is its FUSAM name still on FUSAM's list |
 | `npm run demo -- <folder>` | the popular add-ons loaded for real, and a picture of every screen saved in `<folder>` |
 | `npm run dist` | builds the installer and the portable `.exe` into `dist/` |
@@ -86,8 +129,12 @@ npm start
 
 | File | What it does |
 |---|---|
-| `src/main/main.js` | starts it all: settings, the game-version watch, the update-day flow, add-ons' web requests, the home window's controls |
-| `src/main/gamewin.js` | the game windows: one per account, crash/hang/memory guard, auto relog, rejoin, the window menu |
+| `src/main/main.js` | starts it all: settings, the game-version watch, the update-day flow, add-ons' web requests, the home window's controls, power, alerts |
+| `src/main/tabs.js` | the tabs: the strip's order, choosing, popping out and back, the client's own keys |
+| `src/main/gamewin.js` | the games: one per account, crash/hang/memory guard, auto relog, rejoin, the tab's menu |
+| `src/main/quick.js` | the quick bar's rules: kinds of button, hotkeys, which buttons over which game |
+| `src/main/tools.js` | the studio: runs the farm's studio server, its pages as tabs |
+| `src/main/fitstore.js` | the drawn body's fits, kept once for every account |
 | `src/main/accounts.js` | accounts and their encrypted passwords |
 | `src/main/addons.js` | the add-on manager: list/address/file, kept copies, updates, per-account storage, each add-on's key |
 | `src/main/userscript.js` | reads userscript headers and `@match`, and wraps a userscript with its GM_ functions |
@@ -96,12 +143,14 @@ npm start
 | `src/main/report.js` | the bug report, and the name/number hiding |
 | `src/main/hosts.js` | the game's sites and finding its newest version |
 | `src/game/preload.js` | the bridge in each game page: runs first, puts the helper and the add-ons in at the right moment |
-| `src/game/agent.js` | the helper inside the game page: watches (never changes) the game, measures add-on costs, carries menus and web requests, signs in and rejoins when asked |
-| `src/launcher/` | the home window (accounts, add-ons, health, update check, bug report, settings) |
+| `src/game/agent.js` | the helper inside the game page: watches (never changes) the game, keeps frames coming when it's hidden, measures add-on costs, carries menus and web requests, signs in and rejoins when asked, the quick bar's doors, add-ons' pages for the Farm page |
+| `src/launcher/` | the client's window: the tab strip, the quick bar, Home (accounts, Farm, add-ons, quick bar, studio, health, update check, bug report, settings), and the bar over a popped-out game |
+| `docs/` | the v0.2 plan, and the page API for add-ons |
 | `src/catalog.json` | the add-ons it knows by name, with their real addresses |
 
 Ground rules:
 - The game always comes from its own site, unchanged.
 - Nothing is sent anywhere by itself.
 - Passwords are only the player's own, typed by them, encrypted by Windows.
-- The client watches the game; it doesn't change how the game plays.
+- The client watches the game; it doesn't change how the game plays. (The one thing it does: keep frames coming to a
+  game nobody is looking at.)

@@ -3,47 +3,15 @@
 /* global bcc, document, window */
 "use strict";
 
-let S = null;            // the latest state from the client
 let tab = "accounts";
 let reportFor = "";
 let reportText = "";
 
-// ── tiny helpers ─────────────────────────────────────────────────
-function h(tag, props, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props || {})) {
-    if (v == null || v === false) continue;
-    if (k === "class") el.className = v;
-    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
-    else if (k === "value") el.value = v;
-    else if (k === "checked") el.checked = !!v;
-    else if (k === "style") el.style.cssText = v;   // (through the DOM: the window's security policy blocks style attributes)
-    else el.setAttribute(k, v === true ? "" : v);
-  }
-  for (const k of kids.flat(Infinity)) if (k != null && k !== false) el.append(k instanceof Node ? k : document.createTextNode(String(k)));
-  return el;
-}
-const $ = (s) => document.querySelector(s);
-const ago = (t) => { if (!t) return "never"; const s = Math.round((Date.now() - t) / 1000); return s < 60 ? "just now" : s < 3600 ? Math.round(s / 60) + " min ago" : s < 86400 ? Math.round(s / 3600) + " h ago" : Math.round(s / 86400) + " d ago"; };
-const when = (t) => new Date(t).toLocaleString();
-const mb = (n) => n >= 1024 ? (n / 1024).toFixed(1) + " GB" : n + " MB";
-const chip = (text, kind) => h("span", { class: "chip" + (kind ? " " + kind : "") }, text);
-function toast(text, ms = 3500) { const t = $("#toast"); t.textContent = text; t.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => { t.hidden = true; }, ms); }
-async function act(p, ok) { try { const r = await p; if (ok) toast(typeof ok === "function" ? ok(r) : ok); return r; } catch (e) { toast("That didn't work: " + String(e && e.message || e).replace(/^Error invoking remote method '[^']+': (Error: )?/, ""), 6000); return null; } }
-function modal(...content) { const m = $("#modal"), b = $("#modal-box"); b.replaceChildren(...content); m.hidden = false; }
-function closeModal() { $("#modal").hidden = true; $("#modal-box").replaceChildren(); }
+// (a dialog over a game tab takes the game out of the way till it's closed: the game sits above this page)
+function modal(...content) { const m = $("#modal"), b = $("#modal-box"); put(b, content); m.hidden = false; if (S && S.tabs && S.tabs.active !== "home") bcc.ask("cover", true); }
+function closeModal() { $("#modal").hidden = true; $("#modal-box").replaceChildren(); bcc.ask("cover", false); }
 $("#modal").addEventListener("mousedown", (e) => { if (e.target.id === "modal") closeModal(); });
 document.addEventListener("keydown", (e) => { if (e.key === "Escape" && !$("#modal").hidden) closeModal(); });
-
-function where(live) {
-  if (!live || !live.open) return chip("closed");
-  if (live.hung) return chip("not answering", "bad");
-  if (!live.screen) return chip("loading…", "info");
-  if (live.screen === "Login") return chip(live.loginPaused ? "sign-in screen (auto sign-in stopped)" : "on the sign-in screen", live.loginPaused ? "warn" : "info");
-  if (live.screen === "Relog") return chip("dropped: waiting to sign back in", "warn");
-  if (live.room) return chip("in " + live.room, "good");
-  return chip(live.screen, "good");
-}
 
 // ── tabs ─────────────────────────────────────────────────────────
 for (const b of document.querySelectorAll("#side > button")) b.addEventListener("click", () => show(b.dataset.tab));
@@ -56,26 +24,75 @@ function show(t, acct) {
 }
 bcc.onTab((t, acct) => show(t, acct));
 bcc.onChange((s) => { S = s; render(false); });
+bcc.onTabs((t) => { if (!S) return; S.tabs = t; drawStrip(); layout(true); });
+
+// ── the strip: Home, then a tab for each open game (and studio page); popped-out games on the right ──
+const isGame = (id) => !!(S && S.accounts.some((a) => a.id === id));
+const tabLabel = (id) => { const a = S.accounts.find((x) => x.id === id); if (a) return a.label; const t = (S.toolTabs || []).find((x) => x.id === id); return t ? t.label : id; };
+let stripSig = "";
+function drawStrip() {
+  const T = S.tabs || { active: "home", strip: [], popped: [] };
+  const lives = T.strip.concat(T.popped).map((id) => { const a = S.accounts.find((x) => x.id === id); return a ? [a.label, dotKind(a.live), a.live.room || a.live.screen || "", (S.unread || {})[id] || 0] : [tabLabel(id)]; });
+  const sig = JSON.stringify([T, lives, S.client.version]);
+  if (sig === stripSig) return;
+  stripSig = sig;
+  const one = (id) => {
+    const a = S.accounts.find((x) => x.id === id), on = T.active === id;
+    const sub = a ? (a.live.room ? a.live.room : a.live.screen === "Login" ? "sign-in" : a.live.screen || "loading…") : "";
+    return h("div", { class: "tab-btn" + (on ? " on" : ""), title: a ? `${a.label}${a.live.member ? ` — ${a.live.name} #${a.live.member}` : ""}\n${sub}\nRight-click for its menu. Middle-click closes it.` : tabLabel(id),
+      onclick: () => bcc.ask("tab", id), oncontextmenu: (e) => { e.preventDefault(); bcc.ask("tab-menu", id); }, onauxclick: (e) => { if (e.button === 1) bcc.ask("tab-close", id); } },
+      a ? h("i", { class: "dot " + dotKind(a.live) }) : h("span", { class: "tab-ico" }, "🎨"),
+      h("span", { class: "tab-name" }, tabLabel(id)), sub ? h("small", null, sub) : null,
+      (S.unread || {})[id] && !on ? h("span", { class: "count", title: "Alerts from its add-ons you haven't seen" }, String(S.unread[id])) : null,
+      h("button", { class: "tab-x", title: "Close", onclick: (e) => { e.stopPropagation(); bcc.ask("tab-close", id); } }, "×"));
+  };
+  put($("#strip"),
+    h("div", { class: "tab-btn home" + (T.active === "home" ? " on" : ""), title: "The client's home: accounts, add-ons, quick bar, health…", onclick: () => bcc.ask("tab", "home") }, h("span", { class: "mark sm" }, "BC"), h("span", { class: "tab-name" }, "Home")),
+    T.strip.map(one),
+    h("button", { class: "tab-add", title: "Open an account, or a studio page", onclick: () => bcc.ask("open-menu") }, "+"),
+    h("span", { class: "grow" }),
+    T.popped.length ? h("span", { class: "muted small" }, "In their own windows:") : null,
+    T.popped.map((id) => h("button", { class: "tab-popped", title: "Bring its window up", onclick: () => bcc.ask("tab", id) }, "⇱ " + tabLabel(id))));
+}
+
+// Home shows the client's pages; a game tab shows its quick bar, and the game itself sits in the stage below it
+let restage = null;
+function layout(force) {
+  const T = S.tabs || { active: "home" };
+  const game = T.active !== "home";
+  document.body.classList.toggle("gametab", game);
+  $("#homeui").hidden = game;
+  $("#stage").hidden = !game;
+  $("#quick").hidden = !game || !isGame(T.active);
+  if (game && isGame(T.active)) drawQuick($("#quick"), T.active, { force });
+  if (game) { if (!restage) restage = watchStage(); else restage(); }
+}
 
 function render(force) {
   if (!S) return;
+  drawStrip();
+  layout(false);
+  if (S.tabs && S.tabs.active !== "home" && !force) return;   // (Home isn't showing: nothing more to draw)
   $("#ver").textContent = "v" + S.client.version;
   $("#game-line").textContent = S.game.newest ? `Game: ${S.game.newest}${S.game.checkedAt ? " · checked " + ago(S.game.checkedAt) : ""}` : "Game: not checked yet";
   $("#upd-dot").hidden = !(S.compat && S.compat.mods.some((m) => m.verdict === "likely broken" || m.verdict === "check it"));
+  const unread = Object.values(S.unread || {}).reduce((a, b) => a + b, 0);
+  $("#farm-dot").hidden = !unread; $("#farm-dot").textContent = unread > 99 ? "99+" : String(unread);
   const sec = $("#tab-" + tab);
   // (don't pull a form out from under someone typing in it)
   if (!force && sec.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName)) return;
   if (!force && (tab === "report" || tab === "settings")) return;
-  const draw = { accounts: drawAccounts, addons: drawAddons, health: drawHealth, update: drawUpdate, report: drawReport, settings: drawSettings }[tab];
+  if (!force && tab === "quickbar") return;
+  const draw = { accounts: drawAccounts, farm: drawFarm, addons: drawAddons, quickbar: drawQuickbar, studio: drawStudio, health: drawHealth, update: drawUpdate, report: drawReport, settings: drawSettings }[tab];
   const keepScroll = document.querySelector("main").scrollTop;
-  sec.replaceChildren(...draw().flat(Infinity).filter((x) => x != null && x !== false));
+  put(sec, draw());
   document.querySelector("main").scrollTop = keepScroll;
 }
 
 // ── Accounts ─────────────────────────────────────────────────────
 function drawAccounts() {
   const out = [h("div", { class: "row" }, h("div", { class: "grow" }, h("h1", null, "Accounts"),
-    h("p", { class: "lead" }, "Each account opens in its own window with its own storage, so several can be signed in at once. None of them slow down in the background.")),
+    h("p", { class: "lead" }, "Each account opens in a tab of its own (or its own window: pop it out), with its own storage, so several can be signed in at once. None of them slow down when you're not looking at them.")),
     h("button", { class: "btn main", onclick: () => editAccount(null) }, "Add an account"))];
   if (!S.accounts.length) out.push(h("div", { class: "card" }, h("p", null, "No accounts yet. Add one, then open it: you sign in on the game's own screen, the same as in a browser.")));
   for (const a of S.accounts) {
@@ -91,6 +108,8 @@ function drawAccounts() {
             L.open && L.crashes ? chip(L.crashes + " crash" + (L.crashes > 1 ? "es" : "") + " lately", "bad") : null,
             a.autoRelog ? chip("auto relog", "info") : null, a.site !== "elementfx" ? chip(a.site) : null)),
         L.open ? [h("button", { class: "btn", onclick: () => act(bcc.ask("focus", a.id)) }, "Show"),
+          L.popped ? h("button", { class: "btn", title: "Put it back in the client's tabs", onclick: () => act(bcc.ask("pop-in", a.id)) }, "Back to tabs")
+            : h("button", { class: "btn", title: "Pop it out into a window of its own", onclick: () => act(bcc.ask("pop-out", a.id)) }, "Pop out"),
           h("button", { class: "btn", onclick: () => act(bcc.ask("reload", a.id, {}), "Reloading…") }, "Reload"),
           L.safe ? h("button", { class: "btn", onclick: () => act(bcc.ask("reload", a.id, { safe: false }), "Reloading with add-ons…") }, "With add-ons")
             : h("button", { class: "btn", onclick: () => act(bcc.ask("reload", a.id, { safe: true }), "Reloading in safe mode…") }, "Safe mode"),
@@ -231,19 +250,162 @@ function drawAddons() {
 }
 const hostOf = (u) => { try { return new URL(u).host; } catch (e) { return u || ""; } };
 
+// ── Quick bar ────────────────────────────────────────────────────
+let QK = null;   // the kinds of buttons, their room actions, screens and studio pages (asked once)
+function quickSave(q, msg) {
+  return act(bcc.ask("quick-config", q).then((back) => {
+    // (a hotkey the client refused comes back missing)
+    const lost = Object.keys(q.keys || {}).filter((k) => q.keys[k] && !back.keys[k]);
+    if (lost.length) toast("That hotkey can't be used: it's taken by the client (switching tabs, reload, zoom…), already on another button, or it needs Ctrl or Alt.", 6500);
+    else if (msg) toast(msg);
+    S.settings.quick = back; render(true); return back;
+  }));
+}
+// the hotkey box: press the keys you want
+function keyBox(value, onSet) {
+  const el = h("input", { type: "text", value: value || "", placeholder: "none", readonly: true, class: "keybox", title: "Click, then press the keys (Ctrl or Alt with a letter or number, or an F key). Backspace clears it." });
+  el.addEventListener("keydown", (e) => {
+    e.preventDefault();
+    if (e.key === "Backspace" || e.key === "Delete" || e.key === "Escape") { el.value = ""; onSet(""); return; }
+    const m = /^Key([A-Z])$/.exec(e.code) || /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
+    const k = m ? m[1] : /^F([1-9]|1[0-2])$/.test(e.code) ? e.code : { Backquote: "`", Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/" }[e.code];
+    if (!k) return;
+    const text = (e.ctrlKey || e.metaKey ? "Ctrl+" : "") + (e.altKey ? "Alt+" : "") + (e.shiftKey ? "Shift+" : "") + k;
+    el.value = text; onSet(text);
+  });
+  return el;
+}
+function drawQuickbar() {
+  if (!QK) bcc.ask("quick-kinds").then((k) => { QK = k; if (tab === "quickbar") render(true); });
+  const q = JSON.parse(JSON.stringify(S.settings.quick || { auto: true, hide: [], names: {}, keys: {}, order: [], custom: [] }));
+  const seen = S.settings.quickSeen || {};
+  // every button there can be: the add-on pages seen in any tab so far, FUSAM, your own
+  const all = [...Object.entries(seen).map(([id, label]) => ({ id: "ext:" + id, label, auto: true, kind: "ext" })),
+    { id: "fusam", label: "FUSAM", auto: true, kind: "fusam" }, ...q.custom.map((c) => ({ ...c, auto: false }))];
+  const at = (b) => { const i = q.order.indexOf(b.id); return i < 0 ? 1e6 + all.indexOf(b) : i; };
+  all.sort((a, b) => at(a) - at(b));
+  const move = (b, dir) => { const ids = all.map((x) => x.id); const i = ids.indexOf(b.id), j = i + dir; if (j < 0 || j >= ids.length) return; [ids[i], ids[j]] = [ids[j], ids[i]]; q.order = ids; quickSave(q); };
+  const what = (b) => b.kind === "ext" ? "The add-on's own page" : b.kind === "fusam" ? "FUSAM's Addon Manager (where FUSAM is on)" : describeButton(b);
+  const out = [h("h1", null, "Quick bar"),
+    h("p", { class: "lead" }, "The row of buttons over each game. The client puts up a button for every add-on that has its own page in the game (the ones under Preferences → Extensions), and FUSAM's Addon Manager where FUSAM is on. ✕ Close backs out of all of that to where you were. Add your own below: something to say, a room button, a game screen, an add-on's command, another tab, a page."),
+    h("label", { class: "check" }, h("input", { type: "checkbox", checked: q.auto, onchange: (e) => { q.auto = e.target.checked; quickSave(q, "Saved."); } }),
+      h("span", null, "A button for every add-on's own page", h("small", null, "They come and go with the add-ons loaded in each tab."))),
+    h("div", { class: "row" }, h("h2", { class: "grow" }, "Buttons"), h("button", { class: "btn main", onclick: () => editButton(q, null) }, "Add a button")),
+    all.length ? h("table", null, h("tr", null, h("th", null, "Show"), h("th", null, "Name"), h("th", null, "What it does"), h("th", null, "Hotkey"), h("th", null, "")),
+      all.map((b, i) => h("tr", null,
+        h("td", null, h("input", { type: "checkbox", checked: !q.hide.includes(b.id), onchange: (e) => { q.hide = e.target.checked ? q.hide.filter((x) => x !== b.id) : q.hide.concat(b.id); quickSave(q); } })),
+        h("td", null, b.auto ? h("input", { type: "text", value: q.names[b.id] || "", placeholder: b.label, maxlength: 40, onchange: (e) => { const v = e.target.value.trim(); if (v) q.names[b.id] = v; else delete q.names[b.id]; quickSave(q, "Renamed."); } })
+          : h("span", null, b.icon ? b.icon + " " : "", b.label)),
+        h("td", { class: "small" }, what(b), b.only && b.only.length ? h("div", { class: "sub" }, "Only over " + b.only.map((id) => (S.accounts.find((a) => a.id === id) || { label: "?" }).label).join(", ")) : null),
+        h("td", null, keyBox(q.keys[b.id], (k) => { if (k) q.keys[b.id] = k; else delete q.keys[b.id]; quickSave(q, k ? "Hotkey set: " + k + "." : "Hotkey cleared."); })),
+        h("td", null, h("div", { class: "row" },
+          h("button", { class: "btn sm", title: "Earlier in the bar", disabled: i === 0, onclick: () => move(b, -1) }, "↑"),
+          h("button", { class: "btn sm", title: "Later in the bar", disabled: i === all.length - 1, onclick: () => move(b, 1) }, "↓"),
+          !b.auto ? h("button", { class: "btn sm", onclick: () => editButton(q, b) }, "Change") : null,
+          !b.auto ? h("button", { class: "btn sm bad", onclick: () => { q.custom = q.custom.filter((c) => c.id !== b.id); delete q.keys[b.id]; q.order = q.order.filter((x) => x !== b.id); quickSave(q, "Taken out."); } }, "Remove") : null)))))
+      : h("p", { class: "muted" }, "None yet."),
+    !Object.keys(seen).length ? h("p", { class: "small muted" }, "No add-on pages seen yet: open a game with your add-ons and sign in, and their buttons turn up here and over the game.") : null,
+    h("p", { class: "small muted" }, "Hotkeys work while the game has the keyboard. The client keeps Ctrl+Tab, Ctrl+1–9, Ctrl+R, Ctrl+= / - / 0, F5, F11 and F12 for itself.")];
+  return out;
+}
+function describeButton(b) {
+  const K = QK || { room: {}, screens: {}, tools: {} };
+  switch (b.kind) {
+    case "say": return "Says: " + b.text.slice(0, 80) + (b.text.length > 80 ? "…" : "");
+    case "fill": return "Puts in the chat box: " + b.text.slice(0, 80) + (b.text.length > 80 ? "…" : "");
+    case "room": return "Room button: " + (K.room[b.action] || b.action);
+    case "screen": return "Opens " + (K.screens[b.screen] || b.screen);
+    case "ext": return "Opens " + ((S.settings.quickSeen || {})[b.ext] || b.ext) + "'s page";
+    case "command": return b.addon + ": " + b.caption;
+    case "tab": return "Goes to " + ((S.accounts.find((a) => a.id === b.acct) || { label: "an account" }).label) + "'s tab";
+    case "url": return "Opens " + b.url;
+    case "tool": return "Opens the " + (K.tools[b.tool] || b.tool);
+  }
+  return "";
+}
+function editButton(q, b) {
+  if (!QK) { bcc.ask("quick-kinds").then((k) => { QK = k; editButton(q, b); }); return; }
+  const isNew = !b;
+  b = b ? { ...b } : { kind: "say", label: "", icon: "", text: "", only: [] };
+  const f = {
+    kind: h("select", null, Object.entries(QK.kinds).map(([k, v]) => h("option", { value: k, selected: b.kind === k }, v))),
+    label: h("input", { type: "text", value: b.label || "", maxlength: 40, placeholder: "What the button says" }),
+    icon: h("input", { type: "text", value: b.icon || "", maxlength: 4, placeholder: "e.g. 🐄", style: "width:90px" }),
+  };
+  const extra = h("div");
+  const val = {};
+  const sel = (key, opts, cur) => { const el = h("select", null, opts.map(([k, v]) => h("option", { value: k, selected: cur === k }, v))); val[key] = () => el.value; return el; };
+  const commands = [];
+  for (const a of S.accounts) for (const c of (a.live.commands || [])) if (!commands.some((x) => x.addonName === c.addonName && x.caption === c.caption)) commands.push(c);
+  const drawExtra = () => {
+    for (const k of Object.keys(val)) delete val[k];
+    const k = f.kind.value;
+    let body = null;
+    if (k === "say" || k === "fill") { const t = h("textarea", { style: "min-height:70px", placeholder: k === "say" ? "What to say (a /command works too, e.g. /bcx … or the farm's ?moo)" : "What to put in the chat box" }, ""); t.value = b.text || ""; val.text = () => t.value; body = h("label", { class: "field" }, h("span", null, "Text"), t); }
+    else if (k === "room") body = h("label", { class: "field" }, h("span", null, "Which room button"), sel("action", Object.entries(QK.room), b.action));
+    else if (k === "screen") body = h("label", { class: "field" }, h("span", null, "Which screen"), sel("screen", Object.entries(QK.screens), b.screen));
+    else if (k === "ext") { const seen = Object.entries(S.settings.quickSeen || {}); body = seen.length ? h("label", { class: "field" }, h("span", null, "Which add-on's page"), sel("ext", seen, b.ext)) : h("p", { class: "muted small" }, "No add-on pages seen yet: open a game with your add-ons and sign in first."); }
+    else if (k === "command") body = commands.length ? h("label", { class: "field" }, h("span", null, "Which command"), sel("cmd", commands.map((c) => [c.addonName + "\u0001" + c.caption, c.addonName + ": " + c.caption]), b.addon ? b.addon + "\u0001" + b.caption : ""))
+      : h("p", { class: "muted small" }, "No add-on commands seen: they show once a game with that add-on is open.");
+    else if (k === "tab") body = h("label", { class: "field" }, h("span", null, "Which account"), sel("acct", S.accounts.map((a) => [a.id, a.label]), b.acct));
+    else if (k === "url") { const u = h("input", { type: "url", value: b.url || "", placeholder: "https://…" }); val.url = () => u.value.trim(); body = h("label", { class: "field" }, h("span", null, "Address (opens in your browser)"), u); }
+    else if (k === "tool") body = h("label", { class: "field" }, h("span", null, "Which studio page"), sel("tool", Object.entries(QK.tools), b.tool));
+    put(extra, body || "");
+  };
+  f.kind.addEventListener("change", drawExtra);
+  drawExtra();
+  const only = S.accounts.map((a) => ({ a, el: h("input", { type: "checkbox", checked: (b.only || []).includes(a.id) }) }));
+  modal(h("h1", null, isNew ? "Add a button" : "Change this button"),
+    h("label", { class: "field" }, h("span", null, "What it does"), f.kind),
+    extra,
+    h("div", { class: "row" }, h("label", { class: "field grow" }, h("span", null, "Name"), f.label), h("label", { class: "field" }, h("span", null, "Icon (optional)"), f.icon)),
+    S.accounts.length > 1 ? [h("h2", null, "Over which games"), h("p", { class: "muted small" }, "None ticked: over all of them."),
+      h("div", { class: "row" }, only.map(({ a, el }) => h("label", { class: "check" }, el, h("span", null, a.label))))] : null,
+    h("div", { class: "row", style: "margin-top:12px" }, h("span", { class: "grow" }), h("button", { class: "btn", onclick: closeModal }, "Cancel"),
+      h("button", { class: "btn main", onclick: async () => {
+        const nb = { id: b.id, kind: f.kind.value, label: f.label.value.trim(), icon: f.icon.value.trim(), only: only.filter((x) => x.el.checked).map((x) => x.a.id) };
+        if (val.text) nb.text = val.text();
+        if (val.action) nb.action = val.action();
+        if (val.screen) nb.screen = val.screen();
+        if (val.ext) nb.ext = val.ext();
+        if (val.cmd) { const [addon, caption] = val.cmd().split("\u0001"); nb.addon = addon; nb.caption = caption; }
+        if (val.acct) nb.acct = val.acct();
+        if (val.url) nb.url = val.url();
+        if (val.tool) nb.tool = val.tool();
+        const before = q.custom.length;
+        q.custom = isNew ? q.custom.concat(nb) : q.custom.map((c) => (c.id === b.id ? nb : c));
+        const back = await quickSave(q);
+        if (!back) return;
+        if (back.custom.length < (isNew ? before + 1 : before)) { toast("That button isn't finished: it needs its text, address or pick.", 5000); return; }
+        toast(isNew ? "Added." : "Saved."); closeModal();
+      } }, isNew ? "Add" : "Save")));
+  f.label.focus();
+}
+
 // ── Health ───────────────────────────────────────────────────────
 function drawHealth() {
   const out = [h("h1", null, "Health"), h("p", { class: "lead" }, "Memory, crashes and what each add-on costs, for every open window. The client measures each add-on's own time inside the game's functions through the mod SDK.")];
   const open = S.accounts.filter((a) => a.live.open);
-  if (!open.length) out.push(h("div", { class: "card" }, h("p", { class: "muted" }, "No game windows open.")));
+  const P = S.power || {};
+  out.push(h("div", { class: "card" }, h("div", { class: "row" },
+    h("div", { class: "grow small" }, h("b", null, "The whole client: "), `${mb(P.total || 0)} in all`, S.gpu && S.gpu.card ? ` · drawing on ${S.gpu.card}` : "", P.gpuMem ? ` (that part: ${mb(P.gpuMem)}, ${P.gpuCpu || 0}% of the processor)` : ""),
+    S.settings.boost ? chip("front tab first", "ok") : null),
+    (S.fits || []).some((f) => f.count > 0) ? h("div", { class: "small muted", style: "margin-top:6px" }, "The drawn body's fitted pieces, kept once for all your accounts (the Farmhand Companion): " + S.fits.filter((f) => f.count > 0).map((f) => f.count + " (" + f.mb + " MB)").join(", ") + ". What one account fits, the others pick up.") : null));
+  if (!open.length) out.push(h("div", { class: "card" }, h("p", { class: "muted" }, "No games open.")));
   for (const a of open) {
     const L = a.live, max = Math.max(1, ...L.cost.map((c) => c.perMin));
     out.push(h("div", { class: "card live" },
       h("div", { class: "row" }, h("h3", { class: "grow" }, a.label), where(L), L.safe ? chip("safe mode", "warn") : null, h("span", { class: "muted small" }, L.ver)),
       h("div", { class: "row", style: "margin-top:10px" },
-        h("div", { class: "grow" }, h("div", { class: "small muted" }, `Memory: ${mb(L.mem || 0)} (warns at ${mb(S.settings.memWarnMB)})${L.heap ? ` · the page's own: ${mb(L.heap)}` : ""}`),
+        h("div", { class: "grow" }, h("div", { class: "small muted" }, `Memory: ${mb(L.mem || 0)} (warns at ${mb(S.settings.memWarnMB)})${L.heap ? ` · the page's own: ${mb(L.heap)}${L.heapMax ? ` of ${mb(L.heapMax)} it can hold` : ""}` : ""}`),
           h("div", { class: "bar" }, h("i", { style: `width:${Math.min(100, Math.round((L.mem || 0) / S.settings.memWarnMB * 100))}%` }))),
         h("span", { class: "small muted" }, L.crashes ? `${L.crashes} crash${L.crashes > 1 ? "es" : ""} in the last 10 minutes` : "no recent crashes")),
+      h("div", { class: "small muted", style: "margin-top:6px" }, [
+        L.cpu != null ? `Processor: ${L.cpu}%` : null,
+        L.fps && L.fps.now ? `drawing ${L.fps.now} frames a second` : null,
+        L.fps ? `the game's own caps: ${L.fps.max ? L.fps.max + " a second" : "none"} while you look, ${L.fps.unfocused ? L.fps.unfocused + " a second" : "no cap"} while you don't` : null,
+        L.seen === false ? "not on screen right now" : null].filter(Boolean).join(" · ")),
+      L.fps && L.fps.unfocused && L.fps.unfocused < 30 ? h("p", { class: "small", style: "color:var(--warn);margin:4px 0 0" }, `The game itself is set to slow down to ${L.fps.unfocused} frames a second whenever its window isn't the one you're typing in (Preferences → Graphics, in the game). With games side by side or in tabs, that slows every game but the one you clicked last. The client leaves the game's settings alone; change it there if you like.`) : null,
       h("h2", null, "What each add-on costs"),
       L.cost.length ? h("table", null, h("tr", null, h("th", null, "Add-on"), h("th", null, "Time a minute"), h("th", null, "")),
         L.cost.map((c) => h("tr", null, h("td", null, c.mod), h("td", null, c.perMin + " ms"), h("td", { style: "width:40%" }, h("div", { class: "bar" }, h("i", { style: `width:${Math.round(c.perMin / max * 100)}%` }))))))
@@ -265,6 +427,92 @@ function drawEvents(list) {
   if (!list.length) return h("p", { class: "muted" }, "Nothing yet.");
   const label = (id) => (S.accounts.find((a) => a.id === id) || {}).label || "";
   return h("div", { class: "events" }, list.slice().reverse().map((e) => h("div", null, h("time", null, when(e.at)), e.acct ? h("b", null, label(e.acct) + ": ") : null, e.text)));
+}
+
+// ── Farm ─────────────────────────────────────────────────────────
+// what the farm's add-ons (or any add-on that talks to the client) hand over, for every open game: a little status,
+// their settings, and their alerts. A change goes through the add-on itself, so its locks hold as in the game.
+
+async function provDo(p, okText) {
+  const r = await act(p);
+  if (r && r.ok === false) toast("It said no: " + (r.why || "not now"), 5000);
+  else if (r && okText) toast(okText);
+  return r;
+}
+function settingControl(acct, pid, x) {
+  const set = (v) => provDo(bcc.ask("provider-set", acct, pid, x.key, v), "Done.");
+  const dis = x.locked;
+  const tip = x.locked ? (x.why || "Locked") : x.help || "";
+  if (x.type === "bool") return h("label", { class: "check", title: tip }, h("input", { type: "checkbox", checked: x.value, disabled: dis, onchange: (e) => set(e.target.checked) }), h("span", null, x.label, x.locked ? h("small", null, "🔒 " + (x.why || "locked")) : x.help ? h("small", null, x.help) : null));
+  if (x.type === "button") return h("div", { class: "prov-row" }, h("button", { class: "btn", disabled: dis, title: tip, onclick: () => set(true) }, x.label), x.help ? h("small", { class: "muted" }, x.help) : null);
+  const input = x.type === "choice" ? h("select", { disabled: dis, onchange: (e) => set(e.target.value) }, (x.choices || []).map(([v, t]) => h("option", { value: v, selected: String(x.value) === v }, t)))
+    : h("input", { type: x.type === "number" ? "number" : "text", value: x.value, min: x.min, max: x.max, disabled: dis, onchange: (e) => set(x.type === "number" ? Number(e.target.value) : e.target.value) });
+  return h("label", { class: "field", title: tip }, h("span", null, x.label, x.locked ? "  🔒" : ""), input, x.locked && x.why ? h("small", { class: "muted" }, x.why) : x.help ? h("small", { class: "muted" }, x.help) : null);
+}
+function drawProvider(acct, p) {
+  const groups = new Map();
+  for (const x of p.settings) { const g = x.group || "Settings"; if (!groups.has(g)) groups.set(g, []); groups.get(g).push(x); }
+  const muted = !!(S.settings.alertsMute || {})[p.id];
+  return h("div", { class: "prov" },
+    h("div", { class: "row" }, h("h3", { class: "grow" }, p.name, p.version ? h("span", { class: "muted small" }, "  " + p.version) : null), p.state.badge ? chip(p.state.badge, "info") : null,
+      h("label", { class: "check inline", title: "Its desktop alerts, for every account" }, h("input", { type: "checkbox", checked: !muted, onchange: (e) => act(bcc.ask("alerts-mute", p.id, !e.target.checked), e.target.checked ? "Its alerts are on." : "Its alerts are muted.") }), h("span", null, "Alerts"))),
+    p.state.cards.length ? h("div", { class: "prov-cards" }, p.state.cards.map((c) => h("div", { class: "card prov-card" + (c.kind ? " k-" + c.kind : "") }, c.title ? h("b", null, c.title) : null,
+      c.rows.length ? h("table", { class: "kv" }, c.rows.map(([k, v, kind]) => h("tr", null, h("td", { class: "muted" }, k), h("td", { class: kind ? "k-" + kind : "" }, v)))) : null,
+      c.note ? h("p", { class: "small muted" }, c.note) : null))) : null,
+    p.acts.length ? h("div", { class: "row" }, p.acts.map(([name, label]) => h("button", { class: "btn", onclick: () => provDo(bcc.ask("provider-act", acct, p.id, name), "Done.") }, label))) : null,
+    [...groups].map(([g, list]) => h("details", { class: "prov-group", open: groups.size <= 2 ? true : null, "data-key": acct + "|" + p.id + "|" + g }, h("summary", null, g + " (" + list.length + ")"), list.map((x) => settingControl(acct, p.id, x)))));
+}
+const farmOpen = new Set();   // (which setting groups you've opened stay open across redraws)
+function drawFarm() {
+  const open = S.accounts.filter((a) => a.live.open);
+  const withPages = open.filter((a) => (a.live.provided || []).length);
+  const al = (S.alerts || []).slice().reverse();
+  const out = [h("div", { class: "row" }, h("div", { class: "grow" }, h("h1", null, "Farm"),
+    h("p", { class: "lead" }, "What the farm's add-ons show and let you change, for every open game, without opening their panels. A change goes through the add-on itself, so whatever it refuses in the game (hardcore, a keyholder's lock) it refuses here too. Their alerts reach you on the desktop when you're looking at something else.")),
+    al.some((a) => !a.read) ? h("button", { class: "btn", onclick: () => act(bcc.ask("alerts-read", ""), "") }, "Mark all read") : null)];
+  out.push(h("h2", null, "Alerts"), al.length ? h("div", { class: "events alerts" }, al.slice(0, 40).map((a) => h("div", { class: a.read ? "" : "unread" },
+    h("time", null, when(a.at)), a.who ? h("b", null, a.who + " · ") : null, h("span", { class: "muted" }, a.name + ": "), a.important ? "❗ " : "", a.title, a.body ? h("span", { class: "muted" }, " — " + a.body) : null,
+    S.accounts.some((x) => x.id === a.acct && x.live.open) ? h("button", { class: "link", onclick: () => bcc.ask("tab", a.acct) }, "go there") : null)))
+    : h("p", { class: "muted small" }, "None yet."));
+  if (!open.length) out.push(h("div", { class: "card" }, h("p", { class: "muted" }, "No games open.")));
+  else if (!withPages.length) out.push(h("div", { class: "card" }, h("p", null, "None of the open games has an add-on that talks to the client yet."),
+    h("p", { class: "small muted" }, "The Farmhand Companion and the Dispensary show up here from their next versions on, once you're signed in. Any add-on can: it calls window.__bccAgent.provide(…) (see the client's docs/addon-api.md).")));
+  for (const a of withPages) out.push(h("div", { class: "card live" }, h("div", { class: "row" }, h("h2", { class: "grow", style: "margin:0" }, a.label), where(a.live),
+    h("button", { class: "btn", onclick: () => bcc.ask("tab", a.id) }, "Go to its tab")), a.live.provided.map((p) => drawProvider(a.id, p))));
+  // keep open groups open
+  setTimeout(() => { for (const d of document.querySelectorAll("#tab-farm details.prov-group")) { const k = d.getAttribute("data-key"); if (farmOpen.has(k)) d.open = true; d.ontoggle = () => { if (d.open) farmOpen.add(k); else farmOpen.delete(k); }; } }, 0);
+  return out;
+}
+
+// ── Studio ───────────────────────────────────────────────────────
+// the farm's studio pages, as tabs: the client runs the farm's own studio server (or uses one already running)
+const STUDIO_PAGES = [["studio", "Outfit studio", "Fit outfits and body parts on a model, with the game's own drawing; save the fits the Companion reads."],
+  ["map", "Map studio", "Lay out the farm's map: rooms, spots, zones and layouts the bot loads with ?layout."],
+  ["trance", "Trance editor", "Write and order trance sessions, and publish them for the conditioning trance and the visor."]];
+function drawStudio() {
+  const st = S.studio || { state: "off", out: [] };
+  const label = { up: st.ours ? "Running (the client started it)" : "Running (started outside the client)", starting: "Starting…", stopping: "Stopping…", off: "Not running" }[st.state] || st.state;
+  const kind = { up: "ok", starting: "info", stopping: "info" }[st.state] || "";
+  return [h("h1", null, "Studio"),
+    h("p", { class: "lead" }, "The farm's studio pages, as tabs here (or popped out into their own windows). The client runs the farm's own studio from its folder, on this computer only, with the live game's files; nothing about it changes. If you've already started it from its .bat, the client uses that one."),
+    h("div", { class: "card" },
+      h("div", { class: "row" }, h("b", { class: "grow" }, "The studio"), chip(label, kind),
+        st.state === "off" ? h("button", { class: "btn", disabled: !st.folder, onclick: () => act(bcc.ask("studio-start"), (r) => r && r.ok ? "The studio is up." : "") }, "Start it") : null,
+        st.ours && st.state === "up" ? h("button", { class: "btn", onclick: () => act(bcc.ask("studio-restart"), (r) => r && r.ok ? "Restarted." : "") }, "Restart") : null,
+        st.ours && st.state === "up" ? h("button", { class: "btn", onclick: () => act(bcc.ask("studio-stop"), "Stopped.") }, "Stop") : null),
+      h("div", { class: "small muted", style: "margin-top:6px" }, st.folder ? "Farm folder: " + st.folder + (st.set ? "" : " (found by itself)") : "The farm folder (the one with studio in it) wasn't found.",
+        " · port " + st.port + " · http://localhost:" + st.port),
+      st.why ? h("p", { class: "small", style: "color:var(--warn);margin:6px 0 0" }, st.why) : null,
+      h("div", { class: "row", style: "margin-top:10px" },
+        h("button", { class: "btn", onclick: () => act(bcc.ask("studio-folder"), (r) => r && r.ok ? "Farm folder: " + r.dir : r && r.why ? r.why : "") }, st.folder ? "Change the folder…" : "Pick the farm folder…"),
+        st.set ? h("button", { class: "btn", onclick: () => act(bcc.ask("studio-folder-clear"), "The client looks for it by itself again.") }, "Find it by itself") : null)),
+    h("div", { class: "studio-cards" }, STUDIO_PAGES.map(([k, name, about]) => {
+      const tab = (S.toolTabs || []).find((t) => t.tool === k);
+      return h("div", { class: "card studio-card" }, h("h3", null, name), h("p", { class: "small muted" }, about),
+        h("button", { class: "btn main", disabled: !st.folder && st.state !== "up", onclick: () => act(bcc.ask("studio-open", k), (r) => r && r.ok ? "" : r && r.why ? "Couldn't open it: " + r.why : "") }, tab ? "Go to its tab" : "Open"));
+    })),
+    h("p", { class: "small muted" }, "Also from the + at the end of the tabs, and from your own quick-bar buttons (Quick bar → Add a button → Open a studio page). The studio's pages keep their own storage, apart from your accounts'. A studio the client started stops when the client closes."),
+    st.out && st.out.length ? [h("h2", null, "What the studio said"), h("div", { class: "events mono" }, st.out.map((l) => h("div", null, l)))] : null];
 }
 
 // ── Update check ─────────────────────────────────────────────────
@@ -351,8 +599,28 @@ function drawSettings() {
     box("crashReload", "Reload a crashed window by itself", "After three crashes in 10 minutes it stops and asks, and offers safe mode."),
     h("label", { class: "field" }, h("span", null, "Restart a window that's been stuck this many seconds (0: never)"), num("hangReloadSec", 0, 3600)),
     h("label", { class: "field" }, h("span", null, "Warn when a window passes (MB)"), num("memWarnMB", 500, 32000)),
-    h("h2", null, "Windows"),
-    box("menuBar", "Show the menu bar in game windows", "Off: press Alt to see it."),
+    h("h2", null, "Tabs and windows"),
+    h("label", { class: "field" }, h("span", null, "Open games in"),
+      h("select", { onchange: (e) => save({ openIn: e.target.value }) }, h("option", { value: "tabs", selected: s.openIn !== "windows" }, "Tabs, in this window (pop any out when you like)"),
+        h("option", { value: "windows", selected: s.openIn === "windows" }, "Their own windows"))),
+    h("label", { class: "field" }, h("span", null, "Tabs you aren't looking at (and minimized windows) draw at"),
+      h("select", { onchange: (e) => save({ bgFps: Number(e.target.value) }) }, [[60, "Full speed: up to 60 frames a second"], [30, "Up to 30 a second"], [15, "Up to 15 a second"], [0, "The browser's own way (about 2 a second)"]]
+        .map(([v, t]) => h("option", { value: v, selected: s.bgFps === v }, t)))),
+    h("p", { class: "small muted" }, "A browser all but stops a page nobody can see: the game then crawls along at about 2 frames a second, and so does every add-on that works frame by frame. The client keeps the frames coming instead. The game's own frame caps (Preferences → Graphics) still apply, and an account set to slow down in the background is left to the browser."),
+    h("p", { class: "small muted" }, "Ctrl+Tab and Ctrl+Shift+Tab step through the tabs; Ctrl+1 to Ctrl+8 pick one, Ctrl+9 the last. A game popped out remembers that and opens in its own window next time."),
+    h("h2", null, "Alerts"),
+    h("label", { class: "field" }, h("span", null, "Desktop alerts from add-ons (the Farm page lists them all either way)"),
+      h("select", { onchange: (e) => save({ alerts: e.target.value }) }, [["all", "When I'm looking at something else, and the ones that matter always"], ["away", "Only when I'm looking at something else"], ["off", "Never"]]
+        .map(([v, t]) => h("option", { value: v, selected: s.alerts === v }, t)))),
+    box("alertsPrivate", "Keep what they say off the desktop", "The alert only says which game and which add-on; the rest is on the Farm page. For streaming or sharing your screen."),
+    h("h2", null, "Power"),
+    h("label", { class: "field" }, h("span", null, "Graphics card"),
+      h("select", { onchange: (e) => save({ gpu: e.target.value }) }, [["high", "The fast one (on a laptop with two, the gaming card)"], ["auto", "Let Windows choose"], ["low", "The power-saving one (longer battery)"], ["off", "None: draw on the processor (only if the game shows a black or broken screen)"]]
+        .map(([v, t]) => h("option", { value: v, selected: s.gpu === v }, t)))),
+    h("p", { class: "small muted" }, (S.gpu && S.gpu.card ? "Drawing on: " + S.gpu.card + ". " : "") + (S.gpu && S.gpu.started !== s.gpu ? "The new choice takes effect when the client starts again. " : "") + "Windows picks the power-saving card for most programs; the game draws noticeably faster on the other one."),
+    S.gpu && S.gpu.started !== s.gpu ? h("div", { class: "row" }, h("button", { class: "btn main", onclick: () => act(bcc.ask("restart"), "") }, "Restart the client now")) : null,
+    box("boost", "Put the game you're looking at first in line", "Its tab (and the graphics work) get a higher priority on the processor than the games you aren't looking at and the rest of the computer's background programs. Nothing is taken from the game you're playing."),
+    h("p", { class: "small muted" }, "Each game page can hold up to about 4 GB (Electron's own limit, the same as Chrome's; it can't be raised). The farm's add-ons and the game's pictures use most of it. Health shows how full each page is."),
     h("h2", null, "About"),
     h("p", { class: "small muted" }, `BC Client ${S.client.version} · Electron ${S.client.electron} · Chromium ${S.client.chrome}`),
     h("p", { class: "small muted" }, "The client loads the game from its own site and never changes it. Your data stays on this computer, in the client's data folder."),
