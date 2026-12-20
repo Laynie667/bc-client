@@ -2,6 +2,7 @@
 // or popped out into a window of its own, never slowed down when you're not looking at it, watched for crashes, hangs
 // and memory, signed back in and walked back to its room when it has to be reloaded.
 "use strict";
+const PF = require("./platform");
 const path = require("node:path");
 const { WebContentsView, Menu, shell, dialog, app, session, Notification } = require("electron");
 const H = require("./hosts");
@@ -147,12 +148,13 @@ function createGameWindows(ctx) {
       if (ctx.tabs.key(input)) { e.preventDefault(); return; }
       if (input.type !== "keyDown") return;
       const k = String(input.key || "").toLowerCase();
-      if (input.key === "F5" || (input.control && !input.shift && k === "r")) { e.preventDefault(); reload(w, { why: "Reloaded by hand." }); }
-      else if (input.key === "F12" || (input.control && input.shift && k === "i")) { e.preventDefault(); wc.toggleDevTools(); }
-      else if (input.key === "F11") { e.preventDefault(); const h = hostOf(w); if (h) h.setFullScreen(!h.isFullScreen()); }
-      else if (input.control && (k === "=" || k === "+")) { e.preventDefault(); wc.setZoomLevel(wc.getZoomLevel() + 0.5); }
-      else if (input.control && k === "-") { e.preventDefault(); wc.setZoomLevel(wc.getZoomLevel() - 0.5); }
-      else if (input.control && k === "0") { e.preventDefault(); wc.setZoomLevel(0); }
+      const m = PF.mod(input);   // (Ctrl, or ⌘ on a Mac)
+      if (input.key === "F5" || (m && !input.shift && !input.alt && k === "r")) { e.preventDefault(); reload(w, { why: "Reloaded by hand." }); }
+      else if (PF.devtools(input)) { e.preventDefault(); wc.toggleDevTools(); }
+      else if (input.key === "F11" || (PF.isMac && input.meta && input.control && input.code === "KeyF")) { e.preventDefault(); const h = hostOf(w); if (h) h.setFullScreen(!h.isFullScreen()); }
+      else if (m && (k === "=" || k === "+")) { e.preventDefault(); wc.setZoomLevel(wc.getZoomLevel() + 0.5); }
+      else if (m && k === "-") { e.preventDefault(); wc.setZoomLevel(wc.getZoomLevel() - 0.5); }
+      else if (m && k === "0") { e.preventDefault(); wc.setZoomLevel(0); }
       else if (ctx.onKey && ctx.onKey(w, input)) e.preventDefault();
     });
     wc.on("destroyed", () => {

@@ -1,9 +1,10 @@
 {
   "name": "bc-client",
   "productName": "BC Client",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "description": "A desktop client for Bondage Club: several accounts side by side, never slowed in the background, an add-on manager with a safe mode, a crash guard that signs you back in, and an update-day check of your add-ons.",
+  "homepage": "https://github.com/Laynie667/bc-client",
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
@@ -12,6 +13,8 @@
     "demo": "electron . --demo",
     "icon": "electron tools/make-icon.js",
     "dist": "electron-builder --win",
+    "dist:mac": "electron-builder --mac",
+    "dist:linux": "electron-builder --linux",
     "check-catalog": "node tools/check-catalog.js"
   },
   "author": "Laynie",
@@ -58,6 +61,55 @@
     },
     "portable": {
       "artifactName": "BC-Client-${version}-portable.exe"
+    },
+    "mac": {
+      "category": "public.app-category.games",
+      "icon": "build/icon.png",
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        },
+        {
+          "target": "zip",
+          "arch": [
+            "arm64",
+            "x64"
+          ]
+        }
+      ],
+      "identity": "-",
+      "hardenedRuntime": false,
+      "gatekeeperAssess": false,
+      "artifactName": "BC-Client-${version}-mac-${arch}.${ext}"
+    },
+    "dmg": {
+      "title": "BC Client ${version}"
+    },
+    "linux": {
+      "category": "Game",
+      "icon": "build/icon.png",
+      "executableName": "bc-client",
+      "synopsis": "A desktop client for Bondage Club",
+      "maintainer": "BC Client <nobody@bcclient.invalid>",
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "deb",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "BC-Client-${version}-linux-${arch}.${ext}"
     }
   }
 }

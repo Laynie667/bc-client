@@ -161,7 +161,9 @@ function editAccount(a) {
     h("label", { class: "field" }, h("span", null, "Game site"), f.site),
     h("h2", null, "Signing back in (optional)"),
     h("p", { class: "muted small" }, S.canEncrypt
-      ? "If you keep your password here, the client can sign you back in after a drop or a crash. It's encrypted by Windows for your Windows user, it never leaves this computer, and it's only ever given to the game's own sign-in, in this account's own window. Leave it empty to always type it yourself."
+      ? "If you keep your password here, the client can sign you back in after a drop or a crash. It's locked by " + PFM().store + ", it never leaves this computer, and it's only ever given to the game's own sign-in, in this account's own window. Leave it empty to always type it yourself."
+      : PFM().noKeyring ? "This desktop has no keyring (GNOME Keyring or KWallet) for the client to lock a password with, so it won't keep one (and auto relog stays off). Install one, sign out and back in, and this changes."
+      : PFM().mac ? "The Mac's keychain won't lock a password for this user right now, so the client won't keep one (and auto relog stays off)."
       : "Windows can't encrypt a password for this user right now, so the client won't keep one (and auto relog stays off)."),
     h("label", { class: "field" }, h("span", null, "Account name"), f.loginName),
     h("label", { class: "field" }, h("span", null, "Password"), f.pw),
@@ -252,26 +254,31 @@ const hostOf = (u) => { try { return new URL(u).host; } catch (e) { return u || 
 
 // ── Quick bar ────────────────────────────────────────────────────
 let QK = null;   // the kinds of buttons, their room actions, screens and studio pages (asked once)
+// (v0.3) the system this runs on: ⌘ on a Mac, Ctrl elsewhere, and where passwords are locked
+const PFM = () => (S && S.platform) || { os: "win32", name: "Windows", mac: false, mod: "Ctrl", store: "Windows, for your Windows user", priority: true };
+const M = (t) => (PFM().mac ? String(t).replace(/Ctrl\+(?!Tab|Shift\+Tab)/g, "⌘") : t);   // a key written the client's way, as this system names it
+// a hotkey as it's shown: on a Mac, ⌘ ⌥ ⇧ the way Mac menus write them
+const keyLabel = (k) => (k && PFM().mac ? String(k).replace(/^Ctrl\+/, "⌘").replace(/Alt\+/, "⌥").replace(/Shift\+/, "⇧") : k || "");
 function quickSave(q, msg) {
   return act(bcc.ask("quick-config", q).then((back) => {
     // (a hotkey the client refused comes back missing)
     const lost = Object.keys(q.keys || {}).filter((k) => q.keys[k] && !back.keys[k]);
-    if (lost.length) toast("That hotkey can't be used: it's taken by the client (switching tabs, reload, zoom…), already on another button, or it needs Ctrl or Alt.", 6500);
+    if (lost.length) toast("That hotkey can't be used: it's taken by the client (switching tabs, reload, zoom…) or by every text box (copy, paste, undo…), already on another button, or it needs " + (PFM().mac ? "⌘ or ⌥" : "Ctrl or Alt") + ".", 6500);
     else if (msg) toast(msg);
     S.settings.quick = back; render(true); return back;
   }));
 }
 // the hotkey box: press the keys you want
 function keyBox(value, onSet) {
-  const el = h("input", { type: "text", value: value || "", placeholder: "none", readonly: true, class: "keybox", title: "Click, then press the keys (Ctrl or Alt with a letter or number, or an F key). Backspace clears it." });
+  const el = h("input", { type: "text", value: keyLabel(value), placeholder: "none", readonly: true, class: "keybox", title: "Click, then press the keys (" + (PFM().mac ? "⌘ or ⌥" : "Ctrl or Alt") + " with a letter or number, or an F key). Backspace clears it." });
   el.addEventListener("keydown", (e) => {
     e.preventDefault();
     if (e.key === "Backspace" || e.key === "Delete" || e.key === "Escape") { el.value = ""; onSet(""); return; }
     const m = /^Key([A-Z])$/.exec(e.code) || /^(?:Digit|Numpad)([0-9])$/.exec(e.code);
     const k = m ? m[1] : /^F([1-9]|1[0-2])$/.test(e.code) ? e.code : { Backquote: "`", Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/" }[e.code];
     if (!k) return;
-    const text = (e.ctrlKey || e.metaKey ? "Ctrl+" : "") + (e.altKey ? "Alt+" : "") + (e.shiftKey ? "Shift+" : "") + k;
-    el.value = text; onSet(text);
+    const text = ((PFM().mac ? e.metaKey : e.ctrlKey || e.metaKey) ? "Ctrl+" : "") + (e.altKey ? "Alt+" : "") + (e.shiftKey ? "Shift+" : "") + k;
+    el.value = keyLabel(text); onSet(text);
   });
   return el;
 }
@@ -297,7 +304,7 @@ function drawQuickbar() {
         h("td", null, b.auto ? h("input", { type: "text", value: q.names[b.id] || "", placeholder: b.label, maxlength: 40, onchange: (e) => { const v = e.target.value.trim(); if (v) q.names[b.id] = v; else delete q.names[b.id]; quickSave(q, "Renamed."); } })
           : h("span", null, b.icon ? b.icon + " " : "", b.label)),
         h("td", { class: "small" }, what(b), b.only && b.only.length ? h("div", { class: "sub" }, "Only over " + b.only.map((id) => (S.accounts.find((a) => a.id === id) || { label: "?" }).label).join(", ")) : null),
-        h("td", null, keyBox(q.keys[b.id], (k) => { if (k) q.keys[b.id] = k; else delete q.keys[b.id]; quickSave(q, k ? "Hotkey set: " + k + "." : "Hotkey cleared."); })),
+        h("td", null, keyBox(q.keys[b.id], (k) => { if (k) q.keys[b.id] = k; else delete q.keys[b.id]; quickSave(q, k ? "Hotkey set: " + keyLabel(k) + "." : "Hotkey cleared."); })),
         h("td", null, h("div", { class: "row" },
           h("button", { class: "btn sm", title: "Earlier in the bar", disabled: i === 0, onclick: () => move(b, -1) }, "↑"),
           h("button", { class: "btn sm", title: "Later in the bar", disabled: i === all.length - 1, onclick: () => move(b, 1) }, "↓"),
@@ -305,7 +312,9 @@ function drawQuickbar() {
           !b.auto ? h("button", { class: "btn sm bad", onclick: () => { q.custom = q.custom.filter((c) => c.id !== b.id); delete q.keys[b.id]; q.order = q.order.filter((x) => x !== b.id); quickSave(q, "Taken out."); } }, "Remove") : null)))))
       : h("p", { class: "muted" }, "None yet."),
     !Object.keys(seen).length ? h("p", { class: "small muted" }, "No add-on pages seen yet: open a game with your add-ons and sign in, and their buttons turn up here and over the game.") : null,
-    h("p", { class: "small muted" }, "Hotkeys work while the game has the keyboard. The client keeps Ctrl+Tab, Ctrl+1–9, Ctrl+R, Ctrl+= / - / 0, F5, F11 and F12 for itself.")];
+    h("p", { class: "small muted" }, PFM().mac
+      ? "Hotkeys work while the game has the keyboard. The client keeps Ctrl+Tab, ⌘1–9, ⌘⇧[ and ], ⌘R, ⌘= / - / 0, ⌥⌘I, F5, F11 and F12 for itself, and copy, paste, undo, ⌘Q, ⌘W, ⌘H, ⌘M and ⌘, stay the Mac's."
+      : "Hotkeys work while the game has the keyboard. The client keeps Ctrl+Tab, Ctrl+1–9, Ctrl+R, Ctrl+= / - / 0, F5, F11 and F12 for itself, and copy, paste and undo stay every text box's.")];
   return out;
 }
 function describeButton(b) {
@@ -388,7 +397,7 @@ function drawHealth() {
   const open = S.accounts.filter((a) => a.live.open);
   const P = S.power || {};
   out.push(h("div", { class: "card" }, h("div", { class: "row" },
-    h("div", { class: "grow small" }, h("b", null, "The whole client: "), `${mb(P.total || 0)} in all`, S.gpu && S.gpu.card ? ` · drawing on ${S.gpu.card}` : "", P.gpuMem ? ` (that part: ${mb(P.gpuMem)}, ${P.gpuCpu || 0}% of the processor)` : ""),
+    h("div", { class: "grow small" }, h("b", null, "The whole client: "), `${mb(P.total || 0)} in all`, S.gpu && S.gpu.card ? (/^no graphics card/.test(S.gpu.card) ? ` · ${S.gpu.card}` : ` · drawing on ${S.gpu.card}`) : "", P.gpuMem ? ` (that part: ${mb(P.gpuMem)}, ${P.gpuCpu || 0}% of the processor)` : ""),
     S.settings.boost ? chip("front tab first", "ok") : null),
     (S.fits || []).some((f) => f.count > 0) ? h("div", { class: "small muted", style: "margin-top:6px" }, "The drawn body's fitted pieces, kept once for all your accounts (the Farmhand Companion): " + S.fits.filter((f) => f.count > 0).map((f) => f.count + " (" + f.mb + " MB)").join(", ") + ". What one account fits, the others pick up.") : null));
   if (!open.length) out.push(h("div", { class: "card" }, h("p", { class: "muted" }, "No games open.")));
@@ -607,7 +616,7 @@ function drawSettings() {
       h("select", { onchange: (e) => save({ bgFps: Number(e.target.value) }) }, [[60, "Full speed: up to 60 frames a second"], [30, "Up to 30 a second"], [15, "Up to 15 a second"], [0, "The browser's own way (about 2 a second)"]]
         .map(([v, t]) => h("option", { value: v, selected: s.bgFps === v }, t)))),
     h("p", { class: "small muted" }, "A browser all but stops a page nobody can see: the game then crawls along at about 2 frames a second, and so does every add-on that works frame by frame. The client keeps the frames coming instead. The game's own frame caps (Preferences → Graphics) still apply, and an account set to slow down in the background is left to the browser."),
-    h("p", { class: "small muted" }, "Ctrl+Tab and Ctrl+Shift+Tab step through the tabs; Ctrl+1 to Ctrl+8 pick one, Ctrl+9 the last. A game popped out remembers that and opens in its own window next time."),
+    h("p", { class: "small muted" }, "Ctrl+Tab and Ctrl+Shift+Tab step through the tabs" + (PFM().mac ? " (so do ⌘⇧[ and ⌘⇧])" : "") + "; " + M("Ctrl+1") + " to " + M("Ctrl+8") + " pick one, " + M("Ctrl+9") + " the last. A game popped out remembers that and opens in its own window next time."),
     h("h2", null, "Alerts"),
     h("label", { class: "field" }, h("span", null, "Desktop alerts from add-ons (the Farm page lists them all either way)"),
       h("select", { onchange: (e) => save({ alerts: e.target.value }) }, [["all", "When I'm looking at something else, and the ones that matter always"], ["away", "Only when I'm looking at something else"], ["off", "Never"]]
@@ -615,11 +624,12 @@ function drawSettings() {
     box("alertsPrivate", "Keep what they say off the desktop", "The alert only says which game and which add-on; the rest is on the Farm page. For streaming or sharing your screen."),
     h("h2", null, "Power"),
     h("label", { class: "field" }, h("span", null, "Graphics card"),
-      h("select", { onchange: (e) => save({ gpu: e.target.value }) }, [["high", "The fast one (on a laptop with two, the gaming card)"], ["auto", "Let Windows choose"], ["low", "The power-saving one (longer battery)"], ["off", "None: draw on the processor (only if the game shows a black or broken screen)"]]
+      h("select", { onchange: (e) => save({ gpu: e.target.value }) }, [["high", "The fast one (on a laptop with two, the gaming card)"], ["auto", "Let " + (PFM().mac ? "the Mac" : PFM().os === "linux" ? "the system" : "Windows") + " choose"], ["low", "The power-saving one (longer battery)"], ["off", "None: draw on the processor (only if the game shows a black or broken screen)"]]
         .map(([v, t]) => h("option", { value: v, selected: s.gpu === v }, t)))),
-    h("p", { class: "small muted" }, (S.gpu && S.gpu.card ? "Drawing on: " + S.gpu.card + ". " : "") + (S.gpu && S.gpu.started !== s.gpu ? "The new choice takes effect when the client starts again. " : "") + "Windows picks the power-saving card for most programs; the game draws noticeably faster on the other one."),
+    h("p", { class: "small muted" }, (S.gpu && S.gpu.card ? (/^no graphics card/.test(S.gpu.card) ? "There's " + S.gpu.card + ". " : "Drawing on: " + S.gpu.card + ". ") : "") + (S.gpu && S.gpu.started !== s.gpu ? "The new choice takes effect when the client starts again. " : "") + (PFM().os === "linux" ? "On a Linux laptop with two, the client asks Mesa for the second card (DRI_PRIME); an NVIDIA card that needs its own offload is set up in the system's settings." : PFM().mac ? "A MacBook with two graphics chips draws on the power-saving one unless asked; the game draws faster on the other. Apple's own chips have just one, so this changes nothing there." : "Windows picks the power-saving card for most programs; the game draws noticeably faster on the other one.")),
     S.gpu && S.gpu.started !== s.gpu ? h("div", { class: "row" }, h("button", { class: "btn main", onclick: () => act(bcc.ask("restart"), "") }, "Restart the client now")) : null,
-    box("boost", "Put the game you're looking at first in line", "Its tab (and the graphics work) get a higher priority on the processor than the games you aren't looking at and the rest of the computer's background programs. Nothing is taken from the game you're playing."),
+    PFM().priority ? box("boost", "Put the game you're looking at first in line", "Its tab (and the graphics work) get a higher priority on the processor than the games you aren't looking at and the rest of the computer's background programs. Nothing is taken from the game you're playing.")
+      : h("p", { class: "small muted" }, "Putting the game you're looking at first in line on the processor is Windows only: on " + PFM().name + " only an administrator may raise a program's priority."),
     h("p", { class: "small muted" }, "Each game page can hold up to about 4 GB (Electron's own limit, the same as Chrome's; it can't be raised). The farm's add-ons and the game's pictures use most of it. Health shows how full each page is."),
     h("h2", null, "About"),
     h("p", { class: "small muted" }, `BC Client ${S.client.version} · Electron ${S.client.electron} · Chromium ${S.client.chrome}`),

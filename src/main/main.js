@@ -8,6 +8,7 @@ const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
 const { app, BrowserWindow, Menu, ipcMain, dialog, shell, clipboard, net, session, safeStorage, Notification } = require("electron");
+const PF = require("./platform");
 
 // (Electron's own notice that the game's site sets no content-security policy: true, nothing we can change, and only noise)
 process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = "true";
@@ -18,13 +19,16 @@ const THROWAWAY = SMOKE || !!DEMO;
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.commandLine.appendSwitch("disable-background-timer-throttling");
 app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
-// (the installed copy's Start-menu shortcut carries the build's id: alerts from Windows need the two to match)
-app.setAppUserModelId(app.isPackaged ? "club.bcclient.app" : "BC Client");
+// (the installed copy's Start-menu shortcut carries the build's id: alerts from Windows need the two to match. Windows only.)
+if (PF.isWin) app.setAppUserModelId(app.isPackaged ? "club.bcclient.app" : "BC Client");
 if (THROWAWAY) app.setPath("userData", fs.mkdtempSync(path.join(os.tmpdir(), "bc-client-" + (SMOKE ? "smoke" : "demo") + "-")));
 // which graphics card draws (read before the app starts: Chromium picks it once). On a laptop with two, the browser
 // usually draws on the power-saving one; the client asks for the fast one unless you say otherwise.
 const GPU = (() => { try { return JSON.parse(fs.readFileSync(path.join(app.getPath("userData"), "settings.json"), "utf8")).gpu || "high"; } catch (e) { return "high"; } })();
-if (GPU === "high") app.commandLine.appendSwitch("force_high_performance_gpu");
+// (On a Mac with two graphics chips this is the same switch. On Linux, Mesa's DRI_PRIME=1 asks for the second card on a
+// laptop with two, and changes nothing with one. NVIDIA's own offload is left to the system: its settings break drawing
+// on a machine without that card.)
+if (GPU === "high") { app.commandLine.appendSwitch("force_high_performance_gpu"); if (PF.isLinux && process.env.DRI_PRIME == null) process.env.DRI_PRIME = "1"; }
 else if (GPU === "low") app.commandLine.appendSwitch("force_low_power_gpu");
 else if (GPU === "off") app.disableHardwareAcceleration();
 
@@ -345,11 +349,55 @@ app.whenReady().then(async () => {
   tools = createTools({ tabs, settings: () => settings, save: () => saveSettings(), onChange: () => changed(), event: (text) => logbook.event(null, "studio", text),
     home: makeHome, showHome: (t) => showHome(t), icon: ICON });
 
+  // ── the Mac's menu bar (v0.3) ──
+  // A Mac app without one has no Edit menu, and then ⌘C / ⌘V / ⌘A do nothing in the game's chat box. Electron's stand-in
+  // menu would reload the client's own window on ⌘R. So: the usual Mac menus, with the client's own keys. Those keys are
+  // also read by each tab (gamewin.js, tools.js), which runs first and has the last say, so nothing happens twice.
+  if (PF.isMac) {
+    const target = () => {
+      const f = BrowserWindow.getFocusedWindow();
+      const id = f && f !== home ? tabs.poppedIds().find((i) => tabs.hostOf(i) === f) : tabs.active;
+      if (!id || id === "home") return null;
+      const v = tabs.view(id);
+      return v && !v.webContents.isDestroyed() ? { id, wc: v.webContents } : null;
+    };
+    const onTab = (fn) => () => { const t = target(); if (t) fn(t); };
+    const own = (label, accelerator, click) => ({ label, accelerator, registerAccelerator: false, click });
+    Menu.setApplicationMenu(Menu.buildFromTemplate([
+      { label: "BC Client", submenu: [
+        { role: "about" }, { type: "separator" },
+        { label: "Settings…", accelerator: "Cmd+,", click: () => showHome("settings") },
+        { type: "separator" }, { role: "services" }, { type: "separator" },
+        { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] },
+      { label: "File", submenu: [
+        own("Home", "", () => showHome()),
+        { label: "Studio pages", click: () => showHome("studio") },
+        { type: "separator" }, { role: "close" }] },
+      { role: "editMenu" },
+      { label: "View", submenu: [
+        own("Reload this tab", "Cmd+R", onTab((t) => { const w = games.get(t.id); if (w) games.reload(w, { why: "Reloaded by hand." }); else t.wc.reload(); })),
+        { type: "separator" },
+        own("Zoom in", "Cmd+=", onTab((t) => t.wc.setZoomLevel(Math.min(4, t.wc.getZoomLevel() + 0.5)))),
+        own("Zoom out", "Cmd+-", onTab((t) => t.wc.setZoomLevel(Math.max(-4, t.wc.getZoomLevel() - 0.5)))),
+        own("Actual size", "Cmd+0", onTab((t) => t.wc.setZoomLevel(0))),
+        { type: "separator" }, { role: "togglefullscreen" },
+        own("Developer tools", "Alt+Cmd+I", onTab((t) => t.wc.toggleDevTools()))] },
+      { label: "Tabs", submenu: [
+        own("Next tab", "Ctrl+Tab", () => tabs.key({ type: "keyDown", key: "Tab", control: true, shift: false })),
+        own("Previous tab", "Ctrl+Shift+Tab", () => tabs.key({ type: "keyDown", key: "Tab", control: true, shift: true })),
+        own("Home", "Cmd+1", () => showHome())] },
+      { role: "windowMenu" },
+      { role: "help", submenu: [{ label: "Make a bug report", click: () => showHome("report") }] },
+    ]));
+  }
+  // (a Mac keeps an app running with its window shut; clicking it in the Dock brings Home back)
+  app.on("activate", () => { if (!home || home.isDestroyed()) showHome(); });
+
   function snapshot() {
     return {
       client: { version: VERSION, electron: process.versions.electron, chrome: process.versions.chrome, data: dataDir, smoke: SMOKE },
       gpu: state.gpu, power: powerNow, fits: fitsStats ? fitsStats() : [],
-      settings, canEncrypt: accounts.canEncrypt(),
+      settings, canEncrypt: accounts.canEncrypt(), platform: PF.info({ noKeyring: accounts.noKeyring() }),
       game: { ...state.game, lastSeen: settings.lastGameVersion },
       accounts: accounts.all().map((a) => {
         const w = games.get(a.id);
@@ -590,18 +638,21 @@ app.whenReady().then(async () => {
   // ── power: which card draws, and the tab you're looking at first in line for the processor ──
   // The card's name comes from the home page itself (the same drawing the games get).
   async function readCard() {
+    // (each step on its own: a Linux without a usable card (WSL, a test machine, a blocked driver) won't describe its
+    // graphics at all, and then the client says it draws on the processor instead of saying nothing, v0.3)
+    try { await app.getGPUInfo("complete"); } catch (e) { /* fine: the feature list below still answers */ }
+    try { const f = app.getGPUFeatureStatus(); state.gpu.accel = { canvas: f["2d_canvas"], webgl: f.webgl, compositing: f.gpu_compositing, video: f.video_decode }; } catch (e) { /* fine */ }
     try {
-      await app.getGPUInfo("complete");
-      const f = app.getGPUFeatureStatus();
-      state.gpu.accel = { canvas: f["2d_canvas"], webgl: f.webgl, compositing: f.gpu_compositing, video: f.video_decode };
       if (home && !home.isDestroyed()) state.gpu.card = String(await home.webContents.executeJavaScript("(() => { const c = document.createElement('canvas').getContext('webgl2') || document.createElement('canvas').getContext('webgl'); if (!c) return ''; const e = c.getExtension('WEBGL_debug_renderer_info'); const r = String(e ? c.getParameter(e.UNMASKED_RENDERER_WEBGL) : c.getParameter(c.RENDERER)); const m = /ANGLE \\([^,]+, ([^(]+?)\\s*(\\(|Direct|$)/.exec(r); return m ? m[1].trim() : r; })()")).slice(0, 120);
-      changed();
-    } catch (e) { /* fine: it shows as unknown */ }
+    } catch (e) { /* fine: below */ }
+    if (!state.gpu.card) state.gpu.card = "no graphics card it can use: drawing on the processor";
+    changed();
   }
   setTimeout(readCard, 4000);
   // every few seconds: the games you can see get "above normal" priority, the rest normal; the graphics process too
   const prio = new Map();
-  function setPrio(pid, p) { if (!pid || prio.get(pid) === p) return; try { os.setPriority(pid, p); prio.set(pid, p); } catch (e) { prio.set(pid, p); } }
+  // (Mac and Linux: only an administrator may raise a priority, so it's Windows only)
+  function setPrio(pid, p) { if (!PF.isWin || !pid || prio.get(pid) === p) return; try { os.setPriority(pid, p); prio.set(pid, p); } catch (e) { prio.set(pid, p); } }
   function powerTick() {
     const P = os.constants.priority;
     let anySeen = false;

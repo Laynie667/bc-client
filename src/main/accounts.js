@@ -1,10 +1,13 @@
 // Your accounts. Each one opens in its own tab (or its own window) with its own storage, so several can be signed in at
 // once.
-// A password is only ever kept if you type it in yourself and tick "remember". It's encrypted by Windows for your
-// Windows user (Electron's safeStorage), it never leaves this computer, and it's only handed to the game's own sign-in.
+// A password is only ever kept if you type it in yourself and tick "remember". It's encrypted by the system for your user
+// (Electron's safeStorage: Windows, the Mac's keychain, or a Linux desktop's keyring), it never leaves this computer, and
+// it's only handed to the game's own sign-in. A Linux desktop with no keyring would get a fixed key that protects nothing
+// ("basic_text"), so there none is kept at all.
 "use strict";
 const path = require("node:path");
 const crypto = require("node:crypto");
+const PF = require("./platform");
 const { readJson, writeJson } = require("./store");
 
 function createAccounts(dir, safeStorage) {
@@ -13,9 +16,9 @@ function createAccounts(dir, safeStorage) {
   if (!Array.isArray(list)) list = [];
   const save = () => writeJson(file, list, 50);
   // (asked once at the start: Windows' answer doesn't change while the client runs)
-  let canEncrypt = false;
+  let canEncrypt = false, noKeyring = false;
   const ready = Promise.resolve().then(() => safeStorage.isAsyncEncryptionAvailable ? safeStorage.isAsyncEncryptionAvailable() : safeStorage.isEncryptionAvailable())
-    .then((v) => { canEncrypt = !!v; }, () => { canEncrypt = false; });
+    .then((v) => { noKeyring = PF.isLinux && PF.weakLinuxStore(PF.linuxStore(safeStorage)); canEncrypt = !!v && !noKeyring; }, () => { canEncrypt = false; });
 
   const clean = (a) => ({
     id: a.id,
@@ -43,6 +46,7 @@ function createAccounts(dir, safeStorage) {
     raw: get,
     ready,
     canEncrypt: () => canEncrypt,
+    noKeyring: () => noKeyring,
 
     add(fields) {
       const a = { id: crypto.randomBytes(6).toString("hex"), label: String(fields.label || "New account").slice(0, 60), site: fields.site || "elementfx",
@@ -77,7 +81,7 @@ function createAccounts(dir, safeStorage) {
       await ready;
       const a = get(id); if (!a) return { ok: false, why: "no such account" };
       if (!password) { a.secret = ""; a.autoRelog = false; a.autoLogin = false; save(); return { ok: true }; }
-      if (!canEncrypt) return { ok: false, why: "Windows can't encrypt it for this user, so it isn't kept. (Auto relog needs it kept.)" };
+      if (!canEncrypt) return { ok: false, why: (noKeyring ? "This desktop has no keyring (GNOME Keyring or KWallet) to lock it with" : PF.isMac ? "The keychain won't lock it for this user right now" : "Windows can't encrypt it for this user") + ", so it isn't kept. (Auto relog needs it kept.)" };
       a.secret = (await safeStorage.encryptStringAsync(String(password))).toString("base64");
       save();
       return { ok: true };

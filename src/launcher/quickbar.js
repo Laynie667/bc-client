@@ -28,7 +28,7 @@ function drawQuick(el, acct, { popped = false, force = false } = {}) {
   const sig = JSON.stringify([acct, popped, btns, signed, L.screen, L.room, L.safe, L.hung, a.label, L.commands && L.commands.length]);
   if (!force && sig === quickSig && el.childElementCount) return;
   quickSig = sig;
-  const tip = (b) => (b.kind === "ext" ? `Open ${b.label}'s own page` : b.kind === "fusam" ? "Open FUSAM's Addon Manager" : b.label) + (b.keys ? `  (${b.keys})` : "") +
+  const tip = (b) => (b.kind === "ext" ? `Open ${b.label}'s own page` : b.kind === "fusam" ? "Open FUSAM's Addon Manager" : b.label) + (b.keys ? `  (${/Mac/.test(navigator.platform) ? String(b.keys).replace(/^Ctrl\+/, "⌘").replace(/Alt\+/, "⌥").replace(/Shift\+/, "⇧") : b.keys})` : "") +
     (NEEDS_SIGN_IN.has(b.kind) && !signed ? "\nOnce you're signed in." : "");
   put(el,
     h("span", { class: "qb-who" }, a.label), where(L), L.safe ? chip("safe mode", "warn") : null,

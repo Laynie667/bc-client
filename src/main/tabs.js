@@ -3,6 +3,7 @@
 // at keeps running at full speed (unless that account is set to slow down in the background): the client never lets
 // the game see itself as hidden.
 "use strict";
+const PF = require("./platform");
 const path = require("node:path");
 const { BrowserWindow } = require("electron");
 
@@ -149,9 +150,13 @@ function createTabs(ctx) {
   function key(input) {
     if (input.type !== "keyDown") return false;
     const k = String(input.key || "");
+    // (Ctrl+Tab on every system, a Mac too, as in its browsers; the number keys and Page Up/Down with Ctrl, or ⌘ on a
+    // Mac, where ⌘⇧[ and ⌘⇧] step through the tabs as well)
+    const m = PF.mod(input);
     if (input.control && k === "Tab") { step(input.shift ? -1 : 1); return true; }
-    if (input.control && !input.shift && !input.alt && /^[1-9]$/.test(k)) { nth(Number(k) === 9 ? 9 : Number(k) - 1); return true; }
-    if (input.control && (k === "PageDown" || k === "PageUp")) { step(k === "PageDown" ? 1 : -1); return true; }
+    if (m && !input.shift && !input.alt && /^[1-9]$/.test(k)) { nth(Number(k) === 9 ? 9 : Number(k) - 1); return true; }
+    if (m && (k === "PageDown" || k === "PageUp")) { step(k === "PageDown" ? 1 : -1); return true; }
+    if (PF.isMac && input.meta && input.shift && (input.code === "BracketLeft" || input.code === "BracketRight")) { step(input.code === "BracketRight" ? 1 : -1); return true; }
     return false;
   }
 

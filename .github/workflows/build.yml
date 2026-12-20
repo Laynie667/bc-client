@@ -1,0 +1,100 @@
+# The BC Client built and checked on all three systems, on GitHub's own machines (v0.3, Dec 20). Laynie: "Then we can
+# work on a mac and linux compatible launcher." There's no Mac here to try it on, so GitHub's runs the same checks.
+#
+# Runs when asked (Actions → Build → Run workflow), or for a version tag (git tag v0.3.0 && git push --tags). Not on
+# every push: this repo is private, so its runs come out of the account's free Actions minutes, and a Mac minute counts
+# ten times (one full run is roughly 2 hours of the 2,000 a month).
+#
+# Each system: the offline checks, the live self-test (the game's own site up to its sign-in screen, never signed in),
+# then the installers, kept for 14 days under the run's Artifacts.
+name: Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      smoke:
+        description: "Run the live self-test too (opens the game's site to its sign-in screen)"
+        type: boolean
+        default: true
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            name: windows
+            dist: --win
+            files: |
+              dist/*.exe
+          - os: macos-latest
+            name: mac
+            dist: --mac
+            files: |
+              dist/*.dmg
+              dist/*-mac-*.zip
+          - os: ubuntu-24.04
+            name: linux
+            dist: --linux
+            files: |
+              dist/*.AppImage
+              dist/*.deb
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Linux's extras (a screen for the windows, and what Electron draws with)
+        if: matrix.name == 'linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb libgbm1 libasound2t64 libnss3 libgtk-3-0 libnotify4 libxss1 libsecret-1-0
+          # (Ubuntu 24 keeps programs out of their own sandbox unless installed with a profile; the .deb brings one,
+          # the copy run straight from node_modules here doesn't)
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - run: npm ci
+
+      - name: Offline checks
+        run: npm test
+
+      - name: Live self-test (Windows, Mac)
+        if: matrix.name != 'linux' && (github.event_name != 'workflow_dispatch' || inputs.smoke)
+        run: npm run smoke
+
+      - name: Live self-test (Linux)
+        if: matrix.name == 'linux' && (github.event_name != 'workflow_dispatch' || inputs.smoke)
+        run: xvfb-run -a npm run smoke
+
+      - name: Installers
+        run: npx electron-builder ${{ matrix.dist }} --publish never
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: "false"
+
+      # (the one system there's no machine for at home: the built Mac app itself is checked, its signature and a full
+      # self-test, before anybody downloads it)
+      - name: The built Mac app
+        if: matrix.name == 'mac' && (github.event_name != 'workflow_dispatch' || inputs.smoke)
+        run: |
+          APP="dist/mac-arm64/BC Client.app"
+          codesign -dv --verbose=2 "$APP" 2>&1 | grep -E "Signature|Identifier|Format"
+          codesign --verify --deep --strict "$APP" && echo "signature holds"
+          "$APP/Contents/MacOS/BC Client" --smoke
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BC-Client-${{ matrix.name }}
+          path: ${{ matrix.files }}
+          if-no-files-found: error
+          retention-days: 14

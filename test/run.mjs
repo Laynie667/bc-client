@@ -113,7 +113,7 @@ ok(attribute({ src: game + "Scripts/Drawing.js" }, ads, H.isGameHost) === "the g
 
 // ── accounts and the add-on manager, on disk ─────────────────────
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-"));
-const fakeSafe = { isAsyncEncryptionAvailable: async () => true, encryptStringAsync: async (s) => Buffer.from("enc:" + s), decryptStringAsync: async (b) => ({ result: b.toString().replace(/^enc:/, ""), shouldReEncrypt: false }) };
+const fakeSafe = { getSelectedStorageBackend: () => "gnome_libsecret", isAsyncEncryptionAvailable: async () => true, encryptStringAsync: async (s) => Buffer.from("enc:" + s), decryptStringAsync: async (b) => ({ result: b.toString().replace(/^enc:/, ""), shouldReEncrypt: false }) };
 const acc = createAccounts(tmp, fakeSafe);
 const a1 = acc.add({ label: "Laynie" });
 ok(acc.update(a1.id, { autoRelog: true }).autoRelog === false, "no auto relog without a kept password");
@@ -122,7 +122,13 @@ ok(acc.get(a1.id).hasPassword && acc.get(a1.id).autoRelog && !("secret" in acc.g
 ok((await acc.secretFor(a1.id)).pw === "pw", "...only through secretFor");
 const noEnc = createAccounts(fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-")), { isAsyncEncryptionAvailable: async () => false });
 const a2 = noEnc.add({ label: "X" });
-ok((await noEnc.setPassword(a2.id, "pw")).ok === false, "without Windows' encryption, no password is kept at all");
+ok((await noEnc.setPassword(a2.id, "pw")).ok === false, "without the system's encryption, no password is kept at all");
+// (v0.3) Linux: a desktop with no keyring gets a fixed key that protects nothing; the client treats that as none
+const PFm = require("../src/main/platform.js");
+ok(PFm.weakLinuxStore("basic_text") && PFm.weakLinuxStore("unknown") && !PFm.weakLinuxStore("gnome_libsecret") && !PFm.weakLinuxStore("kwallet5"), "Linux: no keyring (basic_text) counts as no encryption; GNOME Keyring and KWallet do");
+ok(PFm.linuxStore({}) === "unknown" && PFm.linuxStore({ getSelectedStorageBackend: () => "kwallet6" }) === "kwallet6", "...read from Electron's own answer");
+ok(PFm.mod({ control: true, meta: false }) === !PFm.isMac && PFm.mod({ control: false, meta: true }) === PFm.isMac, "the client's own keys: Ctrl, or ⌘ on a Mac");
+ok(PFm.devtools({ key: "F12" }) && PFm.info().mod === (PFm.isMac ? "⌘" : "Ctrl") && PFm.info().priority === PFm.isWin, "dev tools on F12 everywhere; the home window is told the system's own words");
 const fileAddon = path.join(tmp, "mine.user.js");
 fs.writeFileSync(fileAddon, farm);
 const catalog = JSON.parse(fs.readFileSync(new URL("../src/catalog.json", import.meta.url), "utf8"));

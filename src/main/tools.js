@@ -4,6 +4,7 @@
 // studio is already answering on that port (started from the .bat), the client simply uses it. The client never
 // changes the studio, and only ever stops a studio it started itself (when you say so, or when the client closes).
 "use strict";
+const PF = require("./platform");
 const path = require("node:path");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -115,11 +116,12 @@ function createTools(ctx) {
       if (ctx.tabs.key(input)) { e.preventDefault(); return; }
       if (input.type !== "keyDown") return;
       const k = input.key;
-      if (k === "F5" || (input.control && !input.shift && (k === "r" || k === "R"))) { e.preventDefault(); wc.reload(); }
-      else if (k === "F12" || (input.control && input.shift && (k === "I" || k === "i"))) { e.preventDefault(); wc.toggleDevTools(); }
-      else if (input.control && (k === "=" || k === "+")) { e.preventDefault(); wc.setZoomLevel(Math.min(4, wc.getZoomLevel() + 0.5)); }
-      else if (input.control && k === "-") { e.preventDefault(); wc.setZoomLevel(Math.max(-4, wc.getZoomLevel() - 0.5)); }
-      else if (input.control && k === "0") { e.preventDefault(); wc.setZoomLevel(0); }
+      const m = PF.mod(input);   // (Ctrl, or ⌘ on a Mac)
+      if (k === "F5" || (m && !input.shift && !input.alt && (k === "r" || k === "R"))) { e.preventDefault(); wc.reload(); }
+      else if (PF.devtools(input)) { e.preventDefault(); wc.toggleDevTools(); }
+      else if (m && (k === "=" || k === "+")) { e.preventDefault(); wc.setZoomLevel(Math.min(4, wc.getZoomLevel() + 0.5)); }
+      else if (m && k === "-") { e.preventDefault(); wc.setZoomLevel(Math.max(-4, wc.getZoomLevel() - 0.5)); }
+      else if (m && k === "0") { e.preventDefault(); wc.setZoomLevel(0); }
     });
     wc.on("render-process-gone", (_e, d) => { if (d.reason !== "clean-exit" && !wc.isDestroyed()) { ctx.event(T.label + " crashed (" + d.reason + "); reloading it."); setTimeout(() => { if (!wc.isDestroyed()) wc.reload(); }, 800); } });
     wc.on("destroyed", () => { if (open.get(id) === t) { open.delete(id); ctx.tabs.remove(id); ctx.onChange(); } });

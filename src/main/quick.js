@@ -23,8 +23,13 @@ const ROOM = { Kneel: "Kneel or stand", Dress: "Wardrobe (in the room)", Profile
 const SCREENS = { prefs: "Preferences", extensions: "Add-on settings (the list)", friends: "Friends list", wardrobe: "Wardrobe", profile: "My profile" };
 const TOOLS = { studio: "Outfit studio", map: "Map studio", trance: "Trance editor" };
 
-// keys the client already uses (switching tabs, reload, zoom, dev tools, full screen)
-const RESERVED = /^(Ctrl\+(R|Tab|[0-9]|=|-|PageUp|PageDown)|Ctrl\+Shift\+(I|Tab)|F5|F11|F12)$/;
+// keys the client already uses (switching tabs, reload, zoom, dev tools, full screen), and the ones every text box needs
+// (cut, copy, paste, select all, undo, redo). A hotkey is written "Ctrl+…" everywhere; on a Mac that's ⌘, and the Mac's
+// own ⌘Q, ⌘W, ⌘H, ⌘M and ⌘, are left alone too.
+const PF = require("./platform");
+const RESERVED = PF.isMac
+  ? /^(Ctrl\+(R|Tab|[0-9]|=|-|PageUp|PageDown|C|V|X|A|Z|Y|Q|W|H|M|,)|Ctrl\+Shift\+(Z|V|\[|\]|Tab)|Ctrl\+Alt\+I|F5|F11|F12)$/
+  : /^(Ctrl\+(R|Tab|[0-9]|=|-|PageUp|PageDown|C|V|X|A|Z|Y)|Ctrl\+Shift\+(I|Tab|Z|V)|F5|F11|F12)$/;
 const KEY = /^(Ctrl\+)?(Alt\+)?(Shift\+)?([A-Z0-9]|F([1-9]|1[0-2])|[`\-=[\];',./])$/;
 
 function hotkey(s) {
@@ -47,7 +52,7 @@ function pressed(input) {
   else if (/^F([1-9]|1[0-2])$/.test(code)) k = code;
   else k = { Backquote: "`", Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/" }[code] || "";
   if (!k) return "";
-  return (input.control || input.meta ? "Ctrl+" : "") + (input.alt ? "Alt+" : "") + (input.shift ? "Shift+" : "") + k;
+  return ((PF.isMac ? input.meta : input.control || input.meta) ? "Ctrl+" : "") + (input.alt ? "Alt+" : "") + (input.shift ? "Shift+" : "") + k;
 }
 
 const str = (v, n) => String(v == null ? "" : v).replace(/[\u0000-\u001f\u007f]/g, " ").slice(0, n);

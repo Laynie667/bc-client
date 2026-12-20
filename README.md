@@ -1,6 +1,6 @@
 # BC Client
 
-A desktop client for Bondage Club, for Windows first (Android later). It loads the official game from the game's own
+A desktop client for Bondage Club, for Windows, Mac and Linux (Android later). It loads the official game from the game's own
 site, the same as a browser does, and never changes it or hosts a copy. What it adds is the stuff a browser tab is bad at.
 
 **Private for now.** Nothing here goes public until Laynie says so.
@@ -80,7 +80,8 @@ ULTRAbc, Themed, Responsive, TTS, MoonCEBC, NFT and the farm's own), by address,
 **Auto relog** (optional, per account).
 - If you keep your password in the client, it signs you back in after a drop or a crash.
 - After a crash it walks you back into the room you were in.
-- The password is encrypted by Windows for your Windows user (Electron's safeStorage). It never leaves this computer.
+- The password is locked by the system for your user (Electron's safeStorage: Windows, the Mac's keychain, or a Linux
+  desktop's keyring). It never leaves this computer.
   It's only ever given to the game's own sign-in (`LoginDoLogin`, the same thing pressing Enter does), in that
   account's own window.
 - A wrong password stops it trying.
@@ -107,9 +108,34 @@ it, and copy or save it.
 
 ## Running it
 
-- Installed: `dist/BC-Client-Setup-0.2.0.exe`, or the portable `dist/BC-Client-0.2.0-portable.exe`. Neither is
-  code-signed, so Windows shows "Windows protected your PC" the first time: click **More info**, then **Run anyway**.
-- From the source:
+None of the builds is signed by a paid developer certificate, so each system asks once whether you trust it.
+
+**Windows:** `BC-Client-Setup-0.3.0.exe` to install, or `BC-Client-0.3.0-portable.exe` to run as it is. Windows shows
+"Windows protected your PC" the first time: click **More info**, then **Run anyway**.
+
+**Mac:** `BC-Client-0.3.0-mac-arm64.dmg` for Apple's own chips (M1 and later), `…-mac-x64.dmg` for an Intel Mac. Open it
+and drag BC Client into Applications. The first time, macOS says it can't check the app: open **System Settings →
+Privacy & Security**, scroll down to BC Client and click **Open Anyway** (on older macOS, right-click the app and choose
+**Open**). The `.zip` files are the same app without the disk image.
+
+**Linux:** `BC-Client-0.3.0-linux-amd64.deb` for Ubuntu, Debian, Mint and the like (`sudo apt install ./BC-Client-….deb`;
+it puts BC Client in your menu), or `BC-Client-0.3.0-linux-x86_64.AppImage` for anything else (make it executable and
+run it). On Ubuntu 24 and newer the AppImage can't start its sandbox: use the `.deb`, which brings the profile it needs.
+
+The Mac and Linux builds come from GitHub's own machines (**Actions → Build → Run workflow**), which run the same checks
+on each system first. The Linux build can also be made at home under WSL (`npm run dist:linux`).
+
+**What differs between them:**
+- The client's own shortcuts use ⌘ on a Mac (⌘R, ⌘1–9, ⌘= / - / 0, ⌥⌘I); Ctrl+Tab is Ctrl+Tab everywhere. A Mac gets
+  the usual menu bar, with Edit, so copy and paste work in the game.
+- A kept password is locked by Windows for your user, by the Mac's keychain, or by a Linux desktop's keyring (GNOME
+  Keyring or KWallet). A Linux desktop without a keyring can't lock one, so there the client won't keep it.
+- Putting the game you're looking at first in line on the processor is Windows only (Mac and Linux need an
+  administrator for that).
+- The fast graphics card: Windows and two-chip MacBooks pick it directly; on Linux the client asks Mesa for it
+  (DRI_PRIME), and an NVIDIA card with its own offload is set up in the system.
+
+From the source (any system, with Node 22):
 
 ```
 npm install
@@ -118,18 +144,20 @@ npm start
 
 | | |
 |---|---|
-| `npm test` | the pieces that don't need a window (83 checks) |
+| `npm test` | the pieces that don't need a window (87 checks) |
 | `npm run smoke` | the whole client tried for real: opens the game in a tab to its sign-in screen (never signs in), checks hidden and minimized tabs keep drawing, pops a tab out and back, puts in a test add-on, crashes and hangs a game on purpose, starts FUSAM and opens and closes it from the quick bar, a stand-in add-on on the Farm page, the shared fits, the studio's pages as tabs (on a port of its own), the update check on the real game, all in a throwaway data folder (79 checks, about 2 minutes) |
 | `npm run check-catalog` | tries every add-on on the client's list: does each address still answer, is it a module or a plain script, is its FUSAM name still on FUSAM's list |
 | `npm run demo -- <folder>` | the popular add-ons loaded for real, and a picture of every screen saved in `<folder>` |
-| `npm run dist` | builds the installer and the portable `.exe` into `dist/` |
+| `npm run dist` | builds the Windows installer and the portable `.exe` into `dist/` |
+| `npm run dist:mac` / `npm run dist:linux` | the Mac `.dmg` and `.zip` (on a Mac) / the Linux `.AppImage` and `.deb` (on Linux or WSL) |
 | `npm run icon` | redraws `build/icon.png` |
 
 ## How it's put together
 
 | File | What it does |
 |---|---|
-| `src/main/main.js` | starts it all: settings, the game-version watch, the update-day flow, add-ons' web requests, the home window's controls, power, alerts |
+| `src/main/main.js` | starts it all: settings, the game-version watch, the update-day flow, add-ons' web requests, the home window's controls, power, alerts, the Mac's menu bar |
+| `src/main/platform.js` | what differs between Windows, Mac and Linux |
 | `src/main/tabs.js` | the tabs: the strip's order, choosing, popping out and back, the client's own keys |
 | `src/main/gamewin.js` | the games: one per account, crash/hang/memory guard, auto relog, rejoin, the tab's menu |
 | `src/main/quick.js` | the quick bar's rules: kinds of button, hotkeys, which buttons over which game |
@@ -151,6 +179,6 @@ npm start
 Ground rules:
 - The game always comes from its own site, unchanged.
 - Nothing is sent anywhere by itself.
-- Passwords are only the player's own, typed by them, encrypted by Windows.
+- Passwords are only the player's own, typed by them, locked by the system (Windows, the Mac's keychain, a Linux keyring).
 - The client watches the game; it doesn't change how the game plays. (The one thing it does: keep frames coming to a
   game nobody is looking at.)

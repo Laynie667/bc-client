@@ -4,6 +4,7 @@
 "use strict";
 const path = require("node:path");
 const fs = require("node:fs");
+const PF = require("./platform");
 
 const results = [];
 function ok(cond, name, extra) {
@@ -70,7 +71,9 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     home().minimize();
     await sleep(800);
     const minimized = await exec(SPEED);
-    ok(minimized.n > 75 && minimized.f > 75, "...and with the client's window minimized (over 25 frames a second; a browser gives it 1)", minimized);
+    // (a screen with no window manager, as on a test machine with no desktop, can't minimize anything: said, not failed)
+    if (!home().isMinimized()) console.log("  (this screen can't minimize a window: the minimized checks are left to a real desktop)");
+    else ok(minimized.n > 75 && minimized.f > 75, "...and with the client's window minimized (over 25 frames a second; a browser gives it 1)", minimized);
     const gameFps = await waitFor(() => exec("new Promise((r) => { const a = TimerLastTime; let n = 0, last = a; const i = setInterval(() => { if (TimerLastTime !== last) { n++; last = TimerLastTime; } }, 4); setTimeout(() => { clearInterval(i); r(n); }, 2000); })"), 5000);
     ok(gameFps > 50, "...and the game itself keeps drawing (its own frame clock moved " + gameFps + " times in 2 s, minimized)", gameFps);
     home().restore();
@@ -91,7 +94,7 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     ok(!tabs.popped(a.id) && home().contentView.children.includes(w.view) && tabs.active === a.id && await exec("window.__keepMe") === 42, "back in the tabs, still without a reload");
     tabs.key({ type: "keyDown", key: "Tab", control: true, shift: false });
     ok(tabs.active === "home", "Ctrl+Tab steps to the next tab (Home, here)", tabs.active);
-    tabs.key({ type: "keyDown", key: "2", control: true });
+    tabs.key({ type: "keyDown", key: "2", control: !PF.isMac, meta: PF.isMac });   // (⌘2 on a Mac)
     ok(tabs.active === a.id, "Ctrl+2 picks the second tab", tabs.active);
 
     // 7. a crash: logged, reloaded, back to the sign-in screen, storage kept
@@ -130,7 +133,7 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       await exec("window.LoginErrorMessage = '';");
       await accounts.setPassword(a.id, "");
       ok(!accounts.raw(a.id).secret && !accounts.get(a.id).autoLogin, "forgetting the password turns auto sign-in off");
-    } else ok(true, "(Windows can't encrypt here, so the sign-in step is skipped: " + setPw.why + ")");
+    } else ok(true, "(the system can't lock a password here, so the sign-in step is skipped: " + setPw.why + ")");
 
     // 10. walking back into a room after a crash (the game's own join message, caught before it's sent)
     await exec("window.__sent = []; window.ServerSend = (e, d) => { window.__sent.push([e, d]); }; window.Player.MemberNumber = 1; window.CurrentScreen = 'MainHall'; 0");
@@ -251,12 +254,25 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     // power: the game on screen is first in line for the processor; the graphics card is named
     tabs.choose(w.id);
     const P = require("node:os").constants.priority;
-    const pr = await waitFor(() => { const p = require("node:os").getPriority(w.wc.getOSProcessId()); return p === P.PRIORITY_ABOVE_NORMAL ? p : 0; }, 8000);
-    ok(pr === P.PRIORITY_ABOVE_NORMAL, "the game on screen gets a higher priority on the processor", pr);
-    tabs.choose("home");
-    const low = await waitFor(() => { const p = require("node:os").getPriority(w.wc.getOSProcessId()); return p === P.PRIORITY_NORMAL ? "normal" : ""; }, 8000);
-    ok(low === "normal", "...and gives it back when you look away", low);
+    if (PF.isWin) {
+      const pr = await waitFor(() => { const p = require("node:os").getPriority(w.wc.getOSProcessId()); return p === P.PRIORITY_ABOVE_NORMAL ? p : 0; }, 8000);
+      ok(pr === P.PRIORITY_ABOVE_NORMAL, "the game on screen gets a higher priority on the processor", pr);
+      tabs.choose("home");
+      const low = await waitFor(() => { const p = require("node:os").getPriority(w.wc.getOSProcessId()); return p === P.PRIORITY_NORMAL ? "normal" : ""; }, 8000);
+      ok(low === "normal", "...and gives it back when you look away", low);
+    } else {
+      // (Mac and Linux: only an administrator may raise a priority, so the client leaves it be, and says so)
+      await sleep(3500);
+      const pr = require("node:os").getPriority(w.wc.getOSProcessId());
+      ok(pr === require("node:os").getPriority(process.pid), "on " + PF.info().name + " the client leaves the processor's priority alone (only an administrator may raise it)", pr);
+    }
     tabs.choose(w.id);
+    if (PF.isMac) {
+      const lc = (r) => String(r || "").toLowerCase();
+      const menu = require("electron").Menu.getApplicationMenu(), edit = menu && menu.items.find((m) => lc(m.role) === "editmenu" || m.label === "Edit");
+      const roles = edit && edit.submenu ? edit.submenu.items.map((m) => lc(m.role)) : [];
+      ok(["copy", "paste", "selectall", "undo"].every((r) => roles.includes(r)), "the Mac's menu bar has an Edit menu, so ⌘C / ⌘V / ⌘A work in the game's chat box", roles);
+    }
     const card = await waitFor(() => state.gpu && state.gpu.card, 10000);
     ok(!!card && state.gpu.started === "high", "the graphics card it draws on is named (the fast one asked for)", { card, started: state.gpu.started, accel: state.gpu.accel });
 
