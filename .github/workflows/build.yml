@@ -82,7 +82,7 @@ jobs:
               dist/*.deb
               dist/*.rpm
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -108,12 +108,16 @@ jobs:
       - name: Offline checks
         run: npm test
 
-      - name: Live self-test (Windows, Mac)
-        if: matrix.name != 'linux' && (github.event_name != 'workflow_dispatch' || inputs.smoke)
+      # (each live self-test gets 12 minutes at most: a hung one on the Mac otherwise runs to the job's limit, and every
+      # Mac minute counts ten)
+      - name: Live self-test (Windows)
+        if: matrix.name == 'windows' && (github.event_name != 'workflow_dispatch' || inputs.smoke)
+        timeout-minutes: 12
         run: npm run smoke
 
       - name: Live self-test (Linux)
         if: matrix.name == 'linux' && (github.event_name != 'workflow_dispatch' || inputs.smoke)
+        timeout-minutes: 12
         run: xvfb-run -a npm run smoke
 
       - name: Installers
@@ -121,11 +125,14 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
 
-      # (the one system there's no machine for at home: the built Mac app itself is checked, its signature and a full
-      # self-test, before anybody downloads it)
+      # (the one system there's no machine for at home: the built Mac app itself is checked, its signature and the full
+      # live self-test, before anybody downloads it. Only the built one: a copy run from the source first leaves its key
+      # in the keychain, and the built app, signed differently, is then asked "allow access?" with nobody to click it)
       - name: The built Mac app
         if: matrix.name == 'mac' && (github.event_name != 'workflow_dispatch' || inputs.smoke)
+        timeout-minutes: 12
         run: |
+          security delete-generic-password -s "BC Client Safe Storage" > /dev/null 2>&1 || true
           APP="dist/mac-arm64/BC Client.app"
           codesign -dv --verbose=2 "$APP" 2>&1 | grep -E "Signature|Identifier|Format"
           codesign --verify --deep --strict "$APP" && echo "signature holds"

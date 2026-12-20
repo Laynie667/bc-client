@@ -164,9 +164,20 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     await waitFor(() => w.status.screen === "Login", 120000);
     ok(await waitFor(() => exec("!!(window.FUSAM && window.FUSAM.present)"), 30000), "FUSAM starts in the client");
     ok(await waitFor(() => exec("!!document.getElementById('fusam-show-button')"), 20000), "its Addon Manager button is on the sign-in screen");
+    // (FUSAM fetches its list of add-ons from its own site as it starts. Pressed before that arrives, as a test can on a slow
+    // machine, it can open empty, and a person would close it and press again: so does this, and says so)
+    const listUp = () => waitFor(() => exec("!!document.getElementById('fusam-addon-manager-container') && document.querySelectorAll('#fusam-addons > *').length > 10"), 30000);
+    const listSeen = () => exec("(() => { const d = document.getElementById('fusam-addon-manager-container'); return { n: document.querySelectorAll('#fusam-addons > *').length, said: d ? String(d.innerText || '').replace(/\\s+/g, ' ').slice(0, 200) : 'no box' }; })()").catch(() => null);
     await exec("document.getElementById('fusam-show-button').click(); 0");
-    ok(await waitFor(() => exec("!!document.getElementById('fusam-addon-manager-container') && document.querySelectorAll('#fusam-addons > *').length > 10"), 60000), "pressing it opens FUSAM's list of add-ons",
-      await exec("document.querySelectorAll('#fusam-addons > *').length").catch(() => 0));
+    let listed = await listUp(), firstPress = null;
+    if (!listed) {
+      firstPress = await listSeen();
+      await exec("(() => { const d = document.getElementById('fusam-addon-manager-container'); if (d) { if (typeof d.close === 'function') d.close(); else d.remove(); } })(); 0").catch(() => {});
+      await sleep(1500);
+      await exec("(() => { const b = document.getElementById('fusam-show-button'); if (b) b.click(); })(); 0").catch(() => {});
+      listed = await listUp();
+    }
+    ok(listed, "pressing it opens FUSAM's list of add-ons" + (listed && firstPress ? " (on the second press: the first opened before its list had come)" : ""), { ...(await listSeen()), firstPress });
     if (process.env.BCC_SHOTS) { await sleep(1500); fs.writeFileSync(path.join(process.env.BCC_SHOTS, "fusam-manager.png"), (await w.wc.capturePage()).toPNG()); }
     ok(w.injected.some((x) => x.id === "themed"), "with nothing picked in FUSAM yet, the client loads its own Themed");
     // (a pick made in FUSAM after the game opened, while the client loads it too: said once)

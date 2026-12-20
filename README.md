@@ -120,7 +120,10 @@ None of the builds is signed by a paid developer certificate, so each system ask
 **Mac:** `arm64` is for Apple's own chips (M1 and later), `x64` for an Intel Mac. `BC-Client-0.3.0-mac-arm64.pkg` is a
 setup wizard that puts BC Client in Applications; the `.dmg` is the usual Mac way (open it, drag BC Client into
 Applications). The first time, macOS says it can't check it: open **System Settings → Privacy & Security**, scroll down
-and click **Open Anyway** (on older macOS, right-click it and choose **Open**).
+and click **Open Anyway** (on older macOS, right-click it and choose **Open**). After each update, macOS also asks once for
+your Mac's password so BC Client can read what it kept in the keychain (its saved passwords): type it and choose
+**Always Allow**. (A paid Apple developer certificate would stop both questions; without one, each new version looks like
+a different app to macOS.)
 
 **Linux:** `BC-Client-0.3.0-linux-amd64.deb` for Ubuntu, Debian, Mint and the like (double-click it, or
 `sudo apt install ./BC-Client-….deb`), `BC-Client-0.3.0-linux-x86_64.rpm` for Fedora and openSUSE
