@@ -44,6 +44,7 @@ const fake = async (u) => ({ ok: up.has(Number((/R(\d+)/.exec(u) || [])[1])) });
 ok(await H.findNewestVersion(fake, "elementfx", "R134") === "R135", "the newest the site has");
 up.add(137);   // a gap (R136 gone): still finds R137
 ok(await H.findNewestVersion(fake, "elementfx", "R135") === "R137", "...even across a gap");
+ok(H.looksLikeGame('<title>Bondage Club</title>\n<script src="Scripts/Game.js"></script>') && !H.looksLikeGame('<title>404 Not Found</title>') && !H.looksLikeGame('<script src="/aes.js"></script>') && !H.looksLikeGame('<title>Bondage Club</title><script src="Scripts/Game.js"></script> Outdated Version'), "only the game's own page counts as a version");
 ok(newer("1.10.2", "1.9.9") && !newer("1.9.9", "1.10.2") && newer("0.124.2", "0.124.1") && !newer("1.0", "1.0.0"), "add-on versions compare");
 
 // ── the update check's reading of the game's code ─────────────────

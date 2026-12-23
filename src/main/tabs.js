@@ -191,12 +191,23 @@ button:hover { background: #e0609e; color: #1a0e14; }
     if (mode === "game") return { width: w, height: Math.round(w / 2) + PIP_BAR };
     return { width: w, height: Math.max(110, Math.round(height || w * 9 / 16 + PIP_BAR)) };
   }
+  // The game keeps its shape under the bar. Only the Mac's windows can hold a shape "plus a bar" while being dragged
+  // bigger; on Windows and Linux the height is put right just after a resize instead.
+  const pipModes = new WeakMap();
   function pipAspect(win, mode) {
+    pipModes.set(win, mode);
+    if (!PF.isMac) return;
     try {
       if (mode === "room") win.setAspectRatio(1, { width: 0, height: PIP_BAR });
       else if (mode === "game") win.setAspectRatio(2, { width: 0, height: PIP_BAR });
       else win.setAspectRatio(0);
     } catch (err) { /* fine */ }
+  }
+  function pipKeepShape(win) {
+    if (!alive(win)) return;
+    const mode = pipModes.get(win); if (mode !== "room" && mode !== "game") return;
+    const [w, h] = win.getContentSize(), want = pipSize(mode, w).height;
+    if (Math.abs(h - want) > 2) win.setContentSize(w, want);
   }
 
   function pipOut(id, mode) {
@@ -207,11 +218,12 @@ button:hover { background: #e0609e; color: #1a0e14; }
     const m = mode === "room" || mode === "view" ? mode : "game";
     const size = pipSize(m, m === "room" ? 360 : 520);
     const win = new BrowserWindow({ ...size, x: area.x + area.width - size.width - 24, y: area.y + area.height - size.height - 24,
-      minWidth: 180, minHeight: 110, frame: false, alwaysOnTop: true, maximizable: false, minimizable: true, fullscreenable: false, show: false,
+      useContentSize: true, minWidth: 180, minHeight: 110, frame: false, alwaysOnTop: true, maximizable: false, minimizable: true, fullscreenable: false, show: false,
       backgroundColor: "#000000", title: ctx.title(id), icon: ctx.icon, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } });
     win.setAlwaysOnTop(true, "floating");
     if (PF.isMac) { try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (err) { /* fine */ } }
     pipAspect(win, m);
+    if (!PF.isMac) { let t = null; win.on("resize", () => { clearTimeout(t); t = setTimeout(() => pipKeepShape(win), 250); }); }
     try { if (alive(from)) from.contentView.removeChildView(e.view); } catch (err) { /* fine */ }
     win.contentView.addChildView(e.view);
     e.pipFrom = alive(e.popped) ? "popped" : "home";

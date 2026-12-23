@@ -39,7 +39,6 @@
     if (!r.ok) throw new Error(r.status + " from " + new URL(u).host);
     return r.text();
   }
-  async function fetchOk(u) { try { const r = await fetch(u, { cache: "no-store" }); return !!r.ok; } catch (e) { return false; } }
   // (a button that's busy while its job runs)
   async function busy(btn, label, job) {
     const was = btn.textContent; btn.disabled = true; btn.textContent = label;
@@ -54,7 +53,7 @@
       del: (p) => G.fileDelete({ path: p }),
     },
     US: BCC.mods.userscript, SRC: BCC.mods.addsource, hosts: BCC.mods.hosts, catalog: BCC.catalog,
-    clientVersion: BCC.version, randomHex, fetchText, fetchOk,
+    clientVersion: BCC.version, randomHex, fetchText,
   });
 
   let phone = {};

@@ -23,11 +23,21 @@ const fetched = [];
 const companion = "// ==UserScript==\n// @name Farmhand Companion\n// @version 0.120.0\n// @match https://*.bondageprojects.elementfx.com/*\n// @match https://*.bondage-europe.com/*\n// @grant GM_xmlhttpRequest\n// @grant GM_setValue\n// @run-at document-end\n// ==/UserScript==\nwindow.__companion = 1;";
 const pages = { };
 let upVersions = [135, 136];
+let robotCheck = false;
+const GAME_PAGE = '<!DOCTYPE html><html><head><title>Bondage Club</title><script src="Scripts/Game.js"></script></head></html>';
+const ROBOT_PAGE = '<html><body><script type="text/javascript" src="/aes.js"></script><script>document.cookie="__test=1"; location.href=location.href;</script></body></html>';
 const dep = {
   files, US, SRC, hosts, catalog, clientVersion: "0.5.0",
   randomHex: (n) => crypto.randomBytes(n).toString("hex"),
-  fetchText: async (u) => { fetched.push(u); if (pages[u] != null) return pages[u]; throw new Error("404 " + u); },
-  fetchOk: async (u) => { fetched.push(u); const m = /\/R(\d+)\//.exec(u); return !!m && upVersions.includes(Number(m[1])); },
+  retryMs: 0,
+  fetchText: async (u) => {
+    fetched.push(u);
+    if (pages[u] != null) return pages[u];
+    const m = /\/R(\d+)\/BondageClub\/index\.html$/.exec(u);
+    if (m && upVersions.includes(Number(m[1]))) return GAME_PAGE;
+    if (m && robotCheck) return ROBOT_PAGE;   // (a host's robot check answers every address)
+    throw new Error("404 " + u);
+  },
 };
 const comp = catalog.addons.find((c) => c.id === "farmhand-companion");
 pages[comp.url] = companion;
@@ -80,6 +90,9 @@ ok(fetched.every((u) => hosts.isGameHost(u)), "version check only asks the game'
 fetched.length = 0;
 await core.boot(a1.id);
 ok(fetched.length === 0, "...and not again for a while");
+robotCheck = true;
+ok((await core.gameVersion("elementfx", true)) === "R136", "a robot-check page on every address doesn't count as a newer version");
+robotCheck = false;
 upVersions = [];
 ok((await core.gameVersion("elementfx", true)) === "R136", "the site not answering: the last version known");
 

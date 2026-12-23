@@ -3,7 +3,7 @@
 // everything it needs comes in through `dep`, so the same file runs in the app and in the tests (test/mobile.test.mjs).
 //   dep.files      { read(path) -> text | null, write(path, text), del(path) }   (the app's own private folder)
 //   dep.fetchText  (url) -> text (throws on a bad answer)
-//   dep.fetchOk    (url) -> true | false
+//   dep.fetchText  (url) -> the page's text; throws when it isn't there
 //   dep.randomHex  (bytes) -> hex text
 //   dep.US, dep.SRC, dep.hosts   the desktop's own userscript.js, addsource.js, hosts.js
 //   dep.catalog    the desktop's catalog.json
@@ -114,7 +114,10 @@
   async function gameVersion(site, force) {
     const s = state.settings;
     if (!force && s.ver && s.verSite === site && now() - s.verAt < VER_MS) return s.ver;
-    const v = await hosts.findNewestVersion(async (u) => ({ ok: !!(await dep.fetchOk(u)) }), site, s.ver || "R135");
+    // (only a page that's really the game counts; the phone's network can be slow to wake: one more try)
+    const ask = () => hosts.findNewestVersion(async (u) => { try { return { ok: hosts.looksLikeGame(await dep.fetchText(u)) }; } catch (e) { return { ok: false }; } }, site, s.ver || "R135");
+    let v = await ask();
+    if (!v) { await new Promise((r) => setTimeout(r, dep.retryMs == null ? 2000 : dep.retryMs)); v = await ask(); }
     if (v) { s.ver = v; s.verAt = now(); s.verSite = site; await saveState(); return v; }
     if (s.ver) return s.ver;   // (the site didn't answer: the last one we knew)
     throw new Error("couldn't reach the game's site to find its version. Check the phone's internet.");

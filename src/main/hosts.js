@@ -20,6 +20,14 @@ function gameUrl(site, ver) { return (SITES[site] || SITES.elementfx) + ver + "/
 
 function versionNumber(ver) { const m = /^R(\d+)/i.exec(String(ver || "")); return m ? Number(m[1]) : 0; }
 
+// Whether a page the site sent back is really the game's own front page: titled Bondage Club and loading its scripts.
+// A host's "are you a robot?" page, a parking page or a friendly "not found" can answer 200 too, and must not count
+// as a version (a phone on GitHub's test machines saw R141 that way, when the site had R135).
+function looksLikeGame(text) {
+  const t = String(text || "");
+  return /<title>[^<]*Bondage Club[^<]*<\/title>/i.test(t) && /<script\b[^>]*\bsrc=["']?Scripts\//i.test(t) && !/Outdated Version/i.test(t);
+}
+
 // The newest version the site has. The site keeps a couple of versions up and sometimes drops an older one, so
 // counting up till one is missing can stop at a gap: ask after a whole range around what we last saw, take the newest.
 // fetchFn(url) -> Promise<{ ok: boolean }>
@@ -34,4 +42,4 @@ async function findNewestVersion(fetchFn, site, around) {
   return best ? "R" + best : null;
 }
 
-module.exports = { GAME_DOMAINS, SITES, isGameHost, gameUrl, versionNumber, findNewestVersion };
+module.exports = { GAME_DOMAINS, SITES, isGameHost, gameUrl, versionNumber, looksLikeGame, findNewestVersion };

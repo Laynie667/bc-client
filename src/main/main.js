@@ -83,7 +83,7 @@ app.whenReady().then(async () => {
     try {
       const r = await net.fetch(url, { signal: ac.signal, cache: "no-store" });
       const text = await r.text();
-      return { ok: r.ok && /<script\b[^>]*\bsrc=/i.test(text) && !/Outdated Version/i.test(text) };
+      return { ok: r.ok && H.looksLikeGame(text) };
     } catch (e) { return { ok: false }; } finally { clearTimeout(t); }
   }
 
