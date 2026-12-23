@@ -3,7 +3,7 @@
 A desktop client for Bondage Club, for Windows, Mac and Linux (Android later). It loads the official game from the game's own
 site, the same as a browser does, and never changes it or hosts a copy. What it adds is the stuff a browser tab is bad at.
 
-**Private for now.** Nothing here goes public until Laynie says so.
+**New to it?** [The step-by-step guide](docs/GUIDE.md) shows setting up your accounts and add-ons, with pictures.
 
 ## What it does
 
@@ -173,6 +173,7 @@ npm start
 | `npm run smoke` | the whole client tried for real: opens the game in a tab to its sign-in screen (never signs in), checks hidden and minimized tabs keep drawing, pops a tab out and back, puts in a test add-on, crashes and hangs a game on purpose, starts FUSAM and opens and closes it from the quick bar, a stand-in add-on on the Farm page, the shared fits, the studio's pages as tabs (on a port of its own), the update check on the real game, all in a throwaway data folder (79 checks, about 2 minutes) |
 | `npm run check-catalog` | tries every add-on on the client's list: does each address still answer, is it a module or a plain script, is its FUSAM name still on FUSAM's list |
 | `npm run demo -- <folder>` | the popular add-ons loaded for real, and a picture of every screen saved in `<folder>` |
+| `npm run guide -- <folder>` | the pictures for [docs/GUIDE.md](docs/GUIDE.md): it presses the client's own buttons the way somebody new would, with made-up accounts, and rings what to press next. Copy them into `docs/guide/` |
 | `npm run dist` | builds the Windows installer and the portable `.exe` into `dist/` |
 | `npm run dist:mac` / `npm run dist:linux` | the Mac `.pkg` and `.dmg` (on a Mac) / the Linux `.AppImage`, `.deb` and `.rpm` (on Linux) |
 | `npm run icon` | redraws `build/icon.png` |

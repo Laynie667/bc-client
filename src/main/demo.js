@@ -98,4 +98,4 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
   setTimeout(() => { try { fs.rmSync(dataDir, { recursive: true, force: true }); } catch (e) { /* fine */ } app.exit(0); }, 500);
 }
 
-module.exports = { run };
+module.exports = { run, windowPicture };

@@ -14,14 +14,15 @@ const PF = require("./platform");
 process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = "true";
 const SMOKE = process.argv.includes("--smoke");
 const DEMO = process.argv.includes("--demo") ? (process.argv[process.argv.indexOf("--demo") + 1] || path.join(os.tmpdir(), "bc-client-demo")) : "";
-const THROWAWAY = SMOKE || !!DEMO;
+const GUIDE = process.argv.includes("--guide") ? (process.argv[process.argv.indexOf("--guide") + 1] || path.join(os.tmpdir(), "bc-client-guide")) : "";
+const THROWAWAY = SMOKE || !!DEMO || !!GUIDE;
 // never let a background window slow the game down (the game's timers, its drawing, its connection)
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.commandLine.appendSwitch("disable-background-timer-throttling");
 app.commandLine.appendSwitch("disable-backgrounding-occluded-windows");
 // (the installed copy's Start-menu shortcut carries the build's id: alerts from Windows need the two to match. Windows only.)
 if (PF.isWin) app.setAppUserModelId(app.isPackaged ? "club.bcclient.app" : "BC Client");
-if (THROWAWAY) app.setPath("userData", fs.mkdtempSync(path.join(os.tmpdir(), "bc-client-" + (SMOKE ? "smoke" : "demo") + "-")));
+if (THROWAWAY) app.setPath("userData", fs.mkdtempSync(path.join(os.tmpdir(), "bc-client-" + (SMOKE ? "smoke" : GUIDE ? "guide" : "demo") + "-")));
 // which graphics card draws (read before the app starts: Chromium picks it once). On a laptop with two, the browser
 // usually draws on the power-saving one; the client asks for the fast one unless you say otherwise.
 const GPU = (() => { try { return JSON.parse(fs.readFileSync(path.join(app.getPath("userData"), "settings.json"), "utf8")).gpu || "high"; } catch (e) { return "high"; } })();
@@ -681,7 +682,9 @@ app.whenReady().then(async () => {
   setInterval(powerTick, 3000);
 
   // ── timers ───────────────────────────────────────────────────────
-  if (DEMO) {
+  if (GUIDE) {
+    require("./guide").run({ app, games, accounts, gameCheck, showHome, home: () => home, dataDir, outDir: GUIDE, tabs });
+  } else if (DEMO) {
     require("./demo").run({ app, games, accounts, addons, logbook, runCompat, gameCheck, showHome, home: () => home, dataDir, outDir: DEMO, tabs, tools, settings: () => settings });
   } else if (!SMOKE) {
     gameCheck().catch(() => { /* offline */ });
