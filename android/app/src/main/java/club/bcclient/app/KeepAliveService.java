@@ -23,6 +23,7 @@ import androidx.core.app.ServiceCompat;
 public class KeepAliveService extends Service {
     static final String CHANNEL = "keep-alive";
     private static final int ID = 7101;
+    private static final long LOCK_MS = 10 * 60 * 1000L;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private PowerManager.WakeLock lock;
     private String shown = "";
@@ -30,6 +31,7 @@ public class KeepAliveService extends Service {
     private final Runnable refresh = new Runnable() {
         @Override public void run() {
             if (!Games.anyKeepAlive()) { stopSelf(); return; }
+            if (lock != null) lock.acquire(LOCK_MS);   // (held 10 minutes at a time, and renewed while games are kept)
             String text = Games.summary();
             if (!text.equals(shown)) {
                 shown = text;
@@ -79,7 +81,7 @@ public class KeepAliveService extends Service {
             if (pm != null) {
                 lock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "BCClient:games");
                 lock.setReferenceCounted(false);
-                lock.acquire();
+                lock.acquire(LOCK_MS);
             }
         }
         handler.removeCallbacks(refresh);

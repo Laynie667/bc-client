@@ -308,7 +308,7 @@ public class GameActivity extends AppCompatActivity {
     }
 
     private void send(String type, JSONObject d) {
-        if (reply == null) return;
+        if (reply == null || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;
         JSONObject o = new JSONObject();
         try { o.put("type", type); o.put("d", d == null ? new JSONObject() : d); } catch (Exception ignored) { return; }
         try { reply.postMessage(o.toString()); } catch (Exception e) { reply = null; }
@@ -472,6 +472,14 @@ public class GameActivity extends AppCompatActivity {
             r = new Rational((int) Math.round(a * 1000), 1000);
         } else r = new Rational(2, 1);
         PictureInPictureParams.Builder b = new PictureInPictureParams.Builder().setAspectRatio(r);
+        // (where on the screen the small window's picture is now, for a smooth shrink: the room is the left of the game)
+        android.graphics.Rect hint = new android.graphics.Rect();
+        if (frame != null && frame.getGlobalVisibleRect(hint) && hint.width() > 0 && hint.height() > 0) {
+            double want = (double) r.getNumerator() / r.getDenominator(), have = (double) hint.width() / hint.height();
+            if (have > want) { int w = (int) Math.round(hint.height() * want); if ("room".equals(pipMode)) hint.right = hint.left + w; else { hint.left += (hint.width() - w) / 2; hint.right = hint.left + w; } }
+            else if (have < want) { int h = (int) Math.round(hint.width() / want); hint.top += (hint.height() - h) / 2; hint.bottom = hint.top + h; }
+            b.setSourceRectHint(hint);
+        }
         if (Build.VERSION.SDK_INT >= 31) b.setAutoEnterEnabled(pipAuto).setSeamlessResizeEnabled(true);
         return b.build();
     }
