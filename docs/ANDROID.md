@@ -57,7 +57,7 @@ account.
 
 ## Building it
 
-Needs Node 22, a JDK 21 and the Android SDK (Android Studio brings both).
+Needs Node 24 (the Capacitor tools ask for it), a JDK 21 and the Android SDK (Android Studio brings both).
 
 ```
 npm ci
