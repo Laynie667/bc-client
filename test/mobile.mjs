@@ -1,0 +1,228 @@
+// npm test, part 2: the phone app's pieces that don't need a phone. The home screen's core (mobile/src/core.js) with
+// the desktop's own modules and a pretend folder, and what goes into a game page (the bridge, the helper, the add-ons,
+// put together the way GameActivity.compose() does) run in a pretend page.
+import { createRequire } from "node:module";
+import fs from "node:fs";
+import vm from "node:vm";
+import crypto from "node:crypto";
+const require = createRequire(import.meta.url);
+const US = require("../src/main/userscript.js");
+const SRC = require("../src/main/addsource.js");
+const hosts = require("../src/main/hosts.js");
+const createCore = require("../mobile/src/core.js");
+const catalog = JSON.parse(fs.readFileSync(new URL("../src/catalog.json", import.meta.url), "utf8"));
+const read = (p) => fs.readFileSync(new URL(p, import.meta.url), "utf8");
+
+let pass = 0, fail = 0;
+const ok = (c, name, extra) => { if (c) pass++; else { fail++; console.log("  ✗ " + name + (extra !== undefined ? "  " + JSON.stringify(extra) : "")); } };
+
+// ── the core ─────────────────────────────────────────────────────
+const disk = new Map();
+const files = { read: async (p) => (disk.has(p) ? disk.get(p) : null), write: async (p, t) => { disk.set(p, String(t)); }, del: async (p) => { disk.delete(p); } };
+const fetched = [];
+const companion = "// ==UserScript==\n// @name Farmhand Companion\n// @version 0.120.0\n// @match https://*.bondageprojects.elementfx.com/*\n// @match https://*.bondage-europe.com/*\n// @grant GM_xmlhttpRequest\n// @grant GM_setValue\n// @run-at document-end\n// ==/UserScript==\nwindow.__companion = 1;";
+const pages = { };
+let upVersions = [135, 136];
+const dep = {
+  files, US, SRC, hosts, catalog, clientVersion: "0.5.0",
+  randomHex: (n) => crypto.randomBytes(n).toString("hex"),
+  fetchText: async (u) => { fetched.push(u); if (pages[u] != null) return pages[u]; throw new Error("404 " + u); },
+  fetchOk: async (u) => { fetched.push(u); const m = /\/R(\d+)\//.exec(u); return !!m && upVersions.includes(Number(m[1])); },
+};
+const comp = catalog.addons.find((c) => c.id === "farmhand-companion");
+pages[comp.url] = companion;
+
+const core = await createCore(dep).load();
+ok(core.accounts.list().length === 0 && core.settings.get().site === "elementfx", "a fresh app: no accounts, the main site");
+const a1 = await core.accounts.add({ label: "Main", loginName: "player1" });
+ok(/^a[0-9a-f]{16}$/.test(a1.id) && a1.autoRelog && a1.rejoin && !a1.autoLogin && !a1.keepAlive, "a new account: its own id, sign back in after a drop, back to the room, not kept in the background", a1);
+const a2 = await core.accounts.add({ loginName: "farmbot", site: "europe", keepAlive: true, fullSpeed: true });
+ok(a2.label === "farmbot" && a2.site === "europe" && a2.keepAlive && a2.fullSpeed, "a second account: named after its sign-in, its own site");
+await core.accounts.update(a1.id, { label: "  Main\u0007 one ", autoLogin: true, site: "nowhere" });
+ok(core.accounts.get(a1.id).label === "Main  one" && core.accounts.get(a1.id).autoLogin && core.accounts.get(a1.id).site === "", "an account's settings: tidy names, a site that isn't one means the app's", core.accounts.get(a1.id));
+ok(!/password|secret|pw/i.test(disk.get("state.json")), "no password anywhere in the app's own file (the phone's key store keeps it)");
+
+// add-ons from the list
+await core.addons.installKnown("bcx");
+await core.addons.installKnown("fusam");
+await core.addons.installKnown("farmhand-companion");
+ok(core.addons.all().map((a) => a.id).join() === "bcx,fusam,farmhand-companion", "list add-ons go in");
+ok(disk.get("addons/farmhand-companion.user.js") === companion && fetched.includes(comp.url), "a userscript's copy is kept");
+ok(!disk.has("addons/bcx.user.js"), "a plain script isn't kept: it loads from its own site each time");
+let threw = ""; try { await core.addons.installKnown("lc"); } catch (e) { threw = e.message; }
+ok(/Little|taken|gone|down/i.test(threw) || threw.length > 0, "one taken down at its source isn't put in", threw);
+
+// your own: pasted, and a link
+const mine = "// ==UserScript==\n// @name My Thing\n// @version 1.0\n// @match *://*/*\n// ==/UserScript==\nwindow.__mine = (window.__mine || 0) + 1;";
+const look = await core.addons.inspect({ code: mine, fileName: "thing.user.js" });
+ok(look.name === "My Thing" && look.header && look.forGame && look.token, "a pasted script: a look first", look);
+ok(!core.addons.all().some((a) => a.name === "My Thing"), "...and nothing goes in from just a look");
+const put = await core.addons.confirm(look.token, { name: "Mine" });
+ok(put.name === "Mine" && put.source === "paste", "then it goes in, under the name chosen");
+threw = ""; try { await core.addons.confirm(look.token); } catch (e) { threw = e.message; }
+ok(/ran out/.test(threw), "a look is used once");
+pages["https://raw.githubusercontent.com/x/y/main/z.js"] = "console.log('plain')";
+const look2 = await core.addons.inspect({ text: "https://github.com/x/y/blob/main/z.js" });
+ok(look2.url === "https://raw.githubusercontent.com/x/y/main/z.js" && look2.kind === "script" && /raw/.test(look2.note), "a GitHub page becomes its raw file", look2);
+pages["https://example.com/page"] = "<!doctype html><html><body>hi</body></html>";
+threw = ""; try { await core.addons.inspect({ text: "https://example.com/page" }); } catch (e) { threw = e.message; }
+ok(/web page/.test(threw), "a web page isn't taken as a script");
+
+// which account gets which
+await core.accounts.update(a1.id, { addons: ["fusam", "bcx", "farmhand-companion", put.id, "not-there", "../../x"] });
+ok(core.accounts.get(a1.id).addons.join() === ["fusam", "bcx", "farmhand-companion", put.id].join(), "an account's add-ons: only real ones", core.accounts.get(a1.id).addons);
+
+// the game's version
+fetched.length = 0;
+const b = await core.boot(a1.id);
+ok(b.ver === "R136" && b.boot.url === "https://www.bondageprojects.elementfx.com/R136/BondageClub/", "the newest version the site has", b.ver);
+ok(fetched.every((u) => hosts.isGameHost(u)), "version check only asks the game's own site");
+fetched.length = 0;
+await core.boot(a1.id);
+ok(fetched.length === 0, "...and not again for a while");
+upVersions = [];
+ok((await core.gameVersion("elementfx", true)) === "R136", "the site not answering: the last version known");
+
+// what the page gets
+const e = b.boot.entries;
+ok(e.map((x) => x.id).join() === ["fusam", "bcx", "farmhand-companion", put.id].join(), "every chosen add-on, in order");
+ok(e.find((x) => x.id === "bcx").fusamId === "BCX", "...each saying its name on FUSAM's list");
+ok(Object.keys(b.boot.tokens).sort().join() === ["farmhand-companion", put.id].sort().join() && !b.boot.tokens.bcx, "keys only for userscripts");
+ok(b.boot.fetchers.join() === "farmhand-companion", "web requests only for the add-on that asked (@grant GM_xmlhttpRequest)");
+ok(b.boot.acct.id === a1.id && b.boot.acct.loginName === "player1" && !("password" in b.boot.acct) && !JSON.stringify(b.boot).includes("secret"), "the account part: no password");
+ok(b.boot.conf.pumpMs === 0 && b.boot.screen.full === true && b.boot.screen.pipAuto === true, "screen settings come along");
+const b2 = await core.boot(a2.id);
+ok(b2.boot.url.startsWith("https://www.bondage-europe.com/") && b2.boot.conf.pumpMs === 100 && b2.boot.acct.keepAlive, "the bot account: its own site, kept running at 10 a second in the background", b2.boot.conf);
+const safe = await core.boot(a1.id, { safe: true });
+ok(safe.boot.entries.length === 0 && safe.boot.safe, "safe mode: no add-ons at all");
+
+// updates and removal
+pages[comp.url] = companion.replace("0.120.0", "0.121.0");
+const up = await core.addons.checkUpdates();
+ok(up.length === 1 && up[0].to === "0.121.0" && disk.get("addons/farmhand-companion.user.js").includes("0.121.0"), "a newer userscript is found and put in", up);
+await core.addons.remove(put.id);
+ok(!core.accounts.get(a1.id).addons.includes(put.id) && !disk.has("addons/" + put.id + ".user.js"), "a removed add-on leaves every account");
+const again = await createCore(dep).load();
+ok(again.accounts.list().length === 2 && again.addons.all().length === 3 && again.settings.get().ver === "R136", "everything comes back after the app restarts");
+await again.accounts.remove(a2.id);
+ok(again.accounts.list().length === 1, "an account removed");
+
+// ── a game page: the bridge, the helper and the add-ons, put together as GameActivity.compose() does ─────
+const shim = read("../android/app/src/main/assets/bcc/shim.js");
+const agent = read("../src/game/agent.js");
+const runner = read("../android/app/src/main/assets/bcc/runner.js");
+function compose(boot, gm) {
+  const B = { gm: gm || {}, tokens: boot.tokens, conf: boot.conf };
+  return "(function(){var BOOT=" + JSON.stringify(B) + ";\n" + shim + "\n})();\n" + agent + "\n;(function(){var ENTRIES=" + JSON.stringify(boot.entries) + ";\n" + runner + "\n})();\n";
+}
+
+function fakePage(opts) {
+  const o = opts || {};
+  const sent = [];
+  const els = new Map();
+  const timers = [];
+  const attrs = {};
+  let ready = o.readyState || "loading";
+  const domListeners = [];
+  const el = (tag) => ({ tag, id: "", textContent: "", dataset: {}, style: {}, children: [], appendChild(c) { this.children.push(c); if (c.id) els.set(c.id, c); return c; }, remove() { els.delete(this.id); }, setAttribute() {}, addEventListener() {} });
+  const head = el("head");
+  const document = {
+    get readyState() { return ready; },
+    head, body: el("body"),
+    documentElement: { setAttribute(k, v) { attrs[k] = String(v); }, removeAttribute(k) { delete attrs[k]; }, getAttribute(k) { return attrs[k]; }, appendChild(c) { return head.appendChild(c); } },
+    createElement: el,
+    getElementById: (id) => els.get(id) || null,
+    querySelector: (s) => (o.visor && /fhc-visor/.test(s) ? { id: "fhc-visor" } : null),
+    querySelectorAll: () => [],
+    addEventListener: (t, f) => { if (t === "DOMContentLoaded") domListeners.push(f); },
+    removeEventListener() {},
+    hidden: false, visibilityState: "visible",
+  };
+  const storage = new Map(Object.entries(o.local || {}));
+  const win = {
+    document, console: { log() {}, info() {}, warn() {}, error() {} },
+    setTimeout, clearTimeout, setInterval: (f, ms) => { const t = setInterval(f, ms); t.unref(); timers.push(t); return t; }, clearInterval: (t) => clearInterval(t),
+    performance: { now: () => Date.now() },
+    requestAnimationFrame: () => 0, cancelAnimationFrame() {},
+    location: { href: "https://www.bondageprojects.elementfx.com/R136/BondageClub/" },
+    localStorage: { getItem: (k) => (storage.has(k) ? storage.get(k) : null), setItem: (k, v) => storage.set(k, String(v)) },
+    addEventListener() {}, removeEventListener() {},
+    navigator: { userAgent: "test" },
+    Promise, JSON, Object, Array, Map, Set, Error, Math, Date, String, Number, RegExp, Symbol,
+    CurrentScreen: o.screen || "Login",
+    bccNative: o.noNative ? undefined : { postMessage: (s) => sent.push(JSON.parse(s)), onmessage: null },
+  };
+  win.window = win; win.self = win; win.globalThis = win;
+  const ctx = vm.createContext(win);
+  return { win, ctx, sent, attrs, els, head, stop: () => timers.forEach((t) => clearInterval(t)), run: (code) => vm.runInContext(code, ctx), loaded: () => { ready = "interactive"; domListeners.splice(0).forEach((f) => f()); }, toPage: (type, d) => win.bccNative.onmessage({ data: JSON.stringify({ type, d }) }) };
+}
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
+const comp2 = await core.boot(a1.id);
+const P = fakePage({ local: { "fusam.settings": JSON.stringify({ enabledDistributions: { BCX: "stable" } }) } });
+let err = null; try { P.run(compose(comp2.boot, { "farmhand-companion": { seen: "\"yes\"" } })); } catch (x) { err = x; }
+ok(!err, "the composed page script runs", err && err.message);
+ok(P.sent[0] && P.sent[0].t === "hello" && /BondageClub/.test(P.sent[0].url), "it says hello to the app first");
+ok(P.win.__bcc && Object.isFrozen(P.win.__bcc) && !Object.keys(P.win).includes("__bcc"), "the bridge is there, frozen and out of sight");
+ok(P.win.__bccAgent && P.win.__bccAgent.fits === undefined, "the helper is there, without the desktop's fits store (the farm keeps its own on a phone)");
+ok(P.win.__companion === undefined, "a document-end add-on waits for the page's HTML");
+P.loaded();
+await tick();
+ok(P.win.__companion === 1, "...then runs");
+const tags = P.head.children.filter((s) => s.tag === "script").map((s) => s.dataset.bccAddon);
+ok(!tags.includes("bcx"), "BCX is left to FUSAM (picked there), the app's copy stays off", tags);
+ok(tags.includes("fusam"), "FUSAM itself goes in", tags);
+
+// an add-on's storage and web requests, through the bridge
+const tok = comp2.boot.tokens["farmhand-companion"];
+ok(P.win.__bcc.gmGet("farmhand-companion", tok, "seen") === "\"yes\"", "an add-on sees what it kept last time");
+ok(P.win.__bcc.gmGet("farmhand-companion", "wrong", "seen") === undefined && P.win.__bcc.gmGet("bcx", tok, "seen") === undefined, "...and nobody else does");
+P.win.__bcc.gmSet("farmhand-companion", tok, "n", "2");
+ok(P.sent.some((m) => m.t === "gm" && m.id === "farmhand-companion" && m.k === "n" && m.v === "2"), "a new value goes to the app to keep");
+P.win.__bcc.gmSet("farmhand-companion", "forged", "n", "3");
+ok(!P.sent.some((m) => m.t === "gm" && m.v === "3"), "a forged key keeps nothing");
+let got = null;
+P.win.__bccAgent.xhr("farmhand-companion", tok, { url: "https://example.com/x", onload: (r) => { got = r; } });
+const req = P.sent.find((m) => m.t === "xhr");
+ok(req && req.id === "farmhand-companion" && req.tok === tok && req.o.url === "https://example.com/x", "a web request goes to the app", req);
+P.toPage("xhr", { id: req.req, r: { status: 200, statusText: "OK", text: "hi", headers: "", url: "https://example.com/x" } });
+await tick();
+ok(got && got.status === 200 && got.responseText === "hi", "...and the answer comes back to the add-on", got);
+
+// the app's asks: sign in, picture in picture
+P.win.LoginDoLogin = (n, p) => { P.win.__signed = n + "/" + p; };
+P.win.ServerIsConnected = true;
+P.toPage("login", { ask: "a1", name: "player1", pw: "pw-typed-in" });
+ok(P.win.__signed === "player1/pw-typed-in" && P.sent.some((m) => m.t === "answer" && m.ask === "a1" && m.v === true), "a sign-in the app asks for uses the game's own LoginDoLogin");
+ok(!P.sent.some((m) => JSON.stringify(m).includes("pw-typed-in")), "the password never comes back out of the page");
+P.win.CurrentScreen = "ChatRoom";
+P.toPage("pip", { ask: "p1", on: true });
+ok(P.attrs["data-bcc-pip-mode"] === "room" && P.els.get("bcc-pip-css"), "picture in picture in a room: the room, no chat", P.attrs);
+ok(/body > :not\(canvas\)/.test(P.els.get("bcc-pip-css").textContent) && /200vw/.test(P.els.get("bcc-pip-css").textContent), "...everything over the game hidden, the left half of the picture filling the window");
+P.toPage("pip", { ask: "p2", on: false });
+ok(P.attrs["data-bcc-pip-mode"] === undefined && !P.els.get("bcc-pip-css"), "back to full size: all of it back");
+const V = fakePage({ visor: true, screen: "ChatRoom" });
+V.run(compose(comp2.boot));
+V.toPage("pip", { ask: "p3", on: true });
+ok(V.attrs["data-bcc-pip-mode"] === "view" && /#fhc-visor/.test(V.els.get("bcc-pip-css").textContent), "with the farm's visor on: the visor shows in the small window", V.attrs);
+
+// safe mode, a broken add-on, a page with no app channel yet
+const broken = { entries: [{ id: "bad", name: "Bad", runAt: "document-start", code: "throw new Error('oops')" }, { id: "good", name: "Good", runAt: "document-start", code: "window.__good = 1" }], tokens: {}, conf: {} };
+const Q = fakePage();
+Q.run(compose(broken));
+ok(Q.win.__good === 1, "one add-on's mistake doesn't stop the next");
+Q.run(compose(broken));
+ok(Q.sent.filter((m) => m.t === "hello").length === 1, "put in twice (a reload's leftovers): runs once");
+const L = fakePage({ noNative: true });
+L.run(compose({ entries: [], tokens: {}, conf: {} }));
+L.win.bccNative = { postMessage: (s) => L.sent.push(JSON.parse(s)), onmessage: null };
+await new Promise((r) => setTimeout(r, 120));
+ok(L.sent.some((m) => m.t === "hello"), "an app channel that comes late still gets what was said before it");
+
+// what GameActivity.java puts together matches this test's compose()
+const java = read("../android/app/src/main/java/club/bcclient/app/GameActivity.java");
+ok(java.includes('"(function(){var BOOT=" + b + ";\\n" + shim + "\\n})();\\n" + agent + "\\n;(function(){var ENTRIES="'), "GameActivity composes the page script the same way this test does");
+
+for (const p of [P, V, Q, L]) p.stop();
+console.log(`\nphone: ${pass} passed, ${fail} failed`);
+process.exit(fail ? 1 : 0);

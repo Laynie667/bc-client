@@ -8,7 +8,7 @@
   "main": "src/main/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node test/run.mjs",
+    "test": "node test/run.mjs && node test/mobile.mjs",
     "smoke": "electron . --smoke",
     "demo": "electron . --demo",
     "guide": "electron . --guide",
@@ -16,11 +16,17 @@
     "dist": "electron-builder --win",
     "dist:mac": "electron-builder --mac",
     "dist:linux": "electron-builder --linux",
-    "check-catalog": "node tools/check-catalog.js"
+    "check-catalog": "node tools/check-catalog.js",
+    "mobile:build": "node tools/build-mobile.js",
+    "mobile:sync": "node tools/build-mobile.js && npx cap sync android",
+    "mobile:preview": "node tools/build-mobile.js && node tools/serve-mobile.js"
   },
   "author": "Laynie",
   "license": "UNLICENSED",
   "devDependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/cli": "^9.2.1",
+    "@capacitor/core": "^9.2.1",
     "electron": "^45.8.2",
     "electron-builder": "^26.18.0"
   },

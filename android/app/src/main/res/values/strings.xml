@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">BC Client</string>
+    <string name="title_activity_main">BC Client</string>
+    <string name="package_name">club.bcclient.app</string>
+    <string name="custom_url_scheme">club.bcclient.app</string>
+</resources>

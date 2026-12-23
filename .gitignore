@@ -3,3 +3,6 @@ dist/
 out/
 *.log
 .DS_Store
+# the phone app: made by tools/build-mobile.js and `npx cap sync` from other files
+mobile/www/
+android/app/src/main/assets/bcc/agent.js

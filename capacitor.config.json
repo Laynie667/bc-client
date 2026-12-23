@@ -1,0 +1,15 @@
+{
+  "appId": "club.bcclient.app",
+  "appName": "BC Client",
+  "webDir": "mobile/www",
+  "android": {
+    "path": "android",
+    "allowMixedContent": false,
+    "captureInput": false
+  },
+  "plugins": {
+    "CapacitorHttp": {
+      "enabled": true
+    }
+  }
+}

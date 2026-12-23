@@ -1,0 +1,101 @@
+# The phone app (Android), built and tried on GitHub's own machines. Laynie, Dec 23: "we can work on the android
+# launcher for BC while I do", and picture in picture "like youtube can".
+#
+# When it runs: a push that touches the phone app or the code it shares with the desktop, or by hand (Actions →
+# Android → Run workflow). It builds a debug app (anyone can install it from the run's page: Artifacts → bc-client-
+# android-debug), then installs it on an Android emulator and tries it for real (tools/android-smoke.js): a made-up
+# account, the game's own site to its sign-in screen (never signed in), the client's helper in the page, and the small
+# window when you leave the game. Screenshots of each step are kept with the run.
+name: Android
+
+on:
+  push:
+    paths:
+      - "android/**"
+      - "mobile/**"
+      - "src/game/agent.js"
+      - "src/main/userscript.js"
+      - "src/main/addsource.js"
+      - "src/main/hosts.js"
+      - "src/catalog.json"
+      - "tools/build-mobile.js"
+      - "tools/android-smoke.js"
+      - "capacitor.config.json"
+      - "package.json"
+      - "test/mobile.mjs"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - name: Offline checks (desktop and phone)
+        run: npm test
+      - name: The phone app's web parts, into the Android project
+        run: npm run mobile:sync
+      - name: Build the app
+        working-directory: android
+        run: ./gradlew --no-daemon assembleDebug lintDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bc-client-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: lint-report
+          path: android/app/build/reports/lint-results-debug.html
+          if-no-files-found: ignore
+
+  emulator:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/download-artifact@v4
+        with:
+          name: bc-client-android-debug
+      - name: Let the emulator use the machine's virtualization
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Try it on a phone
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot
+          script: |
+            adb install -r app-debug.apk
+            node tools/android-smoke.js smoke-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-smoke-screens
+          path: smoke-out
+          if-no-files-found: ignore

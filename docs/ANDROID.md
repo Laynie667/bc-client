@@ -1,0 +1,77 @@
+# The phone app (Android)
+
+Laynie, Dec 23: "we can work on the android launcher for BC while I do", and "it would be cool if we can offer a picture in
+picture of the screen, minus the chat, like youtube can. and maybe picture in picture for when the visors running as well".
+
+The same client, for an Android phone or tablet (Android 8 and up). It keeps the desktop's ground rules: the game always
+comes from its own site, unchanged; nothing is sent anywhere by itself; a saved password is only the player's own, typed
+by them, and locked by the phone's own key store.
+
+## What it does
+
+- **Accounts, each its own game window.** Every account opens the game in its own window with its own storage (its own
+  sign-in, its own FUSAM picks, its own add-on settings). Open several and switch between them in the phone's recent
+  apps, like separate apps.
+- **Add-ons.** The desktop's list (FUSAM, BCX, LSCG, the farm's and the rest), or your own: a link, a bookmarklet, pasted
+  code or a .js file from the phone, with the same look before anything goes in. Pick which add-ons each account gets.
+  Userscripts get their `GM_` functions (storage kept per account, web requests for the ones that ask with
+  `@grant GM_xmlhttpRequest`, menu commands in the game's Back menu, alerts as phone notifications).
+- **Signing back in.** With a saved password: sign in when the game opens, sign back in after a drop (3 tries, 20 seconds
+  apart, stops at a wrong password), and after a crash (phones run out of memory) a fresh page, signed in and back in
+  the room.
+- **Kept connected.** An account can stay connected while you're in other apps or the screen's off: the app shows a
+  notification while it does, and stops when those games close. Optionally the game keeps running (for a bot, or add-ons
+  that work on their own) and the phone is kept awake.
+- **The small window (picture in picture).** Leave a game (Home, or Back → Picture in picture) and it keeps playing in a
+  small window over your other apps:
+  - in a chat room, just the room: the left half of the game's picture, where everyone stands, square, no chat
+  - with the farm's visor on, the visor (its words, spirals and theater films) over the game
+  - anywhere else, the game's whole picture with nothing over it
+
+  The helper (`src/game/agent.js`, the same file the desktop uses) does this inside the page: `pip` puts the page in
+  its small look, and `status.pip.mode` tells the app which shape to make the window. Any add-on can ask for its own
+  view to be the one shown by giving its element `data-bcc-pip`.
+- **Back** opens the client's menu: picture in picture, add-on commands, reload, the app's home screen, close.
+
+## How it's put together
+
+| File | What it does |
+|---|---|
+| `mobile/src/index.html`, `app.css`, `app.js` | the home screen: Games, Add-ons, Settings (a web page inside the app). Opened in a plain browser it runs as a preview with a pretend phone |
+| `mobile/src/core.js` | accounts, add-ons and their kept copies, the game's version, what one account's game gets when it opens (the desktop's `accounts.js` + `addons.js`, for a phone) |
+| `tools/build-mobile.js` | puts the web parts together: the desktop's own `userscript.js`, `addsource.js`, `hosts.js` and `catalog.json` wrapped for a page (`mobile/www/shared.js`), and the helper copied into the app |
+| `android/app/src/main/java/club/bcclient/app/GameActivity.java` | one account's game: its own WebView profile, the bridge + helper + add-ons put in before the game's own scripts, the page-to-app channel, signing in, crash recovery, the small window, the Back menu, alerts |
+| `android/.../GamePlugin.java` | what the home screen can ask of the phone (open a game, keep a password, keep its own files) |
+| `android/.../Vault.java` | saved passwords, encrypted with a key that never leaves the phone's key store; the home screen can set or clear one, never read it |
+| `android/.../KeepAliveService.java`, `Games.java` | the open games, and the notification that keeps the chosen ones connected |
+| `android/.../Http.java` | add-ons' web requests |
+| `android/app/src/main/assets/bcc/shim.js` | the bridge in each game page (the desktop's `preload.js`, for a phone) |
+| `android/app/src/main/assets/bcc/runner.js` | puts the add-ons in at the time each asks for (start / end / idle), leaving to FUSAM what FUSAM loads |
+| `test/mobile.mjs` | the offline checks: the core with the desktop's modules, and a game page put together and run the way the app does it |
+| `tools/android-smoke.js`, `.github/workflows/android.yml` | GitHub builds the app and tries it on an Android emulator: a made-up account, the game's own site to its sign-in screen (never signed in), the helper in the page, the small window |
+| `tools/make-android-icons.js` | the app's icons and start screens, the desktop's pink BC tile |
+
+What's private to the phone: everything the app keeps is in its own folder (no cloud backup, no copying to a new phone:
+`res/xml/no_backup.xml`), and each account's game storage is its own WebView profile (`acct-<id>`), deleted with the
+account.
+
+## Building it
+
+Needs Node 22, a JDK 21 and the Android SDK (Android Studio brings both).
+
+```
+npm ci
+npm test
+npm run mobile:sync          # the web parts, into the Android project
+cd android && ./gradlew assembleDebug
+```
+
+The app is at `android/app/build/outputs/apk/debug/app-debug.apk`. `npm run mobile:preview` shows the home screen in a
+browser at http://localhost:4790 (a pretend phone: nothing opens, nothing's kept for real).
+
+## Not yet
+
+- A signed release build (for installing without "unknown sources" warnings each update, or a store): needs a signing
+  key, kept safe off the public repo.
+- The desktop's quick bar, Farm page, add-on costs and update-day check.
+- A shared fits store for the farm's drawn body (each account keeps its own in the page for now).

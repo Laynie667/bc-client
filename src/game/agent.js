@@ -320,6 +320,7 @@
       queue: Number(W.LoginQueuePosition) >= 0 ? Number(W.LoginQueuePosition) : -1,
       sdk: !!W.bcModSdk,
       fusam: safe(fusamState) || null,
+      pip: safe(pipHint) || null,
     };
     const fps = fpsNow();
     const key = JSON.stringify(s), t = Date.now();
@@ -343,6 +344,42 @@
     W.LoginDoLogin(String(was || name || ""), String(pw || ""));
     return true;
   }
+  // ── picture in picture (Laynie, Dec 23: "a picture in picture of the screen, minus the chat, like youtube can. and
+  // maybe picture in picture for when the visors running"). The phone's own floating window, or the desktop's small
+  // always-on-top one, shows this same page; the client tells the page when it's small, and the page shows only:
+  //   - an add-on's own view when one asks for it (the farm's visor, or anything marked data-bcc-pip), at the window's shape
+  //   - in a chat room, the room itself: the left half of the game's picture, where everyone stands, square, no chat
+  //   - anywhere else, the game's whole picture with nothing over it
+  // pipHint() tells the client which, so it can shape the small window before it opens (in status, every couple of seconds).
+  const PIP_KEEP = "[data-bcc-pip], #fhc-visor, #fhc-visor-wm, #fhc-visor-after";
+  function pipHint() {
+    const d = W.document;
+    const view = !!(d && d.querySelector && d.querySelector("[data-bcc-pip], #fhc-visor"));
+    return { mode: view ? "view" : String(W.CurrentScreen) === "ChatRoom" ? "room" : "game" };
+  }
+  let pipOn = "";
+  function pip(d) {
+    const doc = W.document; if (!doc || !doc.documentElement) return false;
+    const on = !!(d && d.on);
+    let st = doc.getElementById("bcc-pip-css");
+    if (!on) { if (st) st.remove(); doc.documentElement.removeAttribute("data-bcc-pip-mode"); pipOn = ""; return true; }
+    const mode = pipHint().mode;
+    if (!st) {
+      st = doc.createElement("style"); st.id = "bcc-pip-css";
+      // everything over the game's picture goes (the chat, the buttons, any add-on's panels) except what asked to stay
+      st.textContent = `html[data-bcc-pip-mode] body > :not(canvas):not(${PIP_KEEP}) { display: none !important; }
+html[data-bcc-pip-mode] body > canvas:not(#MainCanvas) { display: none !important; }
+html[data-bcc-pip-mode="room"] #MainCanvas { width: 200vw !important; height: 100vh !important; left: 0 !important; right: auto !important; margin: 0 !important; }
+html[data-bcc-pip-mode] { cursor: none; }`;
+      (doc.head || doc.documentElement).appendChild(st);
+    }
+    doc.documentElement.setAttribute("data-bcc-pip-mode", mode);
+    pipOn = mode;
+    return mode;
+  }
+  // (while small, follow the page: the visor going on or off, or walking out of the room, changes what's shown)
+  setInterval(() => { if (pipOn) { const m = safe(() => pipHint().mode); if (m && m !== pipOn) safe(() => pip({ on: true })); } }, 1000);
+
   function join(room) {
     if (!room || !W.ServerIsConnected || !W.Player || !W.Player.MemberNumber) return false;
     if (/^(Login|Relog)$/.test(String(W.CurrentScreen)) || safe(() => W.ServerPlayerIsInChatRoom())) return false;
@@ -444,6 +481,7 @@
       case "hooks": bridge.answer(d.ask, hooksSnapshot()); break;
       case "toast": safe(() => W.ToastManager ? W.ToastManager.info(String(d.text)) : console.info("[BC Client]", d.text)); break;
       case "conf": if (d && typeof d.pumpMs === "number") conf.pumpMs = Math.max(0, Math.min(1000, d.pumpMs)); break;
+      case "pip": bridge.answer(d.ask, safe(() => pip(d)) || false); break;
       case "fits-new": for (const f of fitsHeard) safe(() => f(String(d.stamp || ""))); break;
       case "provider": Promise.resolve().then(() => provAsk(d)).then((r) => bridge.answer(d.ask, r), (e) => bridge.answer(d.ask, { ok: false, why: String(e && e.message || e).slice(0, 200) })); break;
       case "quick": Promise.resolve().then(() => quick(d.q)).then((r) => bridge.answer(d.ask, r || { ok: false }), (e) => bridge.answer(d.ask, { ok: false, why: String(e && e.message || e).slice(0, 200) })); break;
@@ -465,7 +503,8 @@
     },
     changed(id) { if (providers.has(String(id))) provSoon(); },
     notify(id, n) { return notify(String(id || ""), n); },
-    fits: fitsApi,
+    // (only where the client keeps fits: on a phone the farm keeps them in the page's own storage instead)
+    fits: typeof bridge.fits === "function" ? fitsApi : undefined,
     version: 1,
   }) });
 

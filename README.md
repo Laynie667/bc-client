@@ -1,6 +1,6 @@
 # BC Client
 
-A desktop client for Bondage Club, for Windows, Mac and Linux (Android later). It loads the official game from the game's own
+A desktop client for Bondage Club, for Windows, Mac and Linux, and a phone app for Android ([how the phone app works](docs/ANDROID.md)). It loads the official game from the game's own
 site, the same as a browser does, and never changes it or hosts a copy. What it adds is the stuff a browser tab is bad at.
 
 **New to it?** [The step-by-step guide](docs/GUIDE.md) shows setting up your accounts and add-ons, with pictures.
@@ -202,6 +202,7 @@ npm start
 | `src/launcher/` | the client's window: the tab strip, the quick bar, Home (accounts, Farm, add-ons, quick bar, studio, health, update check, bug report, settings), and the bar over a popped-out game |
 | `docs/` | the v0.2 plan, and the page API for add-ons |
 | `src/catalog.json` | the add-ons it knows by name, with their real addresses |
+| `mobile/`, `android/` | the phone app: its home screen, and the Android side (game windows, saved passwords, the small window). See [docs/ANDROID.md](docs/ANDROID.md) |
 
 Ground rules:
 - The game always comes from its own site, unchanged.
