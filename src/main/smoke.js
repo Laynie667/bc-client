@@ -131,6 +131,22 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     tabs.key({ type: "keyDown", key: "2", control: !PF.isMac, meta: PF.isMac });   // (⌘2 on a Mac)
     ok(tabs.active === a.id, "Ctrl+2 picks the second tab", tabs.active);
 
+    // 6b. (v0.5) the small window: the game moves into a little window over everything, its page shows only the game's
+    // picture (on the sign-in screen: the whole picture, twice as wide as tall), and comes back without a reload
+    ok(games.pip(w, true) && tabs.inPip(a.id), "small window: the game goes into it");
+    await sleep(1500);
+    const pipWin = tabs.hostOf(a.id);
+    ok(pipWin && pipWin !== home() && pipWin.isAlwaysOnTop() && pipWin.contentView.children.includes(w.view), "...a window of its own that stays on top", pipWin && pipWin.getContentSize());
+    const pipSize = pipWin.getContentSize(), pipView = w.view.getBounds();
+    ok(pipSize[0] < 700 && Math.abs((pipSize[1] - 22) * 2 - pipSize[0]) <= 4 && pipView.y === 22 && pipView.height === pipSize[1] - 22, "...small, the game's shape, under a thin bar to drag it by", { pipSize, pipView });
+    const look = await waitFor(() => exec("document.documentElement.getAttribute('data-bcc-pip-mode')"), 5000);
+    const hidden = await exec("(() => { const el = [...document.body.children].find((e) => e.tagName !== 'CANVAS' && e.tagName !== 'SCRIPT' && e.tagName !== 'STYLE' && getComputedStyle(e).display !== 'none'); return el ? el.id || el.tagName : ''; })()");
+    ok(look === "game" && hidden === "", "...its page shows only the game's picture (nothing over it)", { look, hidden });
+    ok(tabs.pipBack(a.id) && !tabs.inPip(a.id), "back to full size");
+    await sleep(800);
+    ok(home().contentView.children.includes(w.view) && tabs.active === a.id && await exec("window.__keepMe") === 42, "...back in its tab, without a reload");
+    ok(await waitFor(async () => (await exec("document.documentElement.getAttribute('data-bcc-pip-mode')")) === null, 5000), "...and its page looks as it did");
+
     // 7. a crash: logged, reloaded, back to the sign-in screen, storage kept
     const crashesBefore = logbook.crashes(a.id).length;
     // (Linux and Mac: the page is frozen first, the way a crash reporter holds a dying page, so the client has to end it

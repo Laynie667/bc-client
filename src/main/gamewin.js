@@ -308,8 +308,23 @@ function createGameWindows(ctx) {
     if (was.room !== s.room || was.member !== s.member || was.screen !== s.screen) setTitle();
     if (w.fusam && s.fusam && typeof s.fusam === "object") fusamSeen(w, s.fusam);
     if (s.fps && typeof s.fps === "object") w.fps = { max: Number(s.fps.max) || 0, unfocused: Number(s.fps.unfocused) || 0, now: Number(s.fps.now) || 0 };
+    if (s.pip && typeof s.pip === "object" && ctx.tabs.inPip(w.id)) ctx.tabs.pipShape(w.id, String(s.pip.mode || ""));
     signIn(w).catch(() => { /* fine */ });
     ctx.onChange();
+  }
+
+  // ── the small window (picture in picture): tabs.js moves the game, the page shows only what fits a little window ──
+  function pip(w, on) {
+    if (!alive(w)) return false;
+    if (!on) return ctx.tabs.pipBack(w.id);
+    const mode = w.status && w.status.pip && w.status.pip.mode || "game";
+    return ctx.tabs.pipOut(w.id, mode);
+  }
+  // (tabs.js says when it went in or came out, however that happened: tell the page)
+  function pipChanged(id, on) {
+    const w = wins.get(id); if (!alive(w)) return;
+    ask(w, "pip", { on: !!on }).then((mode) => { if (on && typeof mode === "string") ctx.tabs.pipShape(w.id, mode); }).catch(() => { /* fine */ });
+    ctx.logbook.event(w.id, "window", on ? "Shrunk into its small window." : "Back from its small window.");
   }
 
   // what FUSAM says it loaded; and the account's own FUSAM picks, kept for the next time the game opens
@@ -385,6 +400,8 @@ function createGameWindows(ctx) {
         click: () => setOff(w, ad.id, !w.off.has(ad.id)) })).concat([{ type: "separator" }, { label: "Turning one off reloads this tab without it, till you turn it back on or close the tab.", enabled: false }]) : [{ label: "none", enabled: false }] },
       cmds.size ? { label: "Add-on commands", submenu: [...cmds].map(([name, items]) => ({ label: name.replace(/&/g, "&&"), submenu: items.map((m) => ({ label: m.caption.replace(/&/g, "&&"), click: () => send(w, "menu", { id: m.id }) })) })) } : null,
       { type: "separator" },
+      ctx.tabs.inPip(w.id) ? { label: "Back to full size", click: () => pip(w, false) }
+        : { label: "Small window (picture in picture)", click: () => pip(w, true) },
       popped ? { label: "Put back in the tabs", click: () => { ctx.accounts.update(w.id, { popped: false }); ctx.tabs.popIn(w.id); } }
         : { label: "Pop out into its own window", click: () => { ctx.accounts.update(w.id, { popped: true }); ctx.tabs.popOut(w.id); } },
       { label: "Full screen", accelerator: "F11", registerAccelerator: false, click: () => { const h = hostOf(w); if (h) h.setFullScreen(!h.isFullScreen()); } },
@@ -422,7 +439,7 @@ function createGameWindows(ctx) {
 
   // ── ipc from the page (wired by main.js) ────────────────────────
   return {
-    open, reload, close, askClose, boot, status, tabMenu, setOff, label, crash,
+    open, reload, close, askClose, boot, status, tabMenu, setOff, label, crash, pip, pipChanged,
     get: (id) => wins.get(id) || null,
     all: () => [...wins.values()],
     fromSender: (sender) => byContents.get(sender.id) || null,

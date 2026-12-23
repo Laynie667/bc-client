@@ -198,7 +198,7 @@ ok(!P.sent.some((m) => JSON.stringify(m).includes("pw-typed-in")), "the password
 P.win.CurrentScreen = "ChatRoom";
 P.toPage("pip", { ask: "p1", on: true });
 ok(P.attrs["data-bcc-pip-mode"] === "room" && P.els.get("bcc-pip-css"), "picture in picture in a room: the room, no chat", P.attrs);
-ok(/body > :not\(canvas\)/.test(P.els.get("bcc-pip-css").textContent) && /200vw/.test(P.els.get("bcc-pip-css").textContent), "...everything over the game hidden, the left half of the picture filling the window");
+ok(/body > :not\(canvas\)/.test(P.els.get("bcc-pip-css").textContent) && /calc\(2 \* var\(--s\)\)/.test(P.els.get("bcc-pip-css").textContent), "...everything over the game hidden, the left half of the picture filling the window");
 P.toPage("pip", { ask: "p2", on: false });
 ok(P.attrs["data-bcc-pip-mode"] === undefined && !P.els.get("bcc-pip-css"), "back to full size: all of it back");
 const V = fakePage({ visor: true, screen: "ChatRoom" });

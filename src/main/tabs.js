@@ -5,7 +5,7 @@
 "use strict";
 const PF = require("./platform");
 const path = require("node:path");
-const { BrowserWindow } = require("electron");
+const { BrowserWindow, screen } = require("electron");
 
 const BAR_PAGE = path.join(__dirname, "../launcher/bar.html");
 const CHROME_PRELOAD = path.join(__dirname, "../launcher/preload.js");
@@ -13,16 +13,18 @@ const CHROME_PRELOAD = path.join(__dirname, "../launcher/preload.js");
 function createTabs(ctx) {
   // ctx: { home() -> the home window (made if need be), homeIfAny() -> it or null, icon, onChange(), onTabs(),
   //        bounds(id) / saveBounds(id, b): a popped window's place, order() -> tab ids in the strip's order,
-  //        title(id) -> its window title, closePopped(id): a popped window was closed with its own X (close that tab) }
+  //        title(id) -> its window title, closePopped(id): a popped window was closed with its own X (close that tab),
+  //        onPip(id, on): a game went into its small window or came back out }
   const entries = new Map();   // id -> { id, kind, view, popped: BrowserWindow | null, stage: rect | null }
   let active = "home", homeStage = null, covered = false;
 
   const alive = (win) => win && !win.isDestroyed();
-  const hostOf = (e) => alive(e.popped) ? e.popped : ctx.homeIfAny();
+  const hostOf = (e) => alive(e.pip) ? e.pip : alive(e.popped) ? e.popped : ctx.homeIfAny();
   const fallback = (host, top) => { const [w, h] = host.getContentSize(); return { x: 0, y: top, width: w, height: Math.max(1, h - top) }; };
 
   function place(e) {
     if (e.view.webContents.isDestroyed()) return;
+    if (alive(e.pip)) { const [w, h] = e.pip.getContentSize(); e.view.setBounds({ x: 0, y: PIP_BAR, width: Math.max(1, w), height: Math.max(1, h - PIP_BAR) }); e.view.setVisible(true); return; }
     const host = hostOf(e); if (!alive(host)) return;
     const inHome = !alive(e.popped);
     const show = inHome ? active === e.id && !covered : true;
@@ -41,7 +43,7 @@ function createTabs(ctx) {
   }
 
   function add(id, view, { kind = "game", popped = false, select = true } = {}) {
-    const e = { id, kind, view, popped: null, stage: null };
+    const e = { id, kind, view, popped: null, stage: null, pip: null, pipMode: "", pipFrom: "" };
     entries.set(id, e);
     ctx.home().contentView.addChildView(view);
     view.setVisible(false);
@@ -59,6 +61,7 @@ function createTabs(ctx) {
     entries.delete(id);
     try { const host = hostOf(e); if (alive(host)) host.contentView.removeChildView(e.view); } catch (err) { /* already gone */ }
     if (alive(e.popped)) { e.popped.__closingQuietly = true; e.popped.close(); }
+    if (alive(e.pip)) { const p = e.pip; e.pip = null; p.close(); }
     if (active === id) {
       const i = order.indexOf(id), rest = order.filter((x) => x !== id);
       active = rest.length ? rest[Math.max(0, Math.min(rest.length - 1, i - 1))] : "home";
@@ -77,6 +80,7 @@ function createTabs(ctx) {
   function choose(id, { focus = true } = {}) {
     if (id !== "home" && !entries.has(id)) id = "home";
     const e = entries.get(id);
+    if (e && alive(e.pip)) { pipBack(id); return; }
     if (e && alive(e.popped)) { if (focus) { if (e.popped.isMinimized()) e.popped.restore(); e.popped.show(); e.popped.focus(); e.view.webContents.focus(); } return; }
     active = id; covered = false;
     relayout(); titleNow();
@@ -143,8 +147,8 @@ function createTabs(ctx) {
   // which popped window a page belongs to (its bar), if any
   function barFor(sender) { for (const e of entries.values()) if (alive(e.popped) && sender === e.popped.webContents) return e.id; return null; }
 
-  // the home window is closing: the tabs in it go with it (popped-out ones stay)
-  function homeClosing() { const ids = [...entries.values()].filter((e) => !alive(e.popped)).map((e) => e.id); active = "home"; homeStage = null; return ids; }
+  // the home window is closing: the tabs in it go with it (popped-out ones stay, and one in its small window)
+  function homeClosing() { const ids = [...entries.values()].filter((e) => !alive(e.popped) && !alive(e.pip)).map((e) => e.id); active = "home"; homeStage = null; return ids; }
 
   // keys the client keeps for itself in every tab: switching tabs
   function key(input) {
@@ -164,15 +168,101 @@ function createTabs(ctx) {
   function seen(id) {
     const e = entries.get(id); if (!e) return false;
     const host = hostOf(e); if (!alive(host) || !host.isVisible() || host.isMinimized()) return false;
-    return alive(e.popped) || active === id;
+    return alive(e.pip) || alive(e.popped) || active === id;
+  }
+
+  // ── the small window (picture in picture). Laynie, Dec 23: "a picture in picture of the screen, minus the chat, like
+  // youtube can. and maybe picture in picture for when the visors running as well". The same game (it never reloads),
+  // moved into a little window that stays over everything, with a thin bar to drag it by. Its page (agent.js) shows only
+  // the room in a room, the farm's visor when that's on, or else the game's whole picture. Its button (or choosing its
+  // tab, or closing the little window) puts the game back where it was.
+  const PIP_BAR = 22;
+  const pipPage = (title) => "data:text/html;charset=utf-8," + encodeURIComponent(`<!doctype html><html><head><meta charset="utf-8"><title>${title.replace(/[<&]/g, "")}</title><style>
+html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font: 12px/${PIP_BAR}px system-ui, "Segoe UI", sans-serif; color: #a99db2; user-select: none; }
+.bar { height: ${PIP_BAR}px; display: flex; background: #17131a; -webkit-app-region: drag; }
+.t { flex: 1; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+button { -webkit-app-region: no-drag; border: 0; background: none; color: #ece6ef; font: inherit; font-size: 14px; width: 30px; cursor: pointer; }
+button:hover { background: #e0609e; color: #1a0e14; }
+</style></head><body><div class="bar"><div class="t">${title.replace(/[<&]/g, "")}</div><button title="Back to full size" onclick="window.close()">⤢</button></div></body></html>`);
+  // the window's shape for what it shows: a room is square, the whole game twice as wide as it's tall, a view (the visor) as it was
+  function pipSize(mode, width, height) {
+    const w = Math.max(180, Math.round(width));
+    if (mode === "room") return { width: w, height: w + PIP_BAR };
+    if (mode === "game") return { width: w, height: Math.round(w / 2) + PIP_BAR };
+    return { width: w, height: Math.max(110, Math.round(height || w * 9 / 16 + PIP_BAR)) };
+  }
+  function pipAspect(win, mode) {
+    try {
+      if (mode === "room") win.setAspectRatio(1, { width: 0, height: PIP_BAR });
+      else if (mode === "game") win.setAspectRatio(2, { width: 0, height: PIP_BAR });
+      else win.setAspectRatio(0);
+    } catch (err) { /* fine */ }
+  }
+
+  function pipOut(id, mode) {
+    const e = entries.get(id); if (!e || e.kind !== "game" || e.view.webContents.isDestroyed()) return false;
+    if (alive(e.pip)) { e.pip.showInactive(); return true; }
+    const from = hostOf(e);
+    const area = screen.getDisplayMatching(alive(from) ? from.getBounds() : { x: 0, y: 0, width: 10, height: 10 }).workArea;
+    const m = mode === "room" || mode === "view" ? mode : "game";
+    const size = pipSize(m, m === "room" ? 360 : 520);
+    const win = new BrowserWindow({ ...size, x: area.x + area.width - size.width - 24, y: area.y + area.height - size.height - 24,
+      minWidth: 180, minHeight: 110, frame: false, alwaysOnTop: true, maximizable: false, minimizable: true, fullscreenable: false, show: false,
+      backgroundColor: "#000000", title: ctx.title(id), icon: ctx.icon, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } });
+    win.setAlwaysOnTop(true, "floating");
+    if (PF.isMac) { try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (err) { /* fine */ } }
+    pipAspect(win, m);
+    try { if (alive(from)) from.contentView.removeChildView(e.view); } catch (err) { /* fine */ }
+    win.contentView.addChildView(e.view);
+    e.pipFrom = alive(e.popped) ? "popped" : "home";
+    e.pip = win; e.pipMode = m;
+    win.loadURL(pipPage(ctx.title(id)));
+    win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    win.webContents.on("will-navigate", (ev) => ev.preventDefault());
+    win.on("resize", () => place(e));
+    // (closed by its button, or by the system: the game goes back before the little window is gone)
+    win.on("close", () => { if (e.pip === win) pipBack(id, { closing: true }); });
+    win.once("ready-to-show", () => win.showInactive());
+    if (e.pipFrom === "home" && active === id) { const s = strip().filter((x) => x !== id); active = s.includes("home") ? "home" : s[0]; }
+    place(e); relayout(); titleNow(); ctx.onTabs();
+    if (ctx.onPip) ctx.onPip(id, true);
+    return true;
+  }
+
+  function pipBack(id, { closing = false } = {}) {
+    const e = entries.get(id); if (!e || !e.pip) return false;
+    const win = e.pip;
+    e.pip = null; e.pipMode = "";
+    try { if (alive(win)) win.contentView.removeChildView(e.view); } catch (err) { /* fine */ }
+    if (!e.view.webContents.isDestroyed()) {
+      const host = alive(e.popped) ? e.popped : ctx.home();
+      try { host.contentView.addChildView(e.view); } catch (err) { /* fine */ }
+    }
+    if (!closing && alive(win)) win.close();
+    if (ctx.onPip) ctx.onPip(id, false);
+    if (alive(e.popped)) { e.popped.show(); e.popped.focus(); place(e); ctx.onTabs(); }
+    else choose(id);
+    return true;
+  }
+
+  // what the page shows changed (walked into a room, the visor came on): the little window takes that shape
+  function pipShape(id, mode) {
+    const e = entries.get(id); if (!e || !alive(e.pip) || !mode || mode === e.pipMode) return;
+    e.pipMode = mode;
+    const [w, h] = e.pip.getContentSize();
+    pipAspect(e.pip, mode);
+    const s = pipSize(mode, w, h);
+    e.pip.setContentSize(s.width, s.height);
+    place(e);
   }
 
   return {
-    add, remove, choose, step, nth, popOut, popIn, stage, cover, barFor, homeClosing, key, seen, relayout, titleNow,
+    add, remove, choose, step, nth, popOut, popIn, pipOut, pipBack, pipShape, stage, cover, barFor, homeClosing, key, seen, relayout, titleNow,
     get active() { return active; },
     has: (id) => entries.has(id),
     view: (id) => { const e = entries.get(id); return e ? e.view : null; },
     popped: (id) => { const e = entries.get(id); return !!(e && alive(e.popped)); },
+    inPip: (id) => { const e = entries.get(id); return !!(e && alive(e.pip)); },
     hostOf: (id) => { const e = entries.get(id); return e ? hostOf(e) : ctx.homeIfAny(); },
     list: () => strip().filter((id) => id !== "home"),
     poppedIds: () => [...entries.values()].filter((e) => alive(e.popped)).map((e) => e.id),

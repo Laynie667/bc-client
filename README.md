@@ -11,6 +11,9 @@ site, the same as a browser does, and never changes it or hosts a copy. What it 
 you can be signed in on all of them together.
 - **Pop out** any tab into a window of its own, and put it back, without the game reloading. An account remembers
   being popped out. Settings can open every game in its own window instead.
+- **A small window** (right-click a tab → Small window): the game keeps playing in a little window that stays over
+  everything else, like a video. In a chat room it shows just the room, no chat; with the farm's visor on, the visor;
+  anywhere else, the game's whole picture. Its ⤢ button (or choosing its tab) puts it back, without a reload.
 - **Ctrl+Tab** / **Ctrl+Shift+Tab** step through the tabs, **Ctrl+1** to **Ctrl+8** pick one and **Ctrl+9** the last.
   Right-click a tab for its menu; middle-click closes it.
 - **No tab slows down when you're not looking.** A browser all but stops a page nobody can see: the game drops to about

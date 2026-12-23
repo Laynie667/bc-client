@@ -282,6 +282,7 @@ app.whenReady().then(async () => {
     order: () => accounts.all().map((a) => a.id).concat(toolOrder()),
     title: (id) => { const w = games.get(id); return w ? games.label(w) : toolTitle(id); },
     closePopped: (id) => { const w = games.get(id); if (w) games.close(w); else closeTool(id); },
+    onPip: (id, on) => games.pipChanged(id, on),
   });
   // the studio's pages are tabs too (tools.js, made once the games are)
   let tools = null;

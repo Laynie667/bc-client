@@ -351,6 +351,7 @@
   //   - in a chat room, the room itself: the left half of the game's picture, where everyone stands, square, no chat
   //   - anywhere else, the game's whole picture with nothing over it
   // pipHint() tells the client which, so it can shape the small window before it opens (in status, every couple of seconds).
+  // (the room: the left half of the picture covers the window, never stretched; a window that isn't square loses a little edge)
   const PIP_KEEP = "[data-bcc-pip], #fhc-visor, #fhc-visor-wm, #fhc-visor-after";
   function pipHint() {
     const d = W.document;
@@ -369,7 +370,7 @@
       // everything over the game's picture goes (the chat, the buttons, any add-on's panels) except what asked to stay
       st.textContent = `html[data-bcc-pip-mode] body > :not(canvas):not(${PIP_KEEP}) { display: none !important; }
 html[data-bcc-pip-mode] body > canvas:not(#MainCanvas) { display: none !important; }
-html[data-bcc-pip-mode="room"] #MainCanvas { width: 200vw !important; height: 100vh !important; left: 0 !important; right: auto !important; margin: 0 !important; }
+html[data-bcc-pip-mode="room"] #MainCanvas { --s: max(100vw, 100vh); width: calc(2 * var(--s)) !important; height: var(--s) !important; left: 0 !important; right: auto !important; top: calc((100vh - var(--s)) / 2) !important; bottom: auto !important; margin: 0 !important; }
 html[data-bcc-pip-mode] { cursor: none; }`;
       (doc.head || doc.documentElement).appendChild(st);
     }
