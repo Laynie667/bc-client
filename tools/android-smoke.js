@@ -78,8 +78,13 @@ async function main() {
     [...document.querySelectorAll("#sheet button")].find((b) => /Add this account/.test(b.textContent)).click(); await wait(800);
     return true; })()`);
   shot("2-account");
-  await H.eval(`(async () => { document.querySelector("main .card button.main").click(); return true; })()`);
+  // (the sheet closes and the list redraws a moment later: wait for the account's own Play button)
+  await until("the account's Play button", () => H.eval(`document.querySelector("#sheet").hidden && [...document.querySelectorAll("main .card button.main")].some((b) => b.textContent === "Play")`), 15000);
+  const press = () => H.eval(`(() => { const b = [...document.querySelectorAll("main .card button.main")].find((x) => x.textContent === "Play"); if (b) b.click(); return !!b; })()`);
+  await press();
   log("Play pressed");
+  // (pressed and nothing happening after 20 s: once more, and say so)
+  setTimeout(async () => { try { if (!(await pages()).some((p) => /bondage/.test(p.url))) { log("no game page after 20 s: pressing Play again"); await press(); } } catch (e) { /* fine */ } }, 20000);
   let lastToast = "";
   const watchToasts = setInterval(() => { H.eval("document.querySelector('#toast').textContent").then((t) => { if (t && t !== lastToast) { lastToast = t; log("home screen says: " + t); } }, () => {}); }, 500);
 

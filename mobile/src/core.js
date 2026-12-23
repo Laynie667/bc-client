@@ -42,7 +42,7 @@
     return false;
   }
 
-  const SETTINGS = { site: "elementfx", ver: "", verAt: 0, verSite: "", full: true, keepOn: true, landscape: false, pipAuto: true, bgFps: 10 };
+  const SETTINGS = { site: "elementfx", ver: "", verAt: 0, verSite: "", full: true, keepOn: true, landscape: true, pipAuto: true, bgFps: 10 };   // (the game is twice as wide as it's tall: sideways by default)
   let state = { v: 1, accounts: [], settings: { ...SETTINGS } };
   let list = [];
 

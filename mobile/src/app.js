@@ -293,7 +293,7 @@
       h("div", { class: "card" },
         tog("full", "Full screen", "Hides the phone's bars while you play (swipe from the edge to see them)."),
         tog("keepOn", "Keep the screen on", "While a game's in front."),
-        tog("landscape", "Landscape only", "The game is wide; this keeps it sideways."),
+        tog("landscape", "Sideways", "The game is twice as wide as it's tall, so it stays sideways. Off: it turns with the phone."),
         phone.pip === false ? null : tog("pipAuto", "Small window when you leave the game", "Like a video: the game keeps playing in a little window over your other apps. In a room it shows just the room, no chat; with the farm's visor on, the visor. Back opens the game's menu, which has this too.")),
       h("h2", null, "In the background"),
       h("div", { class: "card" },
