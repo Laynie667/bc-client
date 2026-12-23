@@ -6,6 +6,13 @@ const path = require("node:path");
 const crypto = require("node:crypto");
 const { readJson, writeJson } = require("./store");
 const US = require("./userscript");
+const SRC = require("./addsource");
+
+const MAX = 5 * 1024 * 1024;   // a script over 5 MB isn't an add-on anybody meant
+// the game's own sites, to tell whether a userscript's @match takes the game at all
+const GAME_PAGES = ["https://www.bondageprojects.elementfx.com/R135/BondageClub/", "https://www.bondage-europe.com/R135/BondageClub/", "https://www.bondage-asia.com/club/R135/BondageClub/"];
+const nameFromUrl = (u) => { try { return decodeURIComponent(String(u).split("/").pop().split("?")[0]).replace(/\.(user\.)?m?js$/i, "") || "Add-on"; } catch (e) { return "Add-on"; } };
+const sha1 = (s) => crypto.createHash("sha1").update(s).digest("hex").slice(0, 12);
 
 // "1.10.2" > "1.9.9"; "0.124.2" etc. Anything that isn't a number part compares as text.
 function newer(a, b) {
@@ -37,7 +44,7 @@ function createAddons(dir, { fetchText, catalog }) {
   const current = (a) => {
     const c = a && a.source === "catalog" ? known.get(a.id) : null;
     if (!c) return a;
-    return { ...a, name: c.name, url: c.kind === "script" ? c.url : a.url, home: c.home || a.home || "", fresh: !!c.fresh, module: !!c.module, fusamId: c.fusamId || "", botOnly: !!c.botOnly };
+    return { ...a, name: c.name, url: c.kind === "script" ? c.url : a.url, home: c.home || a.home || "", fresh: !!c.fresh, module: !!c.module, fusamId: c.fusamId || "", botOnly: !!c.botOnly, integrity: c.integrity || "", gone: c.gone || "" };
   };
   // FUSAM's own list (names and where each loads from), so errors from add-ons FUSAM put in get the right name
   let fusamList = [];
@@ -67,9 +74,62 @@ function createAddons(dir, { fetchText, catalog }) {
     try { return fs.readFileSync(codePath(a.id), "utf8"); } catch (e) { return null; }
   }
 
+  // an address's code, once it's in hand (installUrl, or after a look)
+  function addFromUrl(u, code, meta, mod) {
+    const dup = list.find((a) => a.url === u); if (dup) return { ...dup };
+    const name = meta && meta.name || nameFromUrl(u);
+    const a = { id: uniqueId(name), name, kind: meta ? "userscript" : "script", source: "url", url: u, added: Date.now() };
+    if (meta) { fromMeta(a, meta); keepCode(a, code); a.updated = Date.now(); }
+    else { a.runAt = "document-idle"; a.fresh = true; a.module = !!mod || US.isModule(code); }
+    list.push(a); save();
+    return { ...a };
+  }
+  // (v0.4) code pasted as text: kept as it is; it updates only if its own header says from where (@updateURL)
+  function addPasted(code, meta) {
+    const hash = sha1(code), dup = list.find((a) => a.source === "paste" && a.hash === hash); if (dup) return { ...dup };
+    const name = meta && meta.name || "Pasted script";
+    const a = { id: uniqueId(name), name, kind: "userscript", source: "paste", added: Date.now() };
+    if (meta) fromMeta(a, meta); else { a.runAt = "document-idle"; a.grants = []; a.updateURL = ""; }
+    keepCode(a, code); a.updated = Date.now();
+    list.push(a); save();
+    return { ...a };
+  }
+
+  // (v0.4) a look before it goes in: what was looked at waits here, by its token, for 15 minutes
+  const pending = new Map(), PENDING_MS = 15 * 60 * 1000;
+  function hold(p) {
+    const now = Date.now();
+    for (const [k, v] of pending) if (now - v.at > PENDING_MS) pending.delete(k);
+    while (pending.size >= 20) pending.delete(pending.keys().next().value);
+    const token = crypto.randomBytes(12).toString("hex");
+    pending.set(token, { ...p, at: now });
+    return token;
+  }
+  function preview(p) {
+    const meta = US.parseHeader(p.code), look = SRC.lookAt(p.code, meta);
+    // one that's on the client's own list (BC+'s bookmarklet, say) goes in the list's way: its fingerprint lock and all
+    const bare = (u) => String(u || "").split(/[?#]/)[0];
+    const kc = p.from === "url" ? (catalog.addons || []).find((c) => !c.gone && bare(c.url) === bare(p.url)) : null;
+    if (kc) p = { ...p, known: kc.id };
+    const dup = kc && get(kc.id) ? get(kc.id) : p.from === "url" ? list.find((a) => a.url === p.url) : p.from === "file" ? list.find((a) => a.source === "file" && a.path === p.path)
+      : list.find((a) => a.source === "paste" && a.hash === sha1(p.code));
+    const name = kc ? kc.name : meta && meta.name || (p.from === "url" ? nameFromUrl(p.url) : p.from === "file" ? path.basename(p.path).replace(/\.(user\.)?m?js$/i, "") : "Pasted script");
+    const kind = meta || p.from !== "url" ? "userscript" : "script";
+    return {
+      token: hold({ ...p, meta }), from: p.from, url: p.url || "", path: p.path || "", note: p.note || "",
+      name, version: meta && meta.version || "", author: meta && meta.author || "", description: meta && meta.description || "",
+      header: !!meta, kind, module: kind === "script" && (!!p.module || US.isModule(p.code)),
+      connect: meta ? (meta.connect || []).slice(0, 12) : [], require: meta ? (meta.require || []).slice(0, 12) : [],
+      updates: !!(meta && (meta.updateURL || meta.downloadURL)) || (p.from === "url" && !!meta),
+      forGame: !meta || GAME_PAGES.some((u) => US.appliesTo(meta, u)),
+      ...look, dup: dup ? { id: dup.id, name: dup.name } : null,
+      known: kc ? { id: kc.id, name: kc.name, locked: !!kc.integrity } : null,
+    };
+  }
+
   const api = {
     newer,
-    catalog: () => (catalog.addons || []).map((c) => ({ ...c, installed: !!get(c.id) })),
+    catalog: () => (catalog.addons || []).filter((c) => !c.gone || get(c.id)).map((c) => ({ ...c, installed: !!get(c.id) })),
     all: () => list.map((a) => ({ ...current(a) })),
     get: (id) => { const a = get(id); return a ? { ...current(a) } : null; },
 
@@ -83,6 +143,7 @@ function createAddons(dir, { fetchText, catalog }) {
 
     async installKnown(id) {
       const c = known.get(id); if (!c) throw new Error("not on the list: " + id);
+      if (c.gone) throw new Error(c.name + ": " + c.gone);
       if (get(id)) return get(id);
       const a = { id, name: c.name, kind: c.kind, source: "catalog", url: c.url, home: c.home || "", fresh: !!c.fresh, module: !!c.module, fusamId: c.fusamId || "", botOnly: !!c.botOnly, added: Date.now() };
       if (c.kind === "userscript") {
@@ -94,18 +155,49 @@ function createAddons(dir, { fetchText, catalog }) {
       return { ...a };
     },
 
+    // an address (or, since v0.4, a bookmarklet or a GitHub/GitLab page for the file), straight in with no look
     async installUrl(url) {
-      const u = String(url || "").trim();
-      if (!/^https:\/\//i.test(u)) throw new Error("only https:// addresses");
-      const dup = list.find((a) => a.url === u); if (dup) return { ...dup };
-      const code = await fetchText(u);
-      const meta = US.parseHeader(code);
-      const name = meta && meta.name || decodeURIComponent(u.split("/").pop().split("?")[0]).replace(/\.(user\.)?js$/, "") || "Add-on";
-      const a = { id: uniqueId(name), name, kind: meta ? "userscript" : "script", source: "url", url: u, added: Date.now() };
-      if (meta) { fromMeta(a, meta); keepCode(a, code); a.updated = Date.now(); }
-      else { a.runAt = "document-idle"; a.fresh = true; a.module = US.isModule(code); }
-      list.push(a); save();
-      return { ...a };
+      const r = SRC.readInput(url); if (r.error) throw new Error(r.error);
+      const dup = list.find((a) => a.url === r.url); if (dup) return { ...dup };
+      const code = await fetchText(r.url);
+      if (SRC.isHtml(code)) throw new Error("that address gave a web page, not a script. On GitHub or GitLab, open the file and use its Raw button's address.");
+      return addFromUrl(r.url, code, US.parseHeader(code), r.module);
+    },
+
+    // (v0.4) a look first: { text } (a link or a bookmarklet), { file } (a path), or { code } (pasted). Nothing is saved
+    // or run; confirm(token) puts it in.
+    async inspect(input) {
+      const i = input || {};
+      if (i.file) {
+        const p = String(i.file);
+        if (!/\.m?js$/i.test(p)) throw new Error("only .js files");
+        const st = fs.statSync(p);
+        if (!st.isFile()) throw new Error("that isn't a file");
+        if (st.size > MAX) throw new Error("that file is over 5 MB");
+        return preview({ from: "file", path: p, code: fs.readFileSync(p, "utf8") });
+      }
+      if (i.code != null) {
+        const code = String(i.code);
+        if (!code.trim()) throw new Error("paste some code first");
+        if (code.length > MAX) throw new Error("that's over 5 MB");
+        if (SRC.isHtml(code)) throw new Error("that's a web page, not a script");
+        return preview({ from: "paste", code });
+      }
+      const r = SRC.readInput(i.text);
+      if (r.error) throw new Error(r.error);
+      const code = await fetchText(r.url);
+      if (SRC.isHtml(code)) throw new Error("that address gave a web page, not a script. On GitHub or GitLab, open the file and use its Raw button's address.");
+      if (code.length > MAX) throw new Error("that script is over 5 MB");
+      return preview({ from: "url", url: r.url, code, note: r.note, module: r.module });
+    },
+    async confirm(token, opts) {
+      const p = pending.get(String(token || ""));
+      if (!p) throw new Error("that look ran out: look at it again");
+      pending.delete(String(token));
+      let a = p.known ? await api.installKnown(p.known) : p.from === "file" ? api.installFile(p.path) : p.from === "url" ? addFromUrl(p.url, p.code, p.meta, p.module) : addPasted(p.code, p.meta);
+      const name = opts && typeof opts.name === "string" ? opts.name.trim().slice(0, 80) : "";
+      if (name && name !== a.name) { const raw = get(a.id); if (raw) { raw.name = name; save(); a = { ...raw }; } }
+      return a;
     },
 
     // a file on this computer: read fresh every time the game opens, so you can edit it and just reload
@@ -158,6 +250,7 @@ function createAddons(dir, { fetchText, catalog }) {
         const raw = get(id); if (!raw) continue;
         const a = current(raw);
         if (a.fusamId && viaFusam.has(a.fusamId)) { skipped.push({ id, name: a.name, why: "FUSAM loads it (it's switched on there), so the client's own copy stays off", fusam: true }); continue; }
+        if (a.gone) { skipped.push({ id, name: a.name, why: a.gone }); continue; }
         if (a.kind === "script") {
           const src = a.source === "file" ? null : a.url + (a.fresh ? (a.url.includes("?") ? "&" : "?") + "_=" + Date.now() : "");
           if (src) entries.push({ id, name: a.name, runAt: a.runAt || "document-idle", code: US.scriptTag(a, src) });

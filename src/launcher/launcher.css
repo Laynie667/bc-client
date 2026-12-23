@@ -90,7 +90,7 @@ p.lead { color: var(--dim); margin: 0 0 16px; }
 table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--faint); font-weight: 500; font-size: 12px; }
-td .sub { color: var(--faint); font-size: 12px; }
+td .sub { color: var(--faint); font-size: 12px; } td .sub.warn { color: var(--warn); }
 
 label.field { display: block; margin: 10px 0; }
 label.field > span { display: block; color: var(--dim); font-size: 12px; margin-bottom: 3px; }
@@ -137,6 +137,9 @@ ul.tight li { margin: 2px 0; }
 .prov-card.k-warn { border-color: var(--warn); } .prov-card.k-bad { border-color: var(--bad); } .prov-card.k-ok { border-color: var(--good); }
 table.kv { width: 100%; font-size: 13px; margin-top: 4px; } table.kv td { padding: 2px 4px; border: 0; vertical-align: top; } table.kv td:first-child { width: 45%; }
 td.k-warn { color: var(--warn); } td.k-bad { color: var(--bad); } td.k-ok { color: var(--good); }
+/* (v0.4) the look at an add-on before it goes in */
+table.look { font-size: 13px; margin: 6px 0 10px; } table.look th { width: 30%; font-size: 12px; } table.look td { overflow-wrap: anywhere; } table.look input { width: 100%; }
+ul.look-notes { margin: 0 0 10px; padding-left: 20px; color: var(--warn); font-size: 13px; } ul.look-notes li { margin: 3px 0; }
 .prov-group { margin: 8px 0; } .prov-group summary { cursor: pointer; color: var(--dim); font-size: 13px; margin-bottom: 6px; }
 .prov-row { display: flex; gap: 10px; align-items: center; margin: 6px 0; }
 label.check.inline { margin: 0; }

@@ -213,9 +213,84 @@ function pickAddons(a) {
 }
 
 // ── Add-ons ──────────────────────────────────────────────────────
+// (v0.4) a look before one goes in: what it says it is, where it comes from, what addresses its code names, and
+// anything worth knowing (it runs code it downloads, it puts other scripts in the page, its @match skips the game)
+async function lookAtLink(input) {
+  const r = await act(bcc.ask("addon-look", input.value.trim()));
+  if (r) { input.value = ""; lookModal(r); }
+}
+function lookModal(r) {
+  const name = h("input", { type: "text", value: r.name, maxlength: "80", "aria-label": "Its name here" });
+  const row = (k, v) => v ? h("tr", null, h("th", null, k), h("td", null, v)) : null;
+  const from = r.from === "file" ? "the file " + r.path : r.from === "paste" ? "pasted code" : r.url;
+  const how = r.known ? (r.known.locked ? "As the client's list has it: only the copy that was checked loads, and a changed file waits for a client update." : "As the client's list has it.")
+    : r.from === "file" ? "Read fresh from the file each time a window opens, so you can edit it and just reload."
+    : r.from === "paste" ? (r.updates ? "Kept as it is, and updated from the address in its own header." : "Kept as it is. It doesn't update itself: paste the new one when there is one.")
+    : r.kind === "script" ? "It has no userscript header, so it goes in as a plain script and loads fresh from " + hostOf(r.url) + " every time (always its newest)."
+    : "A copy is kept here, and checked for updates" + (r.updates ? "." : " at this address.");
+  const notes = [].concat(
+    !r.forGame ? ["Its @match doesn't take the game's sites, so it won't run in the game."] : [],
+    r.module ? ["It's a module script, and goes in as one."] : [],
+    (r.flags || []).map((f) => f.text));
+  modal(h("h1", null, r.dup ? "Already in, as " + r.dup.name : "Add " + r.name + "?"),
+    r.note ? h("p", { class: "small muted" }, r.note) : null,
+    r.known && !r.dup ? h("p", { class: "small" }, "That's " + r.known.name + " from the client's own list, so it goes in the list's way" + (r.known.locked ? ": locked to the copy that was checked." : ".")) : null,
+    h("table", { class: "look" },
+      r.dup ? null : row("Its name here", name),
+      row("Version", r.version || (r.header ? "not given" : null)),
+      row("By", r.author),
+      row("It says", r.description),
+      row("From", from),
+      row("Size", r.sizeKB + " KB"),
+      row("How it's kept", how),
+      row("Addresses in its code", r.hosts && r.hosts.length ? r.hosts.join(", ") + (r.moreHosts ? " and " + r.moreHosts + " more" : "") : "none"),
+      row("Asks to talk to", r.connect && r.connect.length ? r.connect.join(", ") : null),
+      row("Pulls in", r.require && r.require.length ? r.require.join(", ") : null)),
+    notes.length ? h("ul", { class: "look-notes" }, notes.map((n) => h("li", null, n))) : null,
+    h("p", { class: "small muted" }, "An add-on can do anything in the game that you can. Only add ones you trust."),
+    h("div", { class: "row" }, h("span", { class: "grow" }),
+      h("button", { class: "btn", onclick: closeModal }, r.dup ? "Close" : "Cancel"),
+      r.dup ? null : h("button", { class: "btn main", onclick: async () => {
+        const a = await act(bcc.ask("addon-add", r.token, { name: name.value }), (x) => x.name + " is in. Tick the accounts that should use it.");
+        if (a) closeModal();
+      } }, "Add it")));
+}
+function pasteModal() {
+  const ta = h("textarea", { rows: "14", spellcheck: "false", "aria-label": "The script's code", placeholder: "Paste the script here: a whole userscript (// ==UserScript== …) or plain JavaScript.", style: "width:100%;font-family:monospace;font-size:12px" });
+  modal(h("h1", null, "Paste code"),
+    h("p", { class: "small muted" }, "For a script somebody sent you as text. It's kept as it is, and you see what it is before it goes in."),
+    ta,
+    h("div", { class: "row" }, h("span", { class: "grow" }), h("button", { class: "btn", onclick: closeModal }, "Cancel"),
+      h("button", { class: "btn main", onclick: async () => { const r = await act(bcc.ask("addon-look-code", ta.value)); if (r) lookModal(r); } }, "Look at it")));
+  setTimeout(() => ta.focus(), 0);
+}
+// (v0.4) a .js file or a link dropped anywhere on the window: a look at it, on the Add-ons tab. (Text dropped in a
+// box still goes in the box.)
+document.addEventListener("dragover", (e) => { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = "copy"; });
+document.addEventListener("drop", async (e) => {
+  const dt = e.dataTransfer; if (!dt) return;
+  const files = [...(dt.files || [])];
+  if (!files.length && e.target && e.target.closest && e.target.closest("input, textarea")) return;
+  e.preventDefault();
+  if (files.length) {
+    const f = files.find((x) => /\.m?js$/i.test(x.name));
+    if (!f) { toast("Only .js files go in as add-ons."); return; }
+    const p = bcc.pathOf(f);
+    if (!p) { toast("The client couldn't tell where that file is: use From a file… instead."); return; }
+    if (tab !== "addons") show("addons");
+    const r = await act(bcc.ask("addon-look-file", p)); if (r) lookModal(r);
+    return;
+  }
+  const text = (dt.getData("text/uri-list") || "").split(/\r?\n/).find((l) => l && !l.startsWith("#")) || dt.getData("text/plain") || "";
+  if (!text.trim()) return;
+  if (tab !== "addons") show("addons");
+  const r = await act(bcc.ask("addon-look", text.trim())); if (r) lookModal(r);
+});
+
 function drawAddons() {
   const fusamOn = S.accounts.filter((a) => a.addons.includes("fusam"));
-  const url = h("input", { type: "url", placeholder: "https://… a .user.js, or an add-on's own script", id: "addon-url" });
+  const url = h("input", { type: "text", placeholder: "https://… a script, a GitHub page for one, or a bookmarklet (javascript:…)", id: "addon-url", spellcheck: "false",
+    onkeydown: (e) => { if (e.key === "Enter") lookAtLink(url); } });
   const out = [h("h1", null, "Add-ons"),
     h("p", { class: "lead" }, "No Tampermonkey needed: userscripts run here with everything they expect (their own storage, menu commands, web requests). Pick which account uses which on the Accounts tab, or right here.")];
   out.push(h("div", { class: "row" }, h("h2", { class: "grow" }, "Yours"),
@@ -223,22 +298,25 @@ function drawAddons() {
   if (!S.addons.length) out.push(h("p", { class: "muted" }, "None yet. Pick from the list below, or add one by its address or from a file."));
   else out.push(h("table", null, h("tr", null, h("th", null, "Add-on"), h("th", null, "Version"), h("th", null, "Used by"), h("th", null, "")),
     S.addons.map((x) => h("tr", null,
-      h("td", null, x.name, h("div", { class: "sub" }, x.source === "file" ? "File: " + x.path + " (read fresh every time a window opens)" : x.kind === "script" ? "Loads from " + hostOf(x.url) + " each time (always its newest)" : "Kept copy from " + hostOf(x.url)),
+      h("td", null, x.name, h("div", { class: "sub" }, x.source === "file" ? "File: " + x.path + " (read fresh every time a window opens)" : x.source === "paste" ? (x.updateURL ? "Pasted; updates from " + hostOf(x.updateURL) : "Pasted, kept as it is") : x.kind === "script" ? (x.integrity ? "Loads from " + hostOf(x.url) + ", only the copy that was checked (a changed file waits for a client update)" : "Loads from " + hostOf(x.url) + " each time (always its newest)") : "Kept copy from " + hostOf(x.url)),
+        x.gone ? h("div", { class: "sub warn" }, "Not loaded: " + x.gone + " Remove it whenever you like.") : null,
         x.hosts && x.hosts.length ? h("div", { class: "sub" }, "Has talked to: " + x.hosts.join(", ")) : null,
         x.id === "fusam" ? h("div", { class: "sub" }, "Pick your add-ons with its Addon Manager button: on the game's sign-in screen, and on the main Preferences page.") : null,
         x.fusamId && fusamOn.some((a) => a.addons.includes(x.id)) ? h("div", { class: "sub" }, "FUSAM is on for " + fusamOn.filter((a) => a.addons.includes(x.id)).map((a) => a.label).join(", ") + " too: if you switch " + x.fusamId + " on in FUSAM, FUSAM's copy loads and this one stays off.") : null),
-      h("td", null, x.version || h("span", { class: "muted" }, x.kind === "script" ? "newest" : "?"), x.updated ? h("div", { class: "sub" }, "updated " + ago(x.updated)) : null),
+      h("td", null, x.version || h("span", { class: "muted" }, x.kind === "script" ? (x.integrity ? "checked copy" : "newest") : "?"), x.updated ? h("div", { class: "sub" }, "updated " + ago(x.updated)) : null),
       h("td", null, S.accounts.length ? S.accounts.map((a) => h("label", { class: "check small", style: "margin:2px 0" },
         h("input", { type: "checkbox", checked: a.addons.includes(x.id), onchange: (e) => act(bcc.ask("addon-for", x.id, a.id, e.target.checked), a.live.open ? "Saved. Reload " + a.label + " to use it." : null) }), h("span", null, a.label))) : h("span", { class: "muted" }, "no accounts")),
       h("td", null, h("div", { class: "row" },
-        x.kind === "userscript" && x.source !== "file" ? h("button", { class: "btn sm", onclick: () => act(bcc.ask("addon-update", x.id), (r) => r && r[0] && r[0].to ? "Updated to " + r[0].to + "." : r && r[0] && r[0].error ? r[0].error : "Up to date.") }, "Update") : null,
+        x.kind === "userscript" && x.source !== "file" && (x.source !== "paste" || x.updateURL) ? h("button", { class: "btn sm", onclick: () => act(bcc.ask("addon-update", x.id), (r) => r && r[0] && r[0].to ? "Updated to " + r[0].to + "." : r && r[0] && r[0].error ? r[0].error : "Up to date.") }, "Update") : null,
         x.home ? h("button", { class: "btn sm", onclick: () => bcc.ask("open-external", x.home) }, "Home page") : null,
         h("button", { class: "btn sm bad", onclick: () => modal(h("h1", null, "Take out " + x.name + "?"), h("p", null, "It comes off every account. Its saved settings stay, in case you put it back."),
           h("div", { class: "row" }, h("span", { class: "grow" }), h("button", { class: "btn", onclick: closeModal }, "Keep it"), h("button", { class: "btn main", onclick: async () => { await act(bcc.ask("addon-remove", x.id), "Taken out."); closeModal(); } }, "Take it out"))) }, "Remove")))))));
-  out.push(h("h2", null, "Add one by its address, or from a file"),
+  out.push(h("h2", null, "Add one of your own"),
     h("div", { class: "row" }, h("div", { class: "grow" }, url),
-      h("button", { class: "btn main", onclick: async () => { const r = await act(bcc.ask("addon-url", url.value.trim()), (a) => a.name + " is in. Tick the accounts that should use it."); if (r) url.value = ""; } }, "Add"),
-      h("button", { class: "btn", onclick: () => act(bcc.ask("addon-file"), (a) => a ? a.name + " is in. The file is read fresh every time a window opens, so you can edit it and just reload." : "") }, "From a file…")),
+      h("button", { class: "btn main", onclick: () => lookAtLink(url) }, "Look at it"),
+      h("button", { class: "btn", onclick: async () => { const r = await act(bcc.ask("addon-look-file")); if (r) lookModal(r); } }, "From a file…"),
+      h("button", { class: "btn", onclick: pasteModal }, "Paste code…")),
+    h("p", { class: "muted small" }, "The box takes a link to a script, a GitHub or GitLab page for one, or a bookmarklet (javascript:…). Or drop a .js file or a link anywhere on this window. Either way you see what it is before it goes in."),
     h("p", { class: "muted small" }, "Only add things you trust: an add-on can do anything in the game that you can."));
   const groups = new Map();
   for (const c of S.catalog) { const g = groups.get(c.group) || []; g.push(c); groups.set(c.group, g); }

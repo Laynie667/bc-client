@@ -54,8 +54,20 @@ all open.
 at the end of the tabs, or a quick-bar button). The client runs the farm's own studio from its folder, on this
 computer only, or uses the one you already started from its .bat.
 
-**Add-ons without Tampermonkey.** Put add-ons in from the built-in list (FUSAM, BCX, LSCG, MBS, ECHS, Littlish Club,
-ULTRAbc, Themed, Responsive, TTS, MoonCEBC, NFT and the farm's own), by address, or from a file on your computer.
+**Add-ons without Tampermonkey.** Put add-ons in from the built-in list (FUSAM, BCX, BC+, LSCG, MBS, ECHS, ULTRAbc,
+Themed, Responsive, TTS, MoonCEBC, NFT and the farm's own), or one of your own:
+- **A link:** a script's address, a GitHub or GitLab page for one (its raw file is used), or a bookmarklet
+  (`javascript:…`, the kind many BC add-ons install by: the script it loads is read out of it).
+- **A file** on your computer: pick it with **From a file…**, or drop it anywhere on the window. A link dropped on the
+  window works too.
+- **Pasted code:** a script somebody sent you as text, with **Paste code…**. It's kept as it is, and updates only if its
+  own header says from where.
+- Whichever way, you see what it is before it goes in: its name, version and author, where it comes from, the
+  addresses its code names, and anything worth knowing (it runs code it downloads, it puts other scripts in the page,
+  it isn't meant for the game's site). Nothing is saved or run till you press **Add it**.
+- BC+ (FUSAM dropped it on Dec 16, 2026) is on the list, locked to the copy that was checked: a changed file doesn't
+  load till a client update. Littlish Club's author took its files down, so it's off the list; one put in before
+  stays listed, not loaded, so you can take it out.
 - Userscripts get everything they expect: `GM_getValue`/`GM_setValue` (kept per account, and per add-on), menu
   commands (in the tab's menu and the quick bar), `GM_xmlhttpRequest` (only for add-ons that ask for it), `GM_addStyle`,
   `GM_info` and the rest.
@@ -114,10 +126,10 @@ page that says which file is for which computer.
 
 None of the builds is signed by a paid developer certificate, so each system asks once whether you trust it.
 
-**Windows:** `BC-Client-Setup-0.3.0.exe` to install, or `BC-Client-0.3.0-portable.exe` to run as it is. Windows shows
+**Windows:** `BC-Client-Setup-….exe` to install, or `BC-Client-…-portable.exe` to run as it is. Windows shows
 "Windows protected your PC" the first time: click **More info**, then **Run anyway**.
 
-**Mac:** `arm64` is for Apple's own chips (M1 and later), `x64` for an Intel Mac. `BC-Client-0.3.0-mac-arm64.pkg` is a
+**Mac:** `arm64` is for Apple's own chips (M1 and later), `x64` for an Intel Mac. `BC-Client-…-mac-arm64.pkg` is a
 setup wizard that puts BC Client in Applications; the `.dmg` is the usual Mac way (open it, drag BC Client into
 Applications). The first time, macOS says it can't check it: open **System Settings → Privacy & Security**, scroll down
 and click **Open Anyway** (on older macOS, right-click it and choose **Open**). After each update, macOS also asks once for
@@ -125,10 +137,10 @@ your Mac's password so BC Client can read what it kept in the keychain (its save
 **Always Allow**. (A paid Apple developer certificate would stop both questions; without one, each new version looks like
 a different app to macOS.)
 
-**Linux:** `BC-Client-0.3.0-linux-amd64.deb` for Ubuntu, Debian, Mint and the like (double-click it, or
-`sudo apt install ./BC-Client-….deb`), `BC-Client-0.3.0-linux-x86_64.rpm` for Fedora and openSUSE
+**Linux:** `BC-Client-…-linux-amd64.deb` for Ubuntu, Debian, Mint and the like (double-click it, or
+`sudo apt install ./BC-Client-….deb`), `BC-Client-…-linux-x86_64.rpm` for Fedora and openSUSE
 (`sudo dnf install ./BC-Client-….rpm`). Both put BC Client in your menu and uninstall like anything else.
-`BC-Client-0.3.0-linux-x86_64.AppImage` runs without installing (make it executable and run it), but on Ubuntu 24 and
+`BC-Client-…-linux-x86_64.AppImage` runs without installing (make it executable and run it), but on Ubuntu 24 and
 newer it can't start its sandbox: use the `.deb` there, which brings the profile it needs.
 
 How the builds happen (`.github/workflows/build.yml`): a push to `main` whose `package.json` version has no release yet
@@ -177,7 +189,8 @@ npm start
 | `src/main/tools.js` | the studio: runs the farm's studio server, its pages as tabs |
 | `src/main/fitstore.js` | the drawn body's fits, kept once for every account |
 | `src/main/accounts.js` | accounts and their encrypted passwords |
-| `src/main/addons.js` | the add-on manager: list/address/file, kept copies, updates, per-account storage, each add-on's key |
+| `src/main/addons.js` | the add-on manager: list/address/file/pasted, a look before one goes in, kept copies, updates, per-account storage, each add-on's key |
+| `src/main/addsource.js` | what was pasted or dropped: bookmarklets, GitHub/GitLab pages to raw files, a web page told from a script, the look at the code |
 | `src/main/userscript.js` | reads userscript headers and `@match`, and wraps a userscript with its GM_ functions |
 | `src/main/compat.js` | the update check: reads the game's functions, compares versions, ranks the add-ons |
 | `src/main/logbook.js` | console errors, crashes and events per account, and which add-on each error came from |

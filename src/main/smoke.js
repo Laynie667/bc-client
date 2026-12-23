@@ -54,6 +54,30 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     const view = w.view.getBounds(), [cw, ch] = home().getContentSize();
     ok(view.y >= 60 && view.y <= 90 && view.width === cw && Math.abs(view.y + view.height - ch) <= 2, "the game sits under the strip and the quick bar, filling the rest of the window", { view, content: [cw, ch] });
 
+    // 3b. (v0.4) an add-on of your own from the home window: pasted code and a dropped link, each looked at first
+    {
+      const hw = home().webContents, hx = (code) => hw.executeJavaScript(code);
+      const modalText = "(() => { const t = document.querySelector('#modal-box h1'); return t && /^Add /.test(t.textContent) && !document.querySelector('#modal').hidden ? document.querySelector('#modal-box').textContent : null; })()";
+      ok(await waitFor(() => hx("typeof bcc === 'object' && typeof bcc.pathOf === 'function' && typeof S === 'object' && !!S"), 15000), "the home window can ask where a dropped file is");
+      await hx("show('addons'); 0");
+      ok(await waitFor(() => hx("!!document.querySelector('#tab-addons.on') && ['Look at it', 'From a file…', 'Paste code…'].every((t) => [...document.querySelectorAll('#tab-addons button')].some((b) => b.textContent === t))"), 10000), "the Add-ons tab has Look at it, From a file… and Paste code…");
+      await hx("[...document.querySelectorAll('#tab-addons button')].find((b) => b.textContent === 'Paste code…').click(); 0");
+      await hx("document.querySelector('#modal-box textarea').value = '// ==UserScript==\\n// @name Smoke Paste\\n// @version 0.0.1\\n// ==/UserScript==\\nwindow.__smokePaste = 1;'; [...document.querySelectorAll('#modal-box button')].find((b) => b.textContent === 'Look at it').click(); 0");
+      const look = await waitFor(() => hx(modalText), 10000);
+      ok(look && /Add Smoke Paste\?/.test(look) && /pasted code/.test(look) && /Kept as it is/.test(look), "pasted code: a look at it before it goes in", look && look.slice(0, 160));
+      await hx("[...document.querySelectorAll('#modal-box button')].find((b) => b.textContent === 'Add it').click(); 0");
+      const pasted = await waitFor(() => addons.all().find((x) => x.name === "Smoke Paste") || null, 10000);
+      ok(pasted && pasted.source === "paste" && await waitFor(() => hx("document.querySelector('#modal').hidden"), 5000), "Add it: in, and the look closes");
+      // a link dropped on the window: a GitHub page for the file, so its raw file is fetched
+      await hx(`(() => { const dt = new DataTransfer(); dt.setData("text/uri-list", "https://github.com/Laynie667/BnBfarms/blob/main/dist/farmhand-dispensary.user.js"); document.querySelector("#tab-addons").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true })); return 0; })()`);
+      const dropped = await waitFor(() => hx(modalText), 30000);
+      ok(dropped && /GitHub's page for the file/.test(dropped) && /raw\.githubusercontent\.com/.test(dropped) && /Dispensary/.test(dropped), "a link dropped on the window: a look at it (a GitHub page, so its raw file)", dropped && dropped.slice(0, 160));
+      await hx("[...document.querySelectorAll('#modal-box button')].find((b) => b.textContent === 'Cancel').click(); 0");
+      ok(!addons.all().some((x) => /Dispensary/.test(x.name)), "Cancel: nothing put in");
+      if (pasted) addons.remove(pasted.id);
+      await hx("show('accounts'); 0");
+    }
+
     // 4. the add-on and its GM_ functions
     const smoke = await waitFor(() => exec("window.__smoke && (window.__smoke.xhrStatus || window.__smoke.xhrError) ? window.__smoke : null"), 30000);
     ok(smoke && smoke.ran, "the userscript ran");

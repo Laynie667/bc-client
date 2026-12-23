@@ -171,6 +171,88 @@ const ftext = R.build({ client: { version: "0.1.1" }, system: { electron: "45", 
 ok(/Through FUSAM: WCE, BCX \(error\)/.test(ftext), "a bug report lists what FUSAM loaded");
 fs.rmSync(tmp2, { recursive: true, force: true });
 
+// ── (v0.4) new add-ons: links, GitHub pages, bookmarklets, files, pasted code, and a look first ──
+const SRC = require("../src/main/addsource.js");
+ok(SRC.rawUrl("https://github.com/o/r/blob/main/dist/x.user.js").url === "https://raw.githubusercontent.com/o/r/main/dist/x.user.js" && /GitHub/.test(SRC.rawUrl("https://github.com/o/r/blob/main/x.js").note), "a GitHub page for the file: its raw file");
+ok(SRC.rawUrl("https://github.com/o/r/raw/main/x.user.js?x=1").url === "https://raw.githubusercontent.com/o/r/main/x.user.js", "...and GitHub's raw link too");
+ok(SRC.rawUrl("https://gitlab.com/g/p/-/blob/master/a.js").url === "https://gitlab.com/g/p/-/raw/master/a.js" && SRC.rawUrl("https://gitgud.io/cia/cia-bc/-/blob/master/c.js").url === "https://gitgud.io/cia/cia-bc/-/raw/master/c.js", "GitLab and gitgud pages: their raw files");
+ok(SRC.rawUrl("https://a.example/x.js").url === "https://a.example/x.js" && !SRC.rawUrl("https://a.example/x.js").note, "any other address as it is");
+const bm1 = SRC.fromBookmarklet("javascript:(()=>{const s=document.createElement('script');s.src='https://seles84.github.io/bc-plus/bcplus.js?_='+Date.now();s.crossOrigin='anonymous';document.head.appendChild(s);})()");
+ok(bm1.url === "https://seles84.github.io/bc-plus/bcplus.js" && /bookmarklet/.test(bm1.note) && !bm1.module, "a bookmarklet: the script it loads, without its time stamp", bm1);
+ok(SRC.fromBookmarklet('javascript:(function(){fetch("https://jomshir98.github.io/bondage-club-extended/bcx.js").then(r=>r.text()).then(r=>eval(r))})()').url === "https://jomshir98.github.io/bondage-club-extended/bcx.js", "...the fetch-and-run kind too");
+ok(SRC.fromBookmarklet("javascript:" + encodeURIComponent('(function(){var s=document.createElement("script");s.type="module";s.src="https://a.example/m.js";document.head.appendChild(s)})()')).url === "https://a.example/m.js", "...written the way a browser saves it (percent-encoded)");
+ok(SRC.fromBookmarklet('javascript:(function(){var s=document.createElement("script");s.type="module";s.src="https://a.example/m.js";document.head.appendChild(s)})()').module, "...and a module one is loaded as a module");
+ok(!!SRC.fromBookmarklet("javascript:alert(1)").error, "a bookmarklet with no script address: said so");
+ok(/https:\/\//.test(SRC.readInput("http://a.example/x.js").error) && /Paste code/.test(SRC.readInput("// ==UserScript==\n// @name X\n// ==/UserScript==\nfoo();").error) && !!SRC.readInput("").error && !!SRC.readInput("hello").error, "the link box: only https, code goes to Paste code, nothing else");
+ok(SRC.isHtml("<!DOCTYPE html><html>") && SRC.isHtml("  <html lang=en>") && !SRC.isHtml("// <html> in a comment\nfoo()"), "a web page is told from a script");
+const lk = SRC.lookAt('fetch("https://api.zoithing.dev/x"); const n = "http://www.w3.org/2000/svg"; eval(a); document.createElement("script")', { require: ["https://cdn.example.net/a.js"] });
+ok(lk.hosts.join() === "api.zoithing.dev" && lk.flags.map((f) => f.kind).join() === "runs,scripts,require" && lk.sizeKB === 1, "the look: the addresses its code names (not the stock ones), what it runs, what it puts in, what it pulls in", lk);
+
+const US2 = "// ==UserScript==\n// @name Zoi's Thing\n// @version 1.2.3\n// @author Zoi\n// @description Does a thing\n// @match *://*.bondageprojects.elementfx.com/*\n// @connect api.zoithing.dev\n// @grant GM_xmlhttpRequest\n// ==/UserScript==\nfetch('https://api.zoithing.dev/z'); eval('1');\n";
+const web = { "https://raw.githubusercontent.com/o/r/main/thing.user.js": US2, "https://a.example/plain.js": "console.log('plain');", "https://a.example/page": "<!doctype html><html><body>hi</body></html>",
+  "https://a.example/elsewhere.user.js": "// ==UserScript==\n// @name Elsewhere\n// @match https://example.com/*\n// ==/UserScript==\n1;",
+  "https://a.example/upd.user.js": "// ==UserScript==\n// @name Pasted Upd\n// @version 2.0.0\n// @updateURL https://a.example/upd.user.js\n// ==/UserScript==\n2;" };
+const fetched = [];
+const tmp3a = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-"));
+const am3 = createAddons(tmp3a, { fetchText: async (u) => { fetched.push(u); if (!(u in web)) throw new Error("404"); return web[u]; }, catalog });
+const l1 = await am3.inspect({ text: "https://github.com/o/r/blob/main/thing.user.js" });
+ok(fetched[0] === "https://raw.githubusercontent.com/o/r/main/thing.user.js" && /GitHub/.test(l1.note), "a look at a GitHub page: the raw file is fetched");
+ok(l1.name === "Zoi's Thing" && l1.version === "1.2.3" && l1.author === "Zoi" && l1.description === "Does a thing" && l1.kind === "userscript" && l1.forGame && l1.updates, "...its name, version, author and what it says", l1);
+ok(l1.connect.join() === "api.zoithing.dev" && l1.hosts.join() === "api.zoithing.dev" && l1.flags.some((f) => f.kind === "runs") && typeof l1.token === "string" && l1.token.length === 24, "...who it talks to, and that it runs code it builds");
+ok(am3.all().length === 0, "a look puts nothing in");
+const in1 = await am3.confirm(l1.token, { name: "My Thing" });
+ok(in1.name === "My Thing" && in1.source === "url" && in1.url === "https://raw.githubusercontent.com/o/r/main/thing.user.js" && am3.code(in1.id) === US2 && am3.all().length === 1, "Add it: in, under the name given, with its code kept");
+let threw = ""; try { await am3.confirm(l1.token); } catch (e) { threw = e.message; }
+ok(/ran out/.test(threw) && am3.all().length === 1, "...a look can only be added once");
+ok((await am3.inspect({ text: "https://raw.githubusercontent.com/o/r/main/thing.user.js" })).dup.id === in1.id, "looking at it again: it's already in");
+const l2 = await am3.inspect({ text: "javascript:(()=>{const s=document.createElement('script');s.src='https://a.example/plain.js?v='+Date.now();document.head.appendChild(s)})()" });
+ok(l2.kind === "script" && l2.url === "https://a.example/plain.js" && /bookmarklet/.test(l2.note) && !l2.header, "a bookmarklet: the plain script it loads", l2);
+const in2 = await am3.confirm(l2.token);
+ok(in2.kind === "script" && in2.fresh && /a\.example\/plain\.js\?_=/.test(am3.forPage([in2.id], game, "0.4.0").entries[0].code), "...in as a plain script, loaded fresh each time");
+threw = ""; try { await am3.inspect({ text: "https://a.example/page" }); } catch (e) { threw = e.message; }
+ok(/web page, not a script/.test(threw), "an address that gives a web page: said so, nothing in");
+ok((await am3.inspect({ text: "https://a.example/elsewhere.user.js" })).forGame === false, "a userscript whose @match skips the game: the look says so");
+const code = "window.__pasted = (window.__pasted || 0) + 1;";
+const l3 = await am3.inspect({ code });
+ok(l3.from === "paste" && l3.name === "Pasted script" && l3.kind === "userscript" && !l3.updates && !l3.dup, "pasted code: a look at it first");
+const in3 = await am3.confirm(l3.token, { name: "  Sera's fix  " });
+ok(in3.source === "paste" && in3.name === "Sera's fix" && am3.code(in3.id) === code, "...kept as it is, under its name");
+const fp3 = am3.forPage([in3.id], game, "0.4.0");
+ok(fp3.entries.length === 1 && fp3.entries[0].code.includes(code) && fp3.tokens[in3.id], "...and put in the game's page like any userscript");
+ok((await am3.inspect({ code })).dup.id === in3.id, "...the same code again: already in");
+ok((await am3.checkUpdates()).every((x) => x.id !== in3.id), "...and a pasted script with no address never looks for updates");
+const in4 = await am3.confirm((await am3.inspect({ code: web["https://a.example/upd.user.js"].replace("2.0.0", "1.0.0") })).token);
+const up4 = await am3.checkUpdates({ only: in4.id });
+ok(up4[0] && up4[0].to === "2.0.0" && am3.get(in4.id).version === "2.0.0", "a pasted userscript with its own @updateURL updates from it", up4);
+threw = ""; try { await am3.inspect({ code: "  " }); } catch (e) { threw = e.message; }
+ok(/paste some code/.test(threw), "nothing pasted: said so");
+const f5 = path.join(tmp3a, "dropped.user.js"); fs.writeFileSync(f5, farm);
+const l5 = await am3.inspect({ file: f5 });
+ok(l5.from === "file" && l5.path === f5 && l5.name === "BC Client smoke test", "a file (picked or dropped): a look first");
+ok((await am3.confirm(l5.token)).source === "file", "...then in, read fresh each time");
+fs.writeFileSync(path.join(tmp3a, "notes.txt"), "x");
+threw = ""; try { await am3.inspect({ file: path.join(tmp3a, "notes.txt") }); } catch (e) { threw = e.message; }
+ok(/only \.js/.test(threw), "a file that isn't .js: not taken");
+ok((await am3.installUrl("https://github.com/o/r/blob/main/thing.user.js")).id === in1.id, "the old straight-in way takes GitHub pages too (and knows it's in)");
+// the list: BC+ with its fingerprint, Littlish Club gone
+ok(am3.catalog().some((c) => c.id === "bcplus") && !am3.catalog().some((c) => c.id === "lc"), "the list offers BC+, not Littlish Club");
+web["https://seles84.github.io/bc-plus/bcplus.js"] = "window.BCPlus = {};";
+const lb = await am3.inspect({ text: "javascript:(()=>{const s=document.createElement('script');s.src='https://seles84.github.io/bc-plus/bcplus.js?_='+Date.now();document.head.appendChild(s);})()" });
+ok(lb.known && lb.known.id === "bcplus" && lb.known.locked && lb.name === "BC+ (Bondage Club Plus)", "BC+'s own bookmarklet: known as BC+ from the list, locked", lb.known);
+const inb = await am3.confirm(lb.token);
+ok(inb.id === "bcplus" && inb.source === "catalog" && /s.integrity/.test(am3.forPage(["bcplus"], game, "0.4.0").entries[0].code), "...and it goes in the list's way, fingerprint and all");
+ok((await am3.inspect({ text: "https://seles84.github.io/bc-plus/bcplus.js" })).dup.id === "bcplus", "...looked at again: already in");
+threw = ""; try { await am3.installKnown("lc"); } catch (e) { threw = e.message; }
+ok(/took its files down/.test(threw), "...Littlish Club can't be put in");
+const bcp = am3.forPage(["bcplus"], game, "0.4.0").entries[0].code;
+ok(/s\.integrity = "sha384-6yKDvsu1SIzUoS4lsIXxltB2tnw1HfxqaPXdfX0NQHXSmzHYDNjSxmIB6BnJpEUZ"/.test(bcp) && /seles84\.github\.io\/bc-plus\/bcplus\.js"/.test(bcp), "BC+ goes in with its fingerprint: only the copy checked loads");
+const tmp4 = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-"));
+fs.writeFileSync(path.join(tmp4, "addons.json"), JSON.stringify([{ id: "lc", name: "Littlish Club", kind: "script", source: "catalog", url: "https://furryzoi.github.io/Littlish-Club/bundle.js" }]));
+const am4 = createAddons(tmp4, { fetchText: async () => { throw new Error("offline"); }, catalog });
+const lcp = am4.forPage(["lc"], game, "0.4.0");
+ok(lcp.entries.length === 0 && /took its files down/.test(lcp.skipped[0].why) && am4.catalog().some((c) => c.id === "lc" && c.installed), "a Littlish Club put in before: not loaded, and still listed so it can be taken out");
+fs.rmSync(tmp3a, { recursive: true, force: true }); fs.rmSync(tmp4, { recursive: true, force: true });
+
 // ── the quick bar ────────────────────────────────────────────────
 const Q = require("../src/main/quick.js");
 ok(Q.hotkey("Ctrl+B") === "Ctrl+B" && Q.hotkey("Alt+Shift+1") === "Alt+Shift+1" && Q.hotkey("F8") === "F8", "hotkeys: Ctrl or Alt with a key, or an F key alone");

@@ -558,6 +558,18 @@ app.whenReady().then(async () => {
     if (r.canceled || !r.filePaths[0]) return null;
     const a = addons.installFile(r.filePaths[0]); changed(); return a;
   });
+  // (v0.4) a look first, then in: a link or a bookmarklet, a file (picked, or dropped on the window), or pasted code
+  L("addon-look", (text) => addons.inspect({ text: String(text || "") }));
+  L("addon-look-file", async (p) => {
+    if (!p) {
+      const r = await dialog.showOpenDialog(home, { title: "Add an add-on from a file", properties: ["openFile"], filters: [{ name: "Userscripts", extensions: ["js", "mjs"] }] });
+      if (r.canceled || !r.filePaths[0]) return null;
+      p = r.filePaths[0];
+    }
+    return addons.inspect({ file: String(p) });
+  });
+  L("addon-look-code", (code) => addons.inspect({ code: String(code == null ? "" : code) }));
+  L("addon-add", async (token, opts) => { const a = await addons.confirm(token, opts); changed(); return a; });
   L("addon-remove", (id) => { const ok = addons.remove(id); for (const a of accounts.all()) if (a.addons.includes(id)) accounts.update(a.id, { addons: a.addons.filter((x) => x !== id) }); changed(); return ok; });
   L("addon-update", async (id) => { const r = await addons.checkUpdates({ only: id || undefined }); for (const x of r) if (x.to) logbook.event("", "addon", `${x.name} updated: ${x.from || "?"} to ${x.to}.`); changed(); return r; });
   L("addon-for", (addonId, acctId, on) => {

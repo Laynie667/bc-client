@@ -6,7 +6,7 @@ function parseHeader(code) {
   const text = String(code || "");
   const m = /\/\/\s*==UserScript==([\s\S]*?)\/\/\s*==\/UserScript==/.exec(text);
   if (!m) return null;
-  const meta = { name: "", namespace: "", version: "", description: "", author: "", match: [], include: [], exclude: [], require: [], grant: [], runAt: "document-idle", noframes: false, downloadURL: "", updateURL: "" };
+  const meta = { name: "", namespace: "", version: "", description: "", author: "", match: [], include: [], exclude: [], require: [], connect: [], grant: [], runAt: "document-idle", noframes: false, downloadURL: "", updateURL: "" };
   for (const line of m[1].split(/\r?\n/)) {
     const l = /^\s*\/\/\s*@([\w:-]+)(?:\s+(.*?))?\s*$/.exec(line);
     if (!l) continue;
@@ -21,6 +21,7 @@ function parseHeader(code) {
       case "include": meta.include.push(val); break;
       case "exclude": case "exclude-match": meta.exclude.push(val); break;
       case "require": meta.require.push(val); break;
+      case "connect": meta.connect.push(val); break;
       case "grant": meta.grant.push(val); break;
       case "run-at": meta.runAt = val; break;
       case "noframes": meta.noframes = true; break;
@@ -101,7 +102,7 @@ ${code}
 // a plain script (most add-ons' real code): put in the page the way their own loaders do, as a <script> tag; a module
 // (FUSAM, MoonCEBC: code with import/export in it) as a module script, the same as their loaders' import() does
 function scriptTag(addon, url) {
-  return `(function(){ try { const s = document.createElement("script");${addon.module ? ` s.type = "module";` : ""} s.src = ${JSON.stringify(url)}; s.crossOrigin = "anonymous";
+  return `(function(){ try { const s = document.createElement("script");${addon.module ? ` s.type = "module";` : ""} s.src = ${JSON.stringify(url)}; s.crossOrigin = "anonymous";${addon.integrity ? ` s.integrity = ${JSON.stringify(addon.integrity)};` : ""}
   s.dataset.bccAddon = ${JSON.stringify(addon.id)};
   s.onerror = () => { try { window.__bccAgent.addonError(${JSON.stringify(addon.id)}, ${JSON.stringify(addon.name)}, new Error("couldn't load " + s.src)); } catch (e) { /* fine */ } };
   (document.head || document.documentElement).appendChild(s); } catch (e) { console.error("[BC Client] couldn't add ${addon.name.replace(/[^\w &-]/g, "")}", e); } })();`;

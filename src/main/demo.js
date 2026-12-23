@@ -83,6 +83,15 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       fs.writeFileSync(path.join(outDir, "home-" + tab + ".png"), img.toPNG());
       console.log("  picture: home-" + tab + ".png");
     }
+    // (v0.4) the look at an add-on before it goes in: BC+'s own bookmarklet pasted in the link box
+    home().webContents.send("L:tab", "addons", lay.id);
+    await sleep(1000);
+    await home().webContents.executeJavaScript(`(() => { const i = document.querySelector("#addon-url"); i.value = "javascript:(()=>{const s=document.createElement('script');s.src='https://seles84.github.io/bc-plus/bcplus.js?_='+Date.now();s.crossOrigin='anonymous';document.head.appendChild(s);})()"; [...document.querySelectorAll("#tab-addons button")].find((b) => b.textContent === "Look at it").click(); return 0; })()`);
+    for (let i = 0; i < 40; i++) { await sleep(500); if (await home().webContents.executeJavaScript("!document.querySelector('#modal').hidden")) break; }
+    await sleep(600);
+    fs.writeFileSync(path.join(outDir, "home-addon-look.png"), (await home().webContents.capturePage()).toPNG());
+    console.log("  picture: home-addon-look.png");
+    await home().webContents.executeJavaScript("(() => { const b = [...document.querySelectorAll('#modal-box button')].find((x) => x.textContent === 'Cancel'); if (b) b.click(); return 0; })()");
   } catch (e) { console.log("The demo threw: " + (e && e.stack || e)); }
   for (const w of games.all()) { try { games.close(w); } catch (e) { /* fine */ } }
   try { if (tools) { tools.closeTool("tool:map"); tools.stop(); } } catch (e) { /* fine */ }

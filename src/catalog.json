@@ -1,5 +1,5 @@
 {
-  "note": "Add-ons the client knows by name. 'script' loads the add-on's own code from its own site each time the game opens, exactly as its own loader does (so it's always the newest); 'module': it's a JavaScript module, loaded as one (as FUSAM's and MoonCEBC's own loaders do). 'userscript' downloads the userscript, keeps a copy, and checks it for updates. 'fusamId': its name on FUSAM's list: when FUSAM is on for an account and you pick it there, the client leaves its own copy off. npm run check-catalog tries every address.",
+  "note": "Add-ons the client knows by name. 'script' loads the add-on's own code from its own site each time the game opens, exactly as its own loader does (so it's always the newest); 'module': it's a JavaScript module, loaded as one (as FUSAM's and MoonCEBC's own loaders do). 'userscript' downloads the userscript, keeps a copy, and checks it for updates. 'integrity': only that exact file loads (a fingerprint; anything else is refused). 'gone': taken down at its source, so it isn't offered and doesn't load. 'fusamId': its name on FUSAM's list: when FUSAM is on for an account and you pick it there, the client leaves its own copy off. npm run check-catalog tries every address.",
   "addons": [
     { "id": "fusam", "group": "Add-on managers", "name": "FUSAM", "kind": "script", "module": true, "fresh": true,
       "url": "https://sidiousious.gitlab.io/bc-addon-loader/fusam.js",
@@ -9,6 +9,11 @@
       "url": "https://jomshir98.github.io/bondage-club-extended/bcx.js",
       "home": "https://github.com/Jomshir98/bondage-club-extended",
       "about": "Rules, curses, commands and logs: owners and lovers control a lot more." },
+    { "id": "bcplus", "group": "Popular", "name": "BC+ (Bondage Club Plus)", "kind": "script",
+      "url": "https://seles84.github.io/bc-plus/bcplus.js",
+      "integrity": "sha384-6yKDvsu1SIzUoS4lsIXxltB2tnw1HfxqaPXdfX0NQHXSmzHYDNjSxmIB6BnJpEUZ",
+      "home": "https://github.com/Seles84/bc-plus",
+      "about": "Rules, curses, owner controls and contracts. FUSAM dropped it on Dec 16, 2026 without saying why. Only the copy checked here (0.14.0) loads: if its file changes, it waits for a client update." },
     { "id": "lscg", "group": "Popular", "name": "LSCG (Little Sera's Club Games)", "kind": "script", "fusamId": "LSCG",
       "url": "https://littlesera.github.io/LSCG/bundle.js",
       "home": "https://github.com/littlesera/LSCG",
@@ -22,6 +27,7 @@
       "home": "https://github.com/Dwfreegethub/HypnosisAddon",
       "about": "Hypnosis sessions by chat, with depth, triggers and its own safeword." },
     { "id": "lc", "group": "More", "name": "Littlish Club", "kind": "script",
+      "gone": "Its author took its files down in December 2026 (FUSAM dropped it on Dec 15), so there's nothing to load.",
       "url": "https://furryzoi.github.io/Littlish-Club/bundle.js",
       "home": "https://github.com/FurryZoi/Littlish-Club",
       "about": "Caregiver and little play: rules, nursery extras." },
