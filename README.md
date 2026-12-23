@@ -133,8 +133,8 @@ newer it can't start its sandbox: use the `.deb` there, which brings the profile
 
 How the builds happen (`.github/workflows/build.yml`): a push to `main` whose `package.json` version has no release yet
 builds and checks all three; any other push only looks at the version. A check run without a release: **Actions → Build
-→ Run workflow**. (This repo is private, so each full build spends about 2 hours of the account's 2,000 free Actions
-minutes a month: a Mac minute counts ten times. So bump the version only for something worth handing out.) The Linux
+→ Run workflow**. (The repo is public, so GitHub's builds cost nothing. Each new version still means new installers for
+everybody, so bump it only for something worth handing out.) The Linux
 packages can also be made at home under WSL (`npx electron-builder --linux AppImage deb`; the `.rpm` needs `rpm`
 installed).
 
