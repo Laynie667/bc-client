@@ -86,11 +86,13 @@ public class GamePlugin extends Plugin {
                     .putExtra(GameActivity.EXTRA_ACCT, acct)
                     .putExtra(GameActivity.EXTRA_RELOAD, already && call.getBoolean("reload", false))
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT);
+            android.util.Log.i("BCC", "open " + acct + (already ? " (already open)" : ""));
             getActivity().startActivity(i);
             JSObject r = new JSObject();
             r.put("already", already);
             call.resolve(r);
         } catch (Exception e) {
+            android.util.Log.w("BCC", "open failed", e);
             call.reject(String.valueOf(e.getMessage()));
         }
     }

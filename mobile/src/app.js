@@ -24,6 +24,7 @@
   const $ = (s) => D.querySelector(s);
   let toastTimer = 0;
   function toast(text, bad) {
+    if (bad) console.warn("[BC Client] " + text);
     const t = $("#toast");
     t.textContent = String(text);
     t.className = "show" + (bad ? " bad" : "");

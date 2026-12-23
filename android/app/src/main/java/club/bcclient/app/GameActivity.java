@@ -117,7 +117,7 @@ public class GameActivity extends AppCompatActivity {
     @Override protected void onCreate(Bundle saved) {
         super.onCreate(saved);
         acct = getIntent().getStringExtra(EXTRA_ACCT);
-        if (acct == null || !Files.ID.matcher(acct).matches() || !readBoot()) { finishAndRemoveTask(); return; }
+        if (acct == null || !Files.ID.matcher(acct).matches() || !readBoot()) { Log.w(TAG, "a game window with nothing to open: closed"); finishAndRemoveTask(); return; }
         try {
             shim = Files.asset(this, "bcc/shim.js");
             agent = Files.asset(this, "bcc/agent.js");
@@ -157,6 +157,7 @@ public class GameActivity extends AppCompatActivity {
         makeWebView();
         Games.put(this, acct, this, label, account.optBoolean("keepAlive", false));
         updatePip();
+        Log.i(TAG, label + ": opening " + boot.optString("url") + " (profile " + (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ? "own" : "shared") + ", " + (script != null ? "scripts first" : "scripts late") + ")");
         web.loadUrl(boot.optString("url"));
         askNotifications();
     }

@@ -13,6 +13,7 @@ const out = process.argv[2] || "smoke-out";
 fs.mkdirSync(out, { recursive: true });
 const adb = (...a) => execFileSync("adb", a, { encoding: "utf8" }).trim();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const said = [];
 const log = (s) => console.log("[smoke] " + s);
 function shot(name) { try { fs.writeFileSync(path.join(out, name + ".png"), execFileSync("adb", ["exec-out", "screencap", "-p"])); } catch (e) { log("no screenshot: " + e.message); } }
 
@@ -26,8 +27,16 @@ async function connect(page) {
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error("couldn't connect to " + page.url)); });
   let seq = 0; const waiting = new Map();
-  ws.onmessage = (m) => { const d = JSON.parse(m.data); if (d.id && waiting.has(d.id)) { waiting.get(d.id)(d); waiting.delete(d.id); } };
+  const tag = page.url.startsWith("https://localhost") ? "home" : "game";
+  ws.onmessage = (m) => {
+    const d = JSON.parse(m.data);
+    if (d.id && waiting.has(d.id)) { waiting.get(d.id)(d); waiting.delete(d.id); return; }
+    // (what the page says in its console, and its errors: kept for when something goes wrong)
+    if (d.method === "Runtime.consoleAPICalled") said.push(tag + " " + d.params.type + ": " + d.params.args.map((a) => a.value !== undefined ? String(a.value) : a.description || a.type).join(" ").slice(0, 400));
+    if (d.method === "Runtime.exceptionThrown") said.push(tag + " EXCEPTION: " + JSON.stringify(d.params.exceptionDetails).slice(0, 400));
+  };
   const send = (method, params) => new Promise((res) => { const id = ++seq; waiting.set(id, res); ws.send(JSON.stringify({ id, method, params })); });
+  send("Runtime.enable", {});
   return {
     async eval(expr) {
       const r = await send("Runtime.evaluate", { expression: expr, awaitPromise: true, returnByValue: true });
@@ -71,8 +80,13 @@ async function main() {
   shot("2-account");
   await H.eval(`(async () => { document.querySelector("main .card button.main").click(); return true; })()`);
   log("Play pressed");
+  let lastToast = "";
+  const watchToasts = setInterval(() => { H.eval("document.querySelector('#toast').textContent").then((t) => { if (t && t !== lastToast) { lastToast = t; log("home screen says: " + t); } }, () => {}); }, 500);
 
-  const game = await until("the game's page", async () => (await pages()).find((p) => /bondage/.test(p.url) && p.type === "page"), 90000);
+  setTimeout(() => shot("2b-after-play"), 6000);
+  const game = await until("the game's page", async () => (await pages()).find((p) => /bondage/.test(p.url) && p.type === "page"), 90000)
+    .catch(async (e) => { try { log("pages the phone has: " + JSON.stringify((await pages()).map((p) => ({ type: p.type, url: p.url })))); } catch (x) { log("no page list: " + x.message); } throw e; });
+  clearInterval(watchToasts);
   log("game page: " + game.url);
   const P = await connect(game);
   const st = await until("the game's sign-in screen", () => P.eval(`(() => { const s = { screen: String(window.CurrentScreen || ""), ver: String(window.GameVersion || ""), bridge: !!window.__bcc, helper: !!window.__bccAgent, connected: !!window.ServerIsConnected }; return s.screen === "Login" && s.connected ? s : null; })()`), 150000);
@@ -95,4 +109,15 @@ async function main() {
   log("all good");
 }
 
-main().catch((e) => { console.error("[smoke] FAILED: " + (e && e.stack || e)); shot("failed"); process.exit(1); });
+function dumpLogs() {
+  if (said.length) { log("what the pages said:"); for (const l of said.slice(-40)) console.log("    " + l); }
+  try {
+    const lc = execFileSync("adb", ["logcat", "-d", "-v", "time"], { encoding: "utf8", maxBuffer: 64 * 1048576 });
+    fs.writeFileSync(path.join(out, "logcat.txt"), lc);
+    const ours = lc.split("\n").filter((l) => /BCC|AndroidRuntime|FATAL|club\.bcclient|Capacitor|chromium.*Console/i.test(l));
+    log("the phone's log, ours (" + ours.length + " lines, last 60):");
+    for (const l of ours.slice(-60)) console.log("    " + l);
+  } catch (e) { log("no logcat: " + e.message); }
+}
+
+main().then(() => dumpLogs(), (e) => { console.error("[smoke] FAILED: " + (e && e.stack || e)); shot("failed"); dumpLogs(); process.exit(1); });
