@@ -99,9 +99,23 @@ async function main() {
   if (!st.bridge || !st.helper) throw new Error("the client's bridge or helper isn't in the game's page");
   shot("3-game");
 
-  // leave the game: it should shrink into its small window, the game's whole picture (not in a room)
+  // leave the game: it should shrink into its small window, the game's whole picture (not in a room).
+  // (Android gives the app a moment to draw its small window and gives up if it can't: a test phone still busy starting
+  // its own apps once ran out of time ("Enter PiP was aborted via a scheduled timeout"). So let it settle first, and on
+  // a give-up bring the game back from the home screen's "Switch to" and leave it once more)
+  await sleep(5000);
+  const pipMode = () => P.eval(`document.documentElement.getAttribute("data-bcc-pip-mode")`);
   adb("shell", "input", "keyevent", "KEYCODE_HOME");
-  const pip = await until("the small window", () => P.eval(`document.documentElement.getAttribute("data-bcc-pip-mode")`), 20000).catch((e) => "none: " + e.message);
+  let pip = await until("the small window", pipMode, 20000).catch((e) => "none: " + e.message);
+  if (pip !== "game") {
+    log("no small window (" + pip + "): the game back, and leave it once more");
+    adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity");
+    await sleep(2000);
+    await H.eval(`(() => { const b = [...document.querySelectorAll("main .card button.main")].find((x) => x.textContent === "Switch to"); if (b) b.click(); return !!b; })()`);
+    await sleep(5000);
+    adb("shell", "input", "keyevent", "KEYCODE_HOME");
+    pip = await until("the small window", pipMode, 25000).catch((e) => "none: " + e.message);
+  }
   log("small window: " + pip);
   await sleep(1500);
   shot("4-pip");
