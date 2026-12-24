@@ -31,10 +31,27 @@ android {
         abortOnError = false
         checkReleaseBuilds = false
     }
+    // The app's seal: every update must carry the same one, or phones won't install it over the old app. The key is
+    // never in this repo: GitHub's release build gets it from the repo's secrets, a build at home from a private folder
+    // (BCC_KEYSTORE = the .jks file, BCC_KEYSTORE_PASSWORD = its password). Without them, release builds come out
+    // unsigned and debug builds use the machine's own throwaway key.
+    def keystore = System.getenv("BCC_KEYSTORE")
+    signingConfigs {
+        if (keystore) {
+            release {
+                storeFile file(keystore)
+                storePassword System.getenv("BCC_KEYSTORE_PASSWORD")
+                keyAlias System.getenv("BCC_KEY_ALIAS") ?: "bcc"
+                keyPassword System.getenv("BCC_KEY_PASSWORD") ?: System.getenv("BCC_KEYSTORE_PASSWORD")
+            }
+        }
+    }
     buildTypes {
         release {
-            minifyEnabled true
-            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            // (not shrunk: the build GitHub's test phone drives is the debug one, and an unshrunk release behaves the
+            // same, with nothing renamed out from under the plugin's methods)
+            minifyEnabled false
+            if (keystore) signingConfig signingConfigs.release
         }
     }
 }

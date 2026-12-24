@@ -7,6 +7,12 @@ The same client, for an Android phone or tablet (Android 8 and up). It keeps the
 comes from its own site, unchanged; nothing is sent anywhere by itself; a saved password is only the player's own, typed
 by them, and locked by the phone's own key store.
 
+## Getting it
+
+On the phone, open the repo's **Releases → Latest** and download `BC-Client-<version>-android.apk`. Open it and install.
+The first time, Android asks you to let the app you opened it from (your browser or Files) **install unknown apps**; if
+Play Protect asks, **Install anyway**. A newer one installs over it and keeps your accounts.
+
 ## What it does
 
 - **Accounts, each its own game window.** Every account opens the game in its own window with its own storage (its own
@@ -69,9 +75,24 @@ cd android && ./gradlew assembleDebug
 The app is at `android/app/build/outputs/apk/debug/app-debug.apk`. `npm run mobile:preview` shows the home screen in a
 browser at http://localhost:4790 (a pretend phone: nothing opens, nothing's kept for real).
 
+### The seal (signing key)
+
+Android only installs an update over the app if both carry the same seal, so every release is sealed with one key,
+which is never in this repo (`.gitignore` keeps out `*.jks`, `*.keystore`, `*.p12`):
+
+- GitHub's release build (`.github/workflows/build.yml`, job `android`) takes it from the repo's secrets
+  `ANDROID_KEYSTORE` (the key file, base64) and `ANDROID_KEYSTORE_PASSWORD`, and checks the sealed app's
+  certificate is this one: SHA-256 `bd55cfe3190adedd40c545922352d11b2fe979f6a97625baf271e0382e3ca441` (CN=BC Client).
+- A sealed build at home: `BCC_KEYSTORE` = the key file, `BCC_KEYSTORE_PASSWORD` = its password, then
+  `./gradlew assembleRelease`. Without them a release build comes out unsealed.
+- The key is backed up privately, off GitHub. If it were ever lost, a new one would mean everyone uninstalling once.
+
+Release builds aren't shrunk: the build the emulator test drives is the debug one, and unshrunk they behave the same.
+
 ## Not yet
 
-- A signed release build (for installing without "unknown sources" warnings each update, or a store): needs a signing
-  key, kept safe off the public repo.
+- A store listing (Google Play): the release app is sealed and ready for it, but a store account and its review are a
+  separate step.
+- The app telling you a newer version is out (for now: the Releases page).
 - The desktop's quick bar, Farm page, add-on costs and update-day check.
 - A shared fits store for the farm's drawn body (each account keeps its own in the page for now).

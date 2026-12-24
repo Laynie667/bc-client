@@ -5,13 +5,13 @@
 # When it runs:
 # - A push to main whose package.json has a version with no release yet: every system is built and checked, and if all
 #   of them pass, the installers go up as that version's release (Releases → Latest, at the top of the repo's page).
-# - Any other push: one quick look at the version, nothing built. (This repo is private, so builds come out of the
-#   account's free Actions minutes, and a Mac minute counts ten times: one full build is roughly 2 hours of the 2,000 a
-#   month.)
+# - Any other push: one quick look at the version, nothing built. (The repo is public, so GitHub's machines cost
+#   nothing; a Mac can take a while to come free, and the release waits for every system.)
 # - By hand (Actions → Build → Run workflow): a build to check things, put up as a release only if asked.
 #
 # Each system: the offline checks, the live self-test (the game's own site up to its sign-in screen, never signed in),
-# then its installers.
+# then its installers. And the phone app (v0.5, Dec 23), sealed with the repo's own key from its secrets: the same seal
+# every time, so each new one installs over the last. (Its emulator test is the Android workflow's.)
 name: Build
 
 on:
@@ -145,8 +145,54 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  android:
+    needs: version
+    if: needs.version.outputs.new == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: npm ci
+      - name: Offline checks
+        run: npm test
+      - name: The phone app's web parts, into the Android project
+        run: npm run mobile:sync
+      - name: The phone app, sealed with the repo's key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE }}
+          BCC_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ]; then echo "::error::No signing key in the repo's secrets (ANDROID_KEYSTORE), so the phone app can't be sealed"; exit 1; fi
+          export BCC_KEYSTORE="$RUNNER_TEMP/release.jks"
+          echo "$KEYSTORE_B64" | base64 -d > "$BCC_KEYSTORE"
+          (cd android && ./gradlew --no-daemon --console=plain assembleRelease)
+          rm -f "$BCC_KEYSTORE"
+          mkdir -p dist && cp android/app/build/outputs/apk/release/app-release.apk "dist/BC-Client-$V-android.apk"
+      # (the seal must be this app's own, the one in the private backup's README: a different key would make every phone
+      # refuse the update)
+      - name: Its seal
+        run: |
+          SIGNER=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner
+          "$SIGNER" verify --print-certs dist/*.apk | tee seal.txt | grep -E "DN|SHA-256"
+          grep -q "bd55cfe3190adedd40c545922352d11b2fe979f6a97625baf271e0382e3ca441" seal.txt && echo "the app's own seal"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BC-Client-android
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 14
+
   release:
-    needs: [version, build]
+    needs: [version, build, android]
     if: needs.version.outputs.new == 'true' && (github.event_name == 'push' || inputs.release)
     runs-on: ubuntu-latest
     permissions:
@@ -174,10 +220,12 @@ jobs:
           | **Linux: Ubuntu, Debian, Mint** | \`BC-Client-$V-linux-amd64.deb\` (double-click, or \`sudo apt install ./BC-Client-$V-linux-amd64.deb\`) |
           | **Linux: Fedora, openSUSE** | \`BC-Client-$V-linux-x86_64.rpm\` (\`sudo dnf install ./BC-Client-$V-linux-x86_64.rpm\`) |
           | **Linux, anything else** | \`BC-Client-$V-linux-x86_64.AppImage\`: make it executable and run it, nothing installed. (On Ubuntu 24 and newer use the .deb.) |
+          | **Android phone or tablet** (Android 8 and newer) | \`BC-Client-$V-android.apk\`: open it on the phone and install. A newer one installs over it and keeps your accounts. |
 
           None of them is signed with a paid certificate, so each system asks once whether you trust it:
           - **Windows**: "Windows protected your PC" → **More info** → **Run anyway**.
           - **Mac**: "can't be checked" → **System Settings → Privacy & Security** → **Open Anyway** (on older macOS, right-click → **Open**).
+          - **Android**: the first time, allow the app you opened it from (your browser or Files) to **install unknown apps**. If Play Protect asks, **Install anyway**.
 
           Built and checked on all three systems by GitHub before going up: offline checks, and the live self-test with the game's own site (never signed in).
           EOF

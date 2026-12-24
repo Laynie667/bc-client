@@ -146,6 +146,11 @@ a different app to macOS.)
 `BC-Client-…-linux-x86_64.AppImage` runs without installing (make it executable and run it), but on Ubuntu 24 and
 newer it can't start its sandbox: use the `.deb` there, which brings the profile it needs.
 
+**Android phone or tablet** (Android 8 and newer): `BC-Client-…-android.apk`. Open it on the phone and install; the
+first time, Android asks you to let your browser or Files **install unknown apps** (and if Play Protect asks, **Install
+anyway**). Every version carries the same seal, so a newer one installs over it and keeps your accounts. More in
+[docs/ANDROID.md](docs/ANDROID.md).
+
 How the builds happen (`.github/workflows/build.yml`): a push to `main` whose `package.json` version has no release yet
 builds and checks all three; any other push only looks at the version. A check run without a release: **Actions → Build
 → Run workflow**. (The repo is public, so GitHub's builds cost nothing. Each new version still means new installers for
