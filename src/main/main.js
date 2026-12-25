@@ -89,7 +89,13 @@ app.whenReady().then(async () => {
 
   const accounts = createAccounts(dataDir, safeStorage);
   await accounts.ready;
-  const addons = createAddons(dataDir, { fetchText, catalog });
+  // (Dec 25) an add-on's storage that won't reach the disk is said in the logbook, once in ten minutes (it was only
+  // printed where nobody looks, and a bot's books were lost at the next start)
+  const gmFailSaid = new Map();
+  const addons = createAddons(dataDir, { fetchText, catalog, onGmFail: (acct, id, e) => {
+    const k = acct + "/" + id; if (Date.now() - (gmFailSaid.get(k) || 0) < 600000) return; gmFailSaid.set(k, Date.now());
+    try { logbook.event(acct, "error", `Couldn't save ${id}'s storage to the disk (${(e && (e.code || e.message)) || e}). It's kept while the game's open; it may be lost when it closes.`); } catch (e2) { /* fine */ }
+  } });
   const logbook = createLogbook(dataDir);
   state.compat = readJson(path.join(compatDir, "report.json"), null);
 

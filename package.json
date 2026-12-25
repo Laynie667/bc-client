@@ -1,7 +1,7 @@
 {
   "name": "bc-client",
   "productName": "BC Client",
-  "version": "0.5.1",
+  "version": "0.5.2",
   "private": true,
   "description": "A desktop client for Bondage Club: several accounts side by side, never slowed in the background, an add-on manager with a safe mode, a crash guard that signs you back in, and an update-day check of your add-ons.",
   "homepage": "https://github.com/Laynie667/bc-client",
