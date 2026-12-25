@@ -68,7 +68,7 @@ jobs:
             files: |
               dist/BC-Client-Setup-*.exe
               dist/BC-Client-*-portable.exe
-          - os: macos-latest
+          - os: macos-15
             name: mac
             dist: --mac
             files: |
