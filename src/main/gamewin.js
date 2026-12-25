@@ -10,7 +10,9 @@ const { attribute } = require("./logbook");
 const { fusamPicks } = require("./addons");
 const FUSAM_NAME = /^[\w.-]{1,40}$/;
 
-const KEEP_PERMS = new Set(["notifications", "clipboard-sanitized-write", "clipboard-read", "fullscreen", "pointerLock", "keyboardLock"]);
+// (fileSystem: a folder the player picks themselves in the folder box, e.g. the farm bot's book backups. Refused, the
+// pick never stuck, Dec 25)
+const KEEP_PERMS = new Set(["notifications", "clipboard-sanitized-write", "clipboard-read", "fullscreen", "pointerLock", "keyboardLock", "fileSystem"]);
 
 function createGameWindows(ctx) {
   // ctx: { accounts, addons, logbook, tabs, settings(), agentCode(), clientVersion, gameVersion(site) -> "R135",

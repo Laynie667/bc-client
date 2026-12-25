@@ -29,10 +29,25 @@ function newer(a, b) {
 const slug = (s) => String(s || "addon").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "addon";
 const safeId = (id) => /^[a-z0-9-]{1,60}$/.test(id);
 
-function createAddons(dir, { fetchText, catalog }) {
+function createAddons(dir, { fetchText, catalog, onGmFail }) {
   const file = path.join(dir, "addons.json");
   const codeDir = path.join(dir, "addons");
   const gmDir = path.join(dir, "gm");
+  // (Dec 25) an hourly copy of each add-on's storage, the last two days kept: gm-backups/<account>/<add-on>/<date-hour>.json.
+  // A farm bot's books came back five days old once; with these, the newest copy is never more than an hour away.
+  const backupDir = path.join(dir, "gm-backups"), backedUp = new Map();
+  const hourStamp = (d) => d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0") + "-" + String(d.getHours()).padStart(2, "0");
+  function gmBackup(acct, id, values) {
+    const key = acct + "/" + id, hour = hourStamp(new Date());
+    if (backedUp.get(key) === hour) return;
+    backedUp.set(key, hour);
+    const folder = path.join(backupDir, acct, id);
+    writeJson(path.join(folder, hour + ".json"), values, 5000, (e) => { backedUp.delete(key); if (onGmFail) onGmFail(acct, id, e); });
+    try {
+      const cut = hourStamp(new Date(Date.now() - 48 * 3600000));
+      for (const f of fs.readdirSync(folder)) { const m = /^(\d{4}-\d\d-\d\d-\d\d)\.json$/.exec(f); if (m && m[1] < cut) fs.rmSync(path.join(folder, f), { force: true }); }
+    } catch (e) { /* the folder's made with the first copy */ }
+  }
   let list = readJson(file, []);
   if (!Array.isArray(list)) list = [];
   const save = () => writeJson(file, list, 50);
@@ -274,7 +289,11 @@ function createAddons(dir, { fetchText, catalog }) {
 
     // each account's own storage for each add-on: { key: JSON text }
     gmLoad(acct, id) { if (!safeId(id)) return {}; return readJson(path.join(gmDir, acct, id + ".json"), {}); },
-    gmWrite(acct, id, values) { if (!safeId(id)) return; writeJson(path.join(gmDir, acct, id + ".json"), values, 1000); },
+    gmWrite(acct, id, values) {
+      if (!safeId(id)) return;
+      writeJson(path.join(gmDir, acct, id + ".json"), values, 1000, (e) => { if (onGmFail) onGmFail(acct, id, e); });
+      gmBackup(acct, id, values);
+    },
     gmForget(acct) { try { fs.rmSync(path.join(gmDir, acct), { recursive: true, force: true }); } catch (e) { /* fine */ } },
   };
   return api;

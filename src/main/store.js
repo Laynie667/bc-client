@@ -18,11 +18,16 @@ function writeJsonNow(file, value) {
   fs.renameSync(tmp, file);
 }
 
-function writeJson(file, value, delayMs = 400) {
+// onError: told when the write fails (an add-on's storage that never reaches the disk is lost at the next start)
+function writeJson(file, value, delayMs = 400, onError) {
   const p = pending.get(file);
-  if (p) { p.value = value; return; }
-  const entry = { value, timer: null };
-  entry.timer = setTimeout(() => { pending.delete(file); try { writeJsonNow(file, entry.value); } catch (e) { console.error("[store] write failed", file, e); } }, delayMs);
+  if (p) { p.value = value; if (onError) p.onError = onError; return; }
+  const entry = { value, timer: null, onError };
+  entry.timer = setTimeout(() => {
+    pending.delete(file);
+    try { writeJsonNow(file, entry.value); }
+    catch (e) { console.error("[store] write failed", file, e); try { if (entry.onError) entry.onError(e); } catch (e2) { /* fine */ } }
+  }, delayMs);
   pending.set(file, entry);
 }
 
