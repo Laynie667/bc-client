@@ -83,6 +83,8 @@ jobs:
               dist/*.rpm
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -145,6 +147,18 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+      # (Dec 25: GitHub's Macs can be too busy to come free, and the release goes up without them. A Mac that builds
+      # later, from Actions → Build → Run workflow, puts its files on that version's release)
+      - name: Late to the release
+        if: matrix.name == 'mac'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "v$V" dist/*.dmg dist/*.pkg --repo "$GITHUB_REPOSITORY" --clobber && echo "added to v$V"
+          fi
+
   android:
     needs: version
     if: needs.version.outputs.new == 'true' || github.event_name == 'workflow_dispatch'
@@ -198,6 +212,8 @@ jobs:
     if: needs.version.outputs.new == 'true' || github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 45
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -232,10 +248,19 @@ jobs:
           path: dist/*.ipa
           if-no-files-found: error
           retention-days: 14
+      - name: Late to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "v$V" dist/*.ipa --repo "$GITHUB_REPOSITORY" --clobber && echo "added to v$V"
+          fi
 
   release:
     needs: [version, build, android, ios]
-    if: always() && needs.version.outputs.new == 'true' && needs.build.result == 'success' && needs.android.result == 'success' && (github.event_name == 'push' || inputs.release)
+    # (Windows, Linux and Android have to be there; the Mac and the iPhone join later if GitHub had no Mac free)
+    if: always() && needs.version.outputs.new == 'true' && needs.build.result != 'skipped' && needs.android.result == 'success' && (github.event_name == 'push' || inputs.release)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -274,4 +299,9 @@ jobs:
           Built and checked on all three systems by GitHub before going up: offline checks, and the live self-test with the game's own site (never signed in).
           EOF
           sed -i 's/^          //' notes.md
+          for f in out/BC-Client-Setup-*.exe out/*.deb out/*.AppImage out/*.apk; do [ -e "$f" ] || { echo "missing: $f"; exit 1; }; done
+          LATE=""
+          ls out/*.dmg > /dev/null 2>&1 || LATE="the Mac"
+          ls out/*.ipa > /dev/null 2>&1 || LATE="${LATE:+$LATE and }the iPhone"
+          if [ -n "$LATE" ]; then printf '\n> The files for %s come a little later: GitHub had no Mac free when this went up.\n' "$LATE" >> notes.md; fi
           gh release create "v$V" out/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "BC Client $V" --notes-file notes.md --latest
