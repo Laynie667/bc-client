@@ -99,8 +99,9 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     const offTab = await exec(SPEED);
     // (a browser gives a page it thinks is hidden 1 frame and 1 timer a second, so 3 of each in these 3 s. Over 45 frames is
     // fifteen times that: a machine with no graphics card, like GitHub's, draws 25-40 a second on the processor. Timers
-    // tick every 20 ms, up to 150; a busy Mac on GitHub managed 59 once, still twenty times a hidden page's 3: over 30)
-    ok(!w.view.getVisible() && offTab.n > 30 && offTab.f > 45 && !offTab.hidden, "a tab you're not on keeps its timers and its frames going (the game never sees itself hidden)", offTab);
+    // tick every 20 ms, up to 150; a busy Mac on GitHub managed 59 once, still twenty times a hidden page's 3: over 30.
+    // Frames too, since Dec 25: a busy Mac drew 41, still more than ten times a hidden page's 3)
+    ok(!w.view.getVisible() && offTab.n > 30 && offTab.f > 30 && !offTab.hidden, "a tab you're not on keeps its timers and its frames going (the game never sees itself hidden)", offTab);
     home().minimize();
     await sleep(800);
     const minimized = await exec(SPEED);
