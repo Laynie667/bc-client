@@ -49,13 +49,18 @@ jobs:
         run: node test/mobile.mjs
       - name: The phone app's web parts, into the iPhone project
         run: node tools/build-mobile.js && npx cap sync ios
-      - name: Which Xcode
-        run: xcodebuild -version
+      - name: Which Xcode, and the app's version (the client's, as Android has it, 0.5.2 is build 502)
+        run: |
+          xcodebuild -version
+          v=$(node -p "require('./package.json').version")
+          code=$(node -p "const [a,b,c]=require('./package.json').version.split('.').map(x=>parseInt(x,10)||0); a*10000+b*100+c")
+          echo "APP_VERSION=$v" >> "$GITHUB_ENV"; echo "APP_BUILD=$code" >> "$GITHUB_ENV"; echo "version $v, build $code"
       - name: Build for the iPhone simulator
         working-directory: ios/App
         run: |
           xcodebuild -project App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO \
+            MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$APP_BUILD" build \
             > ../../xcodebuild-simulator.log 2>&1 || { grep -E "error:" ../../xcodebuild-simulator.log | sort -u | head -80; tail -40 ../../xcodebuild-simulator.log; exit 1; }
           grep -E "warning:" ../../xcodebuild-simulator.log | grep -v "/SourcePackages/" | sort -u | head -40 || true
           tail -3 ../../xcodebuild-simulator.log
@@ -74,12 +79,13 @@ jobs:
         run: |
           xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos \
             -destination 'generic/platform=iOS' -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="$APP_VERSION" CURRENT_PROJECT_VERSION="$APP_BUILD" build \
             > ../../xcodebuild-iphone.log 2>&1 || { grep -E "error:" ../../xcodebuild-iphone.log | sort -u | head -80; tail -40 ../../xcodebuild-iphone.log; exit 1; }
           tail -3 ../../xcodebuild-iphone.log
       - name: The .ipa (unsigned, for a sideloading tool to sign)
         run: |
-          v=$(node -p "require('./package.json').version")
+          v="$APP_VERSION"
           mkdir -p out/Payload
           cp -R ios/App/build/Build/Products/Release-iphoneos/App.app out/Payload/
           (cd out && zip -qry "BC-Client-$v-ios-unsigned.ipa" Payload)

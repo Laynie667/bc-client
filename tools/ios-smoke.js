@@ -59,6 +59,10 @@ async function main() {
   if (result) { fs.writeFileSync(path.join(out, "result.json"), JSON.stringify(result, null, 2)); log("result:\n" + JSON.stringify(result, null, 2)); }
   shot("99-last");
   if (last !== "done") { log("the self-test didn't finish (last stage: " + (last || "none") + ")"); process.exit(1); }
+  // the app says the client's own version (the workflow stamps it in; a plain Xcode build says 1.0)
+  const want = process.env.APP_VERSION;
+  const got = result && result.info && result.info.version;
+  if (want && got !== want) { log("the app says it's version " + got + ", not " + want); process.exit(1); }
   log("passed");
 }
 

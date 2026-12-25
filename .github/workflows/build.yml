@@ -191,9 +191,51 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # the iPhone app (v0.6, Dec 25): unsigned, for a sideloading tool to sign with the player's own Apple ID (docs/IOS.md).
+  # Its simulator test is the iOS workflow's. A Mac that won't come free doesn't hold the rest of the release up.
+  ios:
+    needs: version
+    if: needs.version.outputs.new == 'true' || github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: The phone app's web parts, into the iPhone project
+        run: node tools/build-mobile.js && npx cap sync ios
+      - name: Build for iPhones (unsigned)
+        env:
+          V: ${{ needs.version.outputs.version }}
+        working-directory: ios/App
+        run: |
+          code=$(node -p "const [a,b,c]=process.env.V.split('.').map(x=>parseInt(x,10)||0); a*10000+b*100+c")
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="$V" CURRENT_PROJECT_VERSION="$code" build > ../../xcodebuild.log 2>&1 || { grep -E "error:" ../../xcodebuild.log | sort -u | head -60; tail -30 ../../xcodebuild.log; exit 1; }
+          tail -2 ../../xcodebuild.log
+      - name: The .ipa
+        env:
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          mkdir -p ipa/Payload dist
+          cp -R ios/App/build/Build/Products/Release-iphoneos/App.app ipa/Payload/
+          (cd ipa && zip -qry "../dist/BC-Client-$V-ios-unsigned.ipa" Payload)
+          ls -la dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BC-Client-ios
+          path: dist/*.ipa
+          if-no-files-found: error
+          retention-days: 14
+
   release:
-    needs: [version, build, android]
-    if: needs.version.outputs.new == 'true' && (github.event_name == 'push' || inputs.release)
+    needs: [version, build, android, ios]
+    if: always() && needs.version.outputs.new == 'true' && needs.build.result == 'success' && needs.android.result == 'success' && (github.event_name == 'push' || inputs.release)
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -221,11 +263,13 @@ jobs:
           | **Linux: Fedora, openSUSE** | \`BC-Client-$V-linux-x86_64.rpm\` (\`sudo dnf install ./BC-Client-$V-linux-x86_64.rpm\`) |
           | **Linux, anything else** | \`BC-Client-$V-linux-x86_64.AppImage\`: make it executable and run it, nothing installed. (On Ubuntu 24 and newer use the .deb.) |
           | **Android phone or tablet** (Android 8 and newer) | \`BC-Client-$V-android.apk\`: open it on the phone and install. A newer one installs over it and keeps your accounts. |
+          | **iPhone or iPad** (iOS 16 and newer) | \`BC-Client-$V-ios-unsigned.ipa\`: put it on the phone with Sideloadly, AltStore or SideStore and your own Apple ID ([how](https://github.com/Laynie667/bc-client/blob/main/docs/IOS.md)). With a free Apple ID it needs signing again every 7 days. |
 
           None of them is signed with a paid certificate, so each system asks once whether you trust it:
           - **Windows**: "Windows protected your PC" → **More info** → **Run anyway**.
           - **Mac**: "can't be checked" → **System Settings → Privacy & Security** → **Open Anyway** (on older macOS, right-click → **Open**).
           - **Android**: the first time, allow the app you opened it from (your browser or Files) to **install unknown apps**. If Play Protect asks, **Install anyway**.
+          - **iPhone**: after the sideloading tool puts it on, **Settings → General → VPN & Device Management** → trust your Apple ID, and turn on **Developer Mode** (Settings → Privacy & Security).
 
           Built and checked on all three systems by GitHub before going up: offline checks, and the live self-test with the game's own site (never signed in).
           EOF
