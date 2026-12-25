@@ -75,7 +75,7 @@ enum Smoke {
             return true;
             """)
         try await until("the account's Play button", 15) {
-            (try? await home(#"return document.querySelector("#sheet").hidden && [...document.querySelectorAll("main .card button.main")].some((b) => b.textContent === "Play")"#)) as? Bool == true
+            (try? await home(##"return document.querySelector("#sheet").hidden && [...document.querySelectorAll("main .card button.main")].some((b) => b.textContent === "Play")"##)) as? Bool == true
         }
         stage("account")
         _ = try await home(#"const b = [...document.querySelectorAll("main .card button.main")].find((x) => x.textContent === "Play"); if (b) b.click(); return !!b;"#)
