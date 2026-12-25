@@ -4,6 +4,7 @@
 //   src/main/userscript.js, addsource.js, hosts.js   the desktop's own code, wrapped for a web page (mobile/www/shared.js)
 //   src/catalog.json             the add-on list (in shared.js too)
 //   src/game/agent.js            the helper, the same file the desktop puts in its game pages -> android/.../assets/bcc/
+//   (iPhone) agent.js, and Android's shim.js and runner.js (the same page side) -> ios/App/App/bcc/, then `npx cap sync ios`
 // Everything it writes is made from other files, so it's left out of git (.gitignore).
 "use strict";
 const fs = require("node:fs");
@@ -13,6 +14,7 @@ const root = path.join(__dirname, "..");
 const src = path.join(root, "mobile", "src");
 const www = path.join(root, "mobile", "www");
 const assets = path.join(root, "android", "app", "src", "main", "assets", "bcc");
+const iosAssets = path.join(root, "ios", "App", "App", "bcc");
 const pkg = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 
 function wrapModule(name, file, shims) {
@@ -50,11 +52,16 @@ ${wrapModule("hosts", "src/main/hosts.js")}
 
   fs.mkdirSync(assets, { recursive: true });
   fs.copyFileSync(path.join(root, "src", "game", "agent.js"), path.join(assets, "agent.js"));
+  // the iPhone app's game pages get the very same three (one page side for both phones)
+  if (fs.existsSync(path.join(root, "ios", "App", "App"))) {
+    fs.mkdirSync(iosAssets, { recursive: true });
+    for (const f of ["shim.js", "runner.js", "agent.js"]) fs.copyFileSync(path.join(assets, f), path.join(iosAssets, f));
+  }
   return { www, files: fs.readdirSync(www) };
 }
 
 module.exports = { build };
 if (require.main === module) {
   const r = build();
-  console.log("mobile/www: " + r.files.join(", ") + "\nandroid assets/bcc/agent.js: copied");
+  console.log("mobile/www: " + r.files.join(", ") + "\nandroid assets/bcc/agent.js: copied" + (fs.existsSync(iosAssets) ? "\nios App/bcc: shim.js, runner.js, agent.js" : ""));
 }

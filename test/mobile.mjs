@@ -236,6 +236,16 @@ ok(L.sent.some((m) => m.t === "hello"), "an app channel that comes late still ge
 const java = read("../android/app/src/main/java/club/bcclient/app/GameActivity.java");
 ok(java.includes('"(function(){var BOOT=" + b + ";\\n" + shim + "\\n})();\\n" + agent + "\\n;(function(){var ENTRIES="'), "GameActivity composes the page script the same way this test does");
 
+// (the iPhone app) the same commands for the home screen as Android's, and the same page script around the same three files
+const javaPlugin = read("../android/app/src/main/java/club/bcclient/app/GamePlugin.java");
+const swiftPlugin = read("../ios/App/App/GamePlugin.swift"), swiftGame = read("../ios/App/App/GameController.swift");
+const javaNames = [...javaPlugin.matchAll(/@PluginMethod\s+public\s+void\s+(\w+)\s*\(/g)].map((m) => m[1]).sort();
+const swiftNames = [...swiftPlugin.matchAll(/CAPPluginMethod\(name:\s*"(\w+)"/g)].map((m) => m[1]).sort();
+const swiftFuncs = new Set([...swiftPlugin.matchAll(/@objc\s+func\s+(\w+)\(_ call: CAPPluginCall\)/g)].map((m) => m[1]));
+ok(javaNames.length > 10 && JSON.stringify(javaNames) === JSON.stringify(swiftNames), "the iPhone app answers the home screen's every call, as Android does", { android: javaNames.filter((n) => !swiftNames.includes(n)), ios: swiftNames.filter((n) => !javaNames.includes(n)) });
+ok(swiftNames.every((n) => swiftFuncs.has(n)), "...each one written, not just listed", swiftNames.filter((n) => !swiftFuncs.has(n)));
+ok(/\(function\(\)\{var BOOT=\\\(Files\.json\(b\)\);\s*\\\(shim\)\s*\}\)\(\);\s*\\\(agent\)\s*;\(function\(\)\{var ENTRIES=\\\(Files\.json\(entries\)\);\s*\\\(runner\)\s*\}\)\(\);/.test(swiftGame), "the iPhone's game page gets the same script, put together the same way");
+
 for (const p of [P, V, Q, L]) p.stop();
 console.log(`\nphone: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

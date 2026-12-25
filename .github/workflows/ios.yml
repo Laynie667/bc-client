@@ -1,0 +1,90 @@
+# The phone app on iPhones, built and tried on GitHub's own Macs. Laynie, Dec 25: "build a port of the android version
+# for IOS."
+#
+# When it runs: a push that touches the iPhone app or the code it shares with Android and the desktop, or by hand
+# (Actions → iOS → Run workflow). It builds the app for the iPhone simulator, starts it there with its own self-test
+# (tools/ios-smoke.js: a made-up account, the game's own site to its sign-in screen, never signed in, the client's
+# helper in the page; screenshots of each step are kept with the run), then builds it for real iPhones, unsigned
+# (Artifacts → bc-client-ios-unsigned): a sideloading tool signs it with the player's own Apple ID (docs/IOS.md).
+name: iOS
+
+on:
+  push:
+    paths:
+      - "ios/**"
+      - "mobile/**"
+      - "android/app/src/main/assets/bcc/**"
+      - "src/game/agent.js"
+      - "src/main/userscript.js"
+      - "src/main/addsource.js"
+      - "src/main/hosts.js"
+      - "src/catalog.json"
+      - "tools/build-mobile.js"
+      - "tools/ios-smoke.js"
+      - "capacitor.config.json"
+      - "package.json"
+      - "test/mobile.mjs"
+      - ".github/workflows/ios.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Offline checks (the phone apps)
+        run: node test/mobile.mjs
+      - name: The phone app's web parts, into the iPhone project
+        run: node tools/build-mobile.js && npx cap sync ios
+      - name: Which Xcode
+        run: xcodebuild -version
+      - name: Build for the iPhone simulator
+        working-directory: ios/App
+        run: |
+          xcodebuild -project App.xcodeproj -scheme App -configuration Debug -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath build CODE_SIGNING_ALLOWED=NO build \
+            > ../../xcodebuild-simulator.log 2>&1 || { grep -E "error:" ../../xcodebuild-simulator.log | sort -u | head -80; tail -40 ../../xcodebuild-simulator.log; exit 1; }
+          grep -E "warning:" ../../xcodebuild-simulator.log | grep -v "/SourcePackages/" | sort -u | head -40 || true
+          tail -3 ../../xcodebuild-simulator.log
+      - name: Try it in the simulator (never signs in)
+        run: node tools/ios-smoke.js ios/App/build/Build/Products/Debug-iphonesimulator/App.app smoke-out
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ios-smoke
+          path: |
+            smoke-out
+            xcodebuild-*.log
+          if-no-files-found: ignore
+      - name: Build for iPhones (unsigned)
+        working-directory: ios/App
+        run: |
+          xcodebuild -project App.xcodeproj -scheme App -configuration Release -sdk iphoneos \
+            -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build \
+            > ../../xcodebuild-iphone.log 2>&1 || { grep -E "error:" ../../xcodebuild-iphone.log | sort -u | head -80; tail -40 ../../xcodebuild-iphone.log; exit 1; }
+          tail -3 ../../xcodebuild-iphone.log
+      - name: The .ipa (unsigned, for a sideloading tool to sign)
+        run: |
+          v=$(node -p "require('./package.json').version")
+          mkdir -p out/Payload
+          cp -R ios/App/build/Build/Products/Release-iphoneos/App.app out/Payload/
+          (cd out && zip -qry "BC-Client-$v-ios-unsigned.ipa" Payload)
+          ls -la out
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bc-client-ios-unsigned
+          path: out/*.ipa

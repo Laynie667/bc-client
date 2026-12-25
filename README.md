@@ -1,6 +1,6 @@
 # BC Client
 
-A desktop client for Bondage Club, for Windows, Mac and Linux, and a phone app for Android ([how the phone app works](docs/ANDROID.md)). It loads the official game from the game's own
+A desktop client for Bondage Club, for Windows, Mac and Linux, and a phone app for Android ([how the phone app works](docs/ANDROID.md)) and iPhone ([docs/IOS.md](docs/IOS.md)). It loads the official game from the game's own
 site, the same as a browser does, and never changes it or hosts a copy. What it adds is the stuff a browser tab is bad at.
 
 **New to it?** [The step-by-step guide](docs/GUIDE.md) shows setting up your accounts and add-ons, with pictures.
@@ -150,6 +150,9 @@ newer it can't start its sandbox: use the `.deb` there, which brings the profile
 first time, Android asks you to let your browser or Files **install unknown apps** (and if Play Protect asks, **Install
 anyway**). Every version carries the same seal, so a newer one installs over it and keeps your accounts. More in
 [docs/ANDROID.md](docs/ANDROID.md).
+
+**iPhone or iPad** (iOS 16 and newer): `BC-Client-…-ios-unsigned.ipa`, put on the phone with a sideloading tool
+(Sideloadly, AltStore or SideStore) and your own Apple ID. Steps and limits in [docs/IOS.md](docs/IOS.md).
 
 How the builds happen (`.github/workflows/build.yml`): a push to `main` whose `package.json` version has no release yet
 builds and checks all three; any other push only looks at the version. A check run without a release: **Actions → Build

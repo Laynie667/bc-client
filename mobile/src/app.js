@@ -57,6 +57,7 @@
   });
 
   let phone = {};
+  const isIos = () => phone.platform === "ios";   // (the iPhone app: no battery page, no wake lock, background as iOS allows)
   const games = new Map();   // account id -> { label, keepAlive, status }
   let tab = "games";
 
@@ -99,7 +100,7 @@
           open ? h("button", { class: "small bad", onclick: () => G.close({ acct: a.id }).catch((e) => toast(why(e), true)) }, "Close") : null)));
     }
     v.append(h("button", { class: "wide", onclick: () => openAccount(null) }, "+ Add another account"));
-    if (!phone.multiProfile && onPhone) v.append(h("div", { class: "note warn" }, "This phone's WebView is too old to keep accounts apart, so they share one sign-in. Update \"Android System WebView\" (or Chrome) from the Play Store."));
+    if (!phone.multiProfile && onPhone) v.append(h("div", { class: "note warn" }, isIos() ? "iOS 16 can't keep accounts apart, so they share one sign-in. iOS 17 or later can." : "This phone's WebView is too old to keep accounts apart, so they share one sign-in. Update \"Android System WebView\" (or Chrome) from the Play Store."));
   }
 
   async function play(id, opts, btn) {
@@ -296,13 +297,13 @@
         phone.pip === false ? null : tog("pipAuto", "Small window when you leave the game", "Like a video: the game keeps playing in a little window over your other apps. In a room it shows just the room, no chat; with the farm's visor on, the visor. Back opens the game's menu, which has this too.")),
       h("h2", null, "In the background"),
       h("div", { class: "card" },
-        (() => { const e = sw("wakeLock", phone.wakeLock, "Keep the phone awake for kept-connected games", "Stops the phone's deep sleep from dropping them. Uses more battery."); e.querySelector("input").onchange = (ev) => G.setPrefs({ wakeLock: ev.target.checked }).then(() => { phone.wakeLock = ev.target.checked; toast("Saved. It takes effect the next time a kept game opens."); }); return e; })(),
+        isIos() ? null : (() => { const e = sw("wakeLock", phone.wakeLock, "Keep the phone awake for kept-connected games", "Stops the phone's deep sleep from dropping them. Uses more battery."); e.querySelector("input").onchange = (ev) => G.setPrefs({ wakeLock: ev.target.checked }).then(() => { phone.wakeLock = ev.target.checked; toast("Saved. It takes effect the next time a kept game opens."); }); return e; })(),
         h("label", { class: "field" }, "Speed of games kept running in the background"),
         h("select", { onchange: (e) => set({ bgFps: Number(e.target.value) }) }, [2, 5, 10, 20, 30].map((n) => h("option", { value: n, selected: s.bgFps === n }, n + " frames a second" + (n === 10 ? " (usual)" : "")))),
         h("div", { class: "buttons" },
           phone.notifications ? null : h("button", { onclick: async () => { const r = await G.askNotifications().catch(() => ({})); phone.notifications = !!r.granted; toast(r.granted ? "Notifications on." : "Notifications are off: you can allow them in the phone's settings for this app.", !r.granted); render(); } }, "Allow notifications"),
-          h("button", { onclick: () => G.batterySettings().catch((e) => toast(why(e), true)) }, "Battery settings")),
-        h("small", null, "If the phone still closes kept games, set this app's battery use to \"Unrestricted\" there.")),
+          h("button", { onclick: () => G.batterySettings().catch((e) => toast(why(e), true)) }, isIos() ? "The app's settings" : "Battery settings")),
+        h("small", null, isIos() ? "An iPhone pauses apps a while after you leave them. Kept games stay connected for as long as iOS allows, and sign back in when you come back." : "If the phone still closes kept games, set this app's battery use to \"Unrestricted\" there.")),
       h("h2", null, "Privacy"),
       h("div", { class: "card" },
         h("small", null, "Everything stays on this phone: accounts, add-ons and their settings in the app's own folder, saved passwords encrypted by the phone's key store. Nothing is backed up to the cloud. The app only talks to the game's own site and to the addresses your add-ons load from; it never rehosts the game.")),
@@ -310,8 +311,8 @@
       h("div", { class: "card" },
         h("div", null, h("b", null, "BC Client " + (phone.version || BCC.version)), onPhone ? null : h("span", { class: "tag pink" }, "preview in a browser")),
         h("ul", { class: "plain" },
-          h("li", null, "Android " + (phone.android || "?") + ", " + (phone.webView || "WebView ?")),
-          h("li", null, phone.multiProfile ? "Accounts kept apart: yes" : "Accounts kept apart: no (update Android System WebView)"),
+          h("li", null, isIos() ? "iOS " + (phone.ios || "?") + ", " + (phone.device || "iPhone") : "Android " + (phone.android || "?") + ", " + (phone.webView || "WebView ?")),
+          h("li", null, phone.multiProfile ? "Accounts kept apart: yes" : "Accounts kept apart: no (" + (isIos() ? "needs iOS 17" : "update Android System WebView") + ")"),
           h("li", null, phone.docStart ? "Add-ons load before the game: yes" : "Add-ons load before the game: no, a moment after (update Android System WebView)"),
           h("li", null, phone.pip ? "Small window (picture in picture): yes" : "Small window (picture in picture): not on this phone")),
         h("div", { class: "buttons" }, h("button", { class: "small", onclick: () => G.openUrl({ url: "https://github.com/Laynie667/bc-client" }).catch(() => {}) }, "The app's page"))));

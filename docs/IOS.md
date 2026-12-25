@@ -1,0 +1,32 @@
+# BC Client on iPhone and iPad
+
+The iPhone app is the Android app's twin: the same home screen, the same accounts kept apart (iOS 17 or later), the
+same add-ons loaded before the game, saved passwords in the phone's own keychain. It loads the official game from the
+game's own site, like the desktop.
+
+## Getting it on your phone
+
+Apple only lets apps from its App Store, or apps signed for your own phone, run on an iPhone. The BC Client isn't in
+the App Store, so you sign it for your phone yourself with a free sideloading tool. It's done from a computer, once,
+then refreshed now and then.
+
+1. Download `BC-Client-…-ios-unsigned.ipa` from the latest release (or a run's Artifacts on the iOS workflow).
+2. Install a sideloading tool on your computer and follow its own steps to put an `.ipa` on your phone:
+   - **Sideloadly** (Windows or Mac): plug the phone in, drop the `.ipa` on it, sign in with your Apple ID.
+   - **AltStore** or **SideStore**: an app on the phone that signs and refreshes for you.
+3. On the phone: Settings → General → VPN & Device Management → trust your Apple ID's profile. On iOS 16 and later,
+   also Settings → Privacy & Security → Developer Mode → on (the phone restarts).
+
+**With a free Apple ID** an app signed this way runs for **7 days**, then needs signing again (AltStore and SideStore
+do it by themselves while your computer's around; with Sideloadly, drop the `.ipa` on it again). A free Apple ID
+also allows only 3 sideloaded apps at once. A paid Apple Developer account makes it a year.
+
+Your Apple ID is only ever given to the sideloading tool, never to the BC Client.
+
+## What's different from Android
+
+- **In the background.** iOS pauses apps a little while after you leave them. A game you keep connected stays
+  connected as long as iOS allows, and signs back in when you come back to the app. A bot is best kept on a computer.
+- **No small window** (picture in picture) for the game: iOS only gives that to videos.
+- **No battery page.** "The app's settings" opens the iPhone's own settings for the app (notifications and the like).
+- **iOS 16** can't keep accounts apart: they share one sign-in. iOS 17 and later keep each account in its own space.
