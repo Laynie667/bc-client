@@ -102,13 +102,20 @@ app.whenReady().then(async () => {
   }
   const agentCode = fs.readFileSync(path.join(__dirname, "../game/agent.js"), "utf8") + "\n//# sourceURL=bc-client/agent.js\n";
 
-  async function fetchText(url, { timeout = 30000 } = {}) {
-    const ac = new AbortController(), t = setTimeout(() => ac.abort(), timeout);
-    try {
-      const r = await net.fetch(url, { signal: ac.signal, cache: "no-store" });
-      if (!r.ok) throw new Error(r.status + " from " + url);
-      return await r.text();
-    } finally { clearTimeout(t); }
+  // (v0.9.2) a server that's busy for a moment (GitHub's file server answers 502/503/504 now and then) gets two more
+  // tries, a couple of seconds apart, before it counts as an error
+  async function fetchText(url, { timeout = 30000, tries = 3 } = {}) {
+    for (let i = 1; ; i++) {
+      const ac = new AbortController(), t = setTimeout(() => ac.abort(), timeout);
+      try {
+        const r = await net.fetch(url, { signal: ac.signal, cache: "no-store" });
+        if (!r.ok) {
+          if (i < tries && [502, 503, 504].includes(r.status)) { clearTimeout(t); await new Promise((res) => setTimeout(res, 2000 * i)); continue; }
+          throw new Error(r.status + " from " + url);
+        }
+        return await r.text();
+      } finally { clearTimeout(t); }
+    }
   }
   // is the real game at this address? (Once a version is old, the site keeps a small "Outdated Version" page there
   // that forwards to the new one, and answers 200 for it: that doesn't count.)
