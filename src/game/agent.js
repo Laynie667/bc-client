@@ -401,8 +401,13 @@ html[data-bcc-pip-mode] { cursor: none; }`;
   // (v0.9.2) a map room's map is sized to fill what's free (Laynie, Dec 27: "the margins are preserved instead of filling
   // the screen"): the game's map divider is set for it while the room fills, and put back as it was after. A room without
   // a map is drawn square by the game, so a wide space keeps some edge there.
+  // (v0.9.3, Laynie: "there is still a margin at the bottom of the screen, that i think the chat buttons would be better
+  // placed there, maybe smaller and more narrow so the map can extend up to the bottom of the add-ons bar") the room at
+  // the very top; the game's buttons under it in a smaller, narrower strip, in what's left at the bottom, growin' back
+  // toward the game's own size when there's room to spare
+  const ROW_MIN = 46, ROW_GAME = 63;   // a strip row, in the game's units: at its smallest, and the game's own
   function mapWidthFor(vw, vh, rows) {
-    const kH = vh / (1000 + rows * 63), fit = vw / kH;
+    const kH = vh / (1000 + rows * ROW_MIN), fit = vw / kH;
     if (fit <= 1500) return Math.max(500, Math.round(fit));
     const k2 = Math.min(vw / 2000, kH);
     return 2000 * k2 * k2 > 1500 * kH * kH ? 2000 : 1500;
@@ -440,22 +445,26 @@ html[data-bcc-pip-mode] { cursor: none; }`;
       }
       R = Math.min(2000, Number(W.ChatRoomMapViewSplitPosition) || R);
     }
-    const sig = [vw, vh, R, rows].join("|");
+    const nBtn = [...menu.querySelectorAll(".chat-room-top-menu-btn")].filter((b) => !b.hidden && b.style.display !== "none").length || 9;
+    const sig = [vw, vh, R, rows, nBtn].join("|");
     if (st && sig === fillSig) return;
     fillSig = sig;
-    // the room as big as fits, with the strip (63 of the game's units a row, as the game's own) above it
-    const k = Math.min(vw / R, vh / (1000 + rows * 63));
-    const rowH = Math.max(18, Math.round(63 * k)), roomW = R * k, roomH = 1000 * k;
-    const top = Math.max(0, Math.round((vh - roomH - rows * rowH) / 2));
+    // the room as big as fits at the top, with room left under it for the strip
+    const k = Math.min(vw / R, vh / (1000 + rows * ROW_MIN));
+    const roomW = R * k, roomH = Math.round(1000 * k), spare = vh - roomH;
+    const rowH = Math.max(18, Math.round(Math.min(ROW_GAME * k, Math.max(ROW_MIN * k, spare / rows))));
+    const stripTop = roomH + Math.max(0, Math.round((spare - rows * rowH) / 2));
     const left = Math.round((vw - roomW) / 2);
-    const stripW = Math.min(vw, Math.round(Math.max(R, 1000) * k)), stripL = Math.round((vw - stripW) / 2);
+    // the buttons as narrow as sits right (each a little under twice as wide as it's tall); the struggle bar as wide as the room
+    const menuW = Math.round(Math.min(vw, Math.max(roomW, 1000 * k), nBtn * rowH * 1.9)), menuL = Math.round((vw - menuW) / 2);
+    const barW = Math.round(Math.min(vw, Math.max(roomW, 1000 * k, menuW))), barL = Math.round((vw - barW) / 2);
     const px = (n) => Math.round(n) + "px";
-    const css = `#MainCanvas { width: ${px(2000 * k)} !important; height: ${px(roomH)} !important; left: ${px(left)} !important; top: ${px(top + rows * rowH)} !important; right: auto !important; bottom: auto !important; margin: 0 !important; }
+    const css = `#MainCanvas { width: ${px(2000 * k)} !important; height: ${px(roomH)} !important; left: ${px(left)} !important; top: 0 !important; right: auto !important; bottom: auto !important; margin: 0 !important; }
 #chat-room-div[hidden] { display: block !important; }
 #chat-room-div > :not(#chat-room-top-menu):not(#chat-room-struggle-bar) { display: none !important; }
-#chat-room-top-menu, #chat-room-struggle-bar { position: fixed !important; left: ${px(stripL)} !important; width: ${px(stripW)} !important; height: ${px(rowH - 3)} !important; font-size: ${px(rowH * 0.55)} !important; margin: 0 !important; }
-#chat-room-top-menu { top: ${px(top)} !important; }
-#chat-room-struggle-bar { top: ${px(top + rowH)} !important; }`;
+#chat-room-top-menu, #chat-room-struggle-bar { position: fixed !important; height: ${px(rowH - 3)} !important; font-size: ${px(rowH * 0.55)} !important; margin: 0 !important; }
+#chat-room-top-menu { top: ${px(stripTop)} !important; left: ${px(menuL)} !important; width: ${px(menuW)} !important; }
+#chat-room-struggle-bar { top: ${px(stripTop + rowH)} !important; left: ${px(barL)} !important; width: ${px(barW)} !important; }`;
     let el = st;
     if (!el) { el = doc.createElement("style"); el.id = "bcc-fill-css"; (doc.head || doc.documentElement).appendChild(el); }
     el.textContent = css;
@@ -466,7 +475,7 @@ html[data-bcc-pip-mode] { cursor: none; }`;
   W.addEventListener("contextmenu", (e) => {
     // (v0.9.3: the game's MainCanvas is a let, out of reach from here, so the canvas is found by its id; 0.9.2 looked for
     // it on the window, never found it, and so never opened the menu: Laynie, Dec 27)
-    const cv = doc.getElementById("MainCanvas");
+    const cv = W.document.getElementById("MainCanvas");
     if (!fillSig || !cv || e.target !== cv) return;
     const C = W.ChatRoomMapViewFocusedCharacter, x = Number(W.MouseX);
     if (!C || !(x > 1000) || x > (Number(W.ChatRoomMapViewSplitPosition) || 1000) || W.CurrentCharacter != null) return;
