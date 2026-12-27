@@ -387,6 +387,16 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     const filled = await waitFor(() => exec("(() => { const st = document.getElementById('bcc-fill-css'), c = document.getElementById('MainCanvas'), m = document.getElementById('chat-room-top-menu'), b = document.getElementById('chat-room-bot'); return st && c && m && b ? JSON.stringify({ cw: c.clientWidth, vw: innerWidth, menu: getComputedStyle(m).position, bot: getComputedStyle(b).display }) : ''; })()"), 10000);
     const fl = filled ? JSON.parse(filled) : null;
     ok(fl && fl.cw > fl.vw && fl.menu === "fixed" && fl.bot === "none", "with the client's chat showing this game, the game's own chat steps aside, the room takes the space, and its buttons stay", fl);
+    // (v0.9.3) a right-click on someone past the game's old 1000 on a wide map opens the game's own menu for them. The page's
+    // own canvas (the game keeps it in a let, out of reach as window.MainCanvas, as Laynie's 0.9.2 found) gets the click.
+    const rc = await exec(`(() => { const K = window.__smokeKeep; K.cm = window.ContextualMenu; K.mva = window.ChatRoomMapViewIsActive; K.fc = window.ChatRoomMapViewFocusedCharacter; K.mx = window.MouseX; K.sp = window.ChatRoomMapViewSplitPosition;
+      const shown = []; window.ContextualMenu = { show: (type, data) => { shown.push(type + ":" + (data && data.character && data.character.MemberNumber)); return true; }, handleContextMenu() {} };
+      window.ChatRoomMapViewIsActive = () => true; window.ChatRoomMapViewFocusedCharacter = { MemberNumber: 4242 }; window.MouseX = 1400; window.ChatRoomMapViewSplitPosition = 1500;
+      const had = "MainCanvas" in window && window.MainCanvas && window.MainCanvas.canvas;
+      const cv = document.getElementById("MainCanvas"); cv.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: 50, clientY: 50 }));
+      window.ContextualMenu = K.cm; window.ChatRoomMapViewIsActive = K.mva; window.ChatRoomMapViewFocusedCharacter = K.fc; window.MouseX = K.mx; window.ChatRoomMapViewSplitPosition = K.sp;
+      return JSON.stringify({ shown, had: !!had }); })()`).then((x) => JSON.parse(x)).catch((e) => ({ err: e.message }));
+    ok(rc && Array.isArray(rc.shown) && rc.shown.join() === "character:4242" && !rc.had, "...and right-clicking someone past the game's old edge of the room opens the game's own menu for them", rc);
     await home().webContents.executeJavaScript("document.querySelector('#chatdock button[title=\"Hide the chat\"]').click(); 0");
     const back = await waitFor(() => exec("(() => !document.getElementById('bcc-fill-css') && getComputedStyle(document.getElementById('chat-room-bot')).display !== 'none')()"), 10000);
     ok(back, "...and closing the client's chat gives the game its own chat back");

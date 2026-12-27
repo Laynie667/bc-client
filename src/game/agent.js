@@ -464,7 +464,10 @@ html[data-bcc-pip-mode] { cursor: none; }`;
   // than that (as it is while the room fills the space) has people the game never let you right-click (Laynie, Dec 27).
   // While the room fills, a right-click on someone out there opens the game's own menu for them.
   W.addEventListener("contextmenu", (e) => {
-    if (!fillSig || !W.MainCanvas || e.target !== W.MainCanvas.canvas) return;
+    // (v0.9.3: the game's MainCanvas is a let, out of reach from here, so the canvas is found by its id; 0.9.2 looked for
+    // it on the window, never found it, and so never opened the menu: Laynie, Dec 27)
+    const cv = doc.getElementById("MainCanvas");
+    if (!fillSig || !cv || e.target !== cv) return;
     const C = W.ChatRoomMapViewFocusedCharacter, x = Number(W.MouseX);
     if (!C || !(x > 1000) || x > (Number(W.ChatRoomMapViewSplitPosition) || 1000) || W.CurrentCharacter != null) return;
     if (!safe(() => W.ChatRoomMapViewIsActive())) return;
