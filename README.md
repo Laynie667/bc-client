@@ -104,7 +104,8 @@ list, and Liko's whole list (with his PCM loader). One that's on two lists is li
   commands (in the tab's menu and the quick bar), `GM_xmlhttpRequest` (only for add-ons that ask for it), `GM_addStyle`,
   `GM_info` and the rest.
 - An add-on that asks for a line of text with the browser's own prompt box (BCOM naming a saved outfit, for one) gets
-  the client's own box, which works the same way.
+  the client's own box, which works the same way; one that opens a blank window and writes into it (LSCG's camera
+  photo) gets a small window of its own, with nothing of the client's in it.
 - Each add-on's storage is locked with a key only that add-on holds. Nothing else in the page can read it.
 - Add-ons that load from their own site are always their newest. Userscripts are checked for updates every few hours.
 - A file add-on is read fresh every time a window opens, so you can edit it and just reload.

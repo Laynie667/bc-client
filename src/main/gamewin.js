@@ -153,7 +153,22 @@ function createGameWindows(ctx) {
       clearTimeout(w.retryTimer); w.retryTimer = setTimeout(() => reload(w), wait * 1000);
     });
     wc.on("did-finish-load", () => { w.failLoads = 0; });
-    wc.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: "deny" }; });
+    // (v0.9.3) a blank window an add-on writes into itself (LSCG's camera opens its photo that way, and it got nothing):
+    // a small window of the client's own over the game's, with nothing of the client's in it; every other link opens
+    // in your own browser, as before
+    wc.setWindowOpenHandler(({ url }) => {
+      if (url === "about:blank" || url === "") {
+        const host = hostOf(w);
+        return { action: "allow", overrideBrowserWindowOptions: { parent: host && !host.isDestroyed() ? host : undefined, width: 560, height: 800, autoHideMenuBar: true,
+          backgroundColor: "#211b25", title: "BC Client", webPreferences: { preload: path.join(__dirname, "../game/blank-preload.js"), sandbox: true, contextIsolation: true, nodeIntegration: false } } };
+      }
+      openOutside(url); return { action: "deny" };
+    });
+    wc.on("did-create-window", (child) => {
+      try { child.setMenu(null); } catch (e) { /* fine */ }
+      child.webContents.setWindowOpenHandler(({ url }) => { openOutside(url); return { action: "deny" }; });
+      child.webContents.on("will-navigate", (e, url) => { e.preventDefault(); openOutside(url); });
+    });
     wc.on("will-navigate", (e, url) => { if (!H.isGameHost(url)) { e.preventDefault(); openOutside(url); } });
     wc.on("before-input-event", (e, input) => {
       if (ctx.tabs.key(input)) { e.preventDefault(); return; }

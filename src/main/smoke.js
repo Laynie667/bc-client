@@ -419,6 +419,15 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       ok(typed2 && v2 === null && P.open.size === 0, "...and Cancel gives back nothing, and the box goes", { typed2, v2 });
     }
 
+    // 12g. (v0.9.3) a blank window an add-on writes into itself (LSCG's camera photo): it opens, takes what's written,
+    // and has nothing of the client's in it
+    {
+      const pop = await exec(`(() => { const nw = window.open("about:blank", "_blank"); if (!nw) return JSON.stringify({ none: true });
+        nw.document.write("<img alt='from canvas'><p id='x'>a photo</p>"); nw.document.close();
+        const r = { text: nw.document.getElementById("x").textContent, bridge: typeof nw.__bcc }; nw.close(); return JSON.stringify(r); })()`).then((x) => JSON.parse(x)).catch((e) => ({ err: e.message }));
+      ok(pop && pop.text === "a photo" && pop.bridge === "undefined", "a blank window an add-on opens and writes into (LSCG's camera photo) shows what it wrote, with nothing of the client's in it", pop);
+    }
+
     // 13. safe mode: no add-ons at all
     await games.reload(w, { safe: true });
     await waitFor(() => w.status.screen === "Login", 120000);
