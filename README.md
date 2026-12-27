@@ -57,8 +57,10 @@ all open.
 at the end of the tabs, or a quick-bar button). The client runs the farm's own studio from its folder, on this
 computer only, or uses the one you already started from its .bat.
 
-**Add-ons without Tampermonkey.** Put add-ons in from the built-in list (FUSAM, BCX, BC+, LSCG, MBS, ECHS, ULTRAbc,
-Themed, Responsive, TTS, MoonCEBC, NFT and the farm's own), or one of your own:
+**Add-ons without Tampermonkey.** Put add-ons in from the built-in list (FUSAM, WCE, BCX, BC+, LSCG, MBS, ECHS, ULTRAbc,
+Themed, Responsive, TTS, MoonCEBC, NFT, ABCL, MPA, Echo's Clothing Mod, SCE, Freya's Better Maps, Hypno Reverie, and
+the farm's own: Companion, Dispensary, Deed, Farm Watcher, and for the farm's bot account the Bot and its eight farm
+add-ons), or one of your own:
 - **A link:** a script's address, a GitHub or GitLab page for one (its raw file is used), or a bookmarklet
   (`javascript:…`, the kind many BC add-ons install by: the script it loads is read out of it).
 - **A file** on your computer: pick it with **From a file…**, or drop it anywhere on the window. A link dropped on the
@@ -78,6 +80,9 @@ Themed, Responsive, TTS, MoonCEBC, NFT and the farm's own), or one of your own:
 - Add-ons that load from their own site are always their newest. Userscripts are checked for updates every few hours.
 - A file add-on is read fresh every time a window opens, so you can edit it and just reload.
 - **Safe mode** opens the game with no add-ons at all.
+- **Farm Watcher** for when something goes wrong: a tab's menu has **Record this tab with Farm Watcher…**. It's switched
+  on for that account (the tab reloads and signs back in), then the same menu starts, stops and saves a recording of
+  what that game saw (chat, beeps, actions, moves, errors) as a text file you read before sharing. Nothing is sent.
 
 **FUSAM works too**, for picking add-ons from its own list (about 50).
 - Put FUSAM in and tick it for the account.

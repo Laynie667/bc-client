@@ -319,6 +319,13 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     ok(await exec("typeof window.__smoke") === "undefined" && w.skipped.some((s) => s.id === ad.id && s.off) && w.injected.some((x) => x.id === "fusam"), "an add-on switched off for this tab stays out; the others load", { injected: w.injected.map((x) => x.id) });
     ok(accounts.get(a.id).addons.includes(ad.id), "...and the account keeps it ticked for next time");
 
+    // 14b. (v0.7) Farm Watcher from the tab's menu: switched on for this account, loaded after the reload, and its start,
+    // stop and save reach the menu
+    const watched = await games.watcherOn(w);
+    await waitFor(() => w.status.screen === "Login" && w.menu.some((m) => m.addon === "farm-watcher"), 120000);
+    ok(watched && accounts.get(a.id).addons.includes("farm-watcher") && w.injected.some((x) => x.id === "farm-watcher"), "Farm Watcher is switched on from the tab's menu, and loads", { injected: w.injected.map((x) => x.id) });
+    ok(w.menu.filter((m) => m.addon === "farm-watcher").length >= 3, "...and its start, stop and save are in the tab's menu", w.menu.map((m) => m.caption));
+
     // 15. the update check, on the real game
     // (started before the game had loaded: on a brand-new machine it may not have known the game's version yet, so once
     // more now that it does)

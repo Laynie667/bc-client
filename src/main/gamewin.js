@@ -17,6 +17,7 @@ const KEEP_PERMS = new Set(["notifications", "clipboard-sanitized-write", "clipb
 function createGameWindows(ctx) {
   // ctx: { accounts, addons, logbook, tabs, settings(), agentCode(), clientVersion, gameVersion(site) -> "R135",
   //        onChange(), onHooks(acct, h), showHome(tab, acct), onGameVersion(ver), onQuick(w) }
+  const WATCHER = "farm-watcher";   // (Dec 26) the farm's recorder, offered in every tab's menu (catalog id)
   const wins = new Map();         // account id -> its game's state
   const byContents = new Map();   // webContents id -> the same
   const sessionsReady = new Set();
@@ -392,8 +393,16 @@ function createGameWindows(ctx) {
     const a = ctx.accounts.raw(w.id) || {};
     const popped = ctx.tabs.popped(w.id);
     const cmds = new Map();
-    for (const m of w.menu) { const g = cmds.get(m.addonName) || []; g.push(m); cmds.set(m.addonName, g); }
+    for (const m of w.menu) { if (m.addon === WATCHER) continue; const g = cmds.get(m.addonName) || []; g.push(m); cmds.set(m.addonName, g); }
     const offable = (a.addons || []).map((id) => ctx.addons.get(id)).filter(Boolean);
+    // (Dec 26, Laynie: "would the watcher be something we can build into the client as a diagnostic tool?") Farm Watcher
+    // sits with Health and the bug report: switched on for this account from here, then its start, stop and save are here
+    const watchCmds = w.menu.filter((m) => m.addon === WATCHER);
+    const watcher = (a.addons || []).includes(WATCHER) && ctx.addons.get(WATCHER)
+      ? { label: "Farm Watcher (record what this tab sees)", submenu: watchCmds.length
+        ? watchCmds.map((m) => ({ label: m.caption.replace(/^\u{1F441}\uFE0F?\s*/u, "").replace(/&/g, "&&"), click: () => send(w, "menu", { id: m.id }) }))
+        : [{ label: w.safe ? "Not loaded in safe mode" : w.off.has(WATCHER) ? "Switched off in this tab" : "Not loaded yet", enabled: false }] }
+      : { label: "Record this tab with Farm Watcher…", enabled: !w.safe, click: () => watcherOn(w) };
     const tpl = [
       { label: "Reload", accelerator: "CmdOrCtrl+R", registerAccelerator: false, click: () => reload(w, { why: "Reloaded by hand." }) },
       w.safe ? { label: "Reload with add-ons", click: () => reload(w, { safe: false, why: "Reloaded with add-ons." }) }
@@ -413,11 +422,33 @@ function createGameWindows(ctx) {
       { type: "separator" },
       { label: "Health (memory, crashes, add-on costs)", click: () => ctx.showHome("health", w.id) },
       { label: "Make a bug report from this tab…", click: () => ctx.showHome("report", w.id) },
+      watcher,
       { label: "Developer tools", accelerator: "F12", registerAccelerator: false, click: () => w.wc.toggleDevTools() },
       { type: "separator" },
       { label: "Close", click: () => askClose(w) },
     ].filter(Boolean);
     Menu.buildFromTemplate(tpl).popup({ window: host || hostOf(w) });
+  }
+
+  // Farm Watcher switched on for this account (asked first: the tab reloads, and comes back signed in and in its room)
+  async function watcherOn(w) {
+    if (!alive(w)) return false;
+    const host = hostOf(w), signedIn = !!w.status.member;
+    if (!ctx.quiet) {
+      const r = await dialog.showMessageBox(host, { type: "question", buttons: ["Switch it on", "Not now"], defaultId: 0, cancelId: 1, title: "BC Client",
+        message: "Record this tab with Farm Watcher?",
+        detail: "Farm Watcher (one of the B&B Farm add-ons) records what this game sees for a while: chat, whispers, beeps, actions, map moves, restraints and errors. Nothing is sent anywhere. It saves a text file when you say so, and you read it before you share it.\n\n" +
+          "It's switched on for this account (the Add-ons tab switches it off again), and this tab reloads to load it" + (signedIn ? ", signing back in if the account's login is saved" : "") + ". Then start it from this menu, its 👁 button, or /watch start in the chat." });
+      if (r.response !== 0) return false;
+    }
+    try { await ctx.addons.installKnown(WATCHER); }
+    catch (e) { if (!ctx.quiet) dialog.showMessageBox(host, { type: "warning", title: "BC Client", message: "Couldn't get Farm Watcher", detail: String(e && e.message || e) }); return false; }
+    const acct = ctx.accounts.raw(w.id); if (!acct) return false;
+    if (!acct.addons.includes(WATCHER)) ctx.accounts.update(w.id, { addons: acct.addons.concat(WATCHER) });
+    w.off.delete(WATCHER);
+    const room = w.status.room || "";
+    await reload(w, { why: "Farm Watcher switched on.", restore: { room, until: Date.now() + 15 * 60000, tries: 0 } });
+    return true;
   }
 
   // switch one of this account's add-ons off (or back on) for this tab only, and reload without it
@@ -441,7 +472,7 @@ function createGameWindows(ctx) {
 
   // ── ipc from the page (wired by main.js) ────────────────────────
   return {
-    open, reload, close, askClose, boot, status, tabMenu, setOff, label, crash, pip, pipChanged,
+    open, reload, close, askClose, boot, status, tabMenu, setOff, watcherOn, label, crash, pip, pipChanged,
     get: (id) => wins.get(id) || null,
     all: () => [...wins.values()],
     fromSender: (sender) => byContents.get(sender.id) || null,

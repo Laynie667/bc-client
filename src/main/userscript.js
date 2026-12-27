@@ -110,8 +110,14 @@ function scriptTag(addon, url) {
 
 // is this code a module (import/export at the top level)? Only compiled to find out, never run.
 function isModule(code) {
-  try { new (require("node:vm").Script)(String(code || "")); return false; }
-  catch (e) { return /import statement outside a module|Unexpected token 'export'|import\.meta/.test(String(e && e.message)); }
+  const vm = require("node:vm"), text = String(code || "");
+  try { new vm.Script(text); return false; }
+  catch (e) {
+    if (/import statement outside a module|Unexpected token 'export'|import\.meta/.test(String(e && e.message))) return true;
+    // (Dec 26) await at the top level only works in a module (WCE does it): code that won't compile as a script but
+    // does as the inside of an async function is that
+    try { new vm.Script("(async () => {\n" + text + "\n})"); return true; } catch (e2) { return false; }
+  }
 }
 
 module.exports = { parseHeader, matchPattern, globPattern, appliesTo, wrap, scriptTag, isModule };

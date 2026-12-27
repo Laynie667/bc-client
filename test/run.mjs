@@ -152,6 +152,7 @@ ok(catalog.addons.every((c) => /^https:\/\//.test(c.url) && c.id && c.name && c.
 // ── FUSAM ────────────────────────────────────────────────────────
 ok(/s\.type = "module"/.test(US.scriptTag({ id: "fusam", name: "FUSAM", module: true }, "https://a.example/f.js")) && !/type = "module"/.test(US.scriptTag({ id: "y", name: "Y" }, "https://a.example/y.js")), "a module goes in as a module script, a plain one doesn't");
 ok(US.isModule('import { a } from "./a.js"; a()') && US.isModule("export const x = 1") && !US.isModule("console.log(1); import('./x.js')") && !US.isModule("(function(){})()"), "modules are told from plain scripts (a dynamic import() is still plain)");
+ok(US.isModule("const m = await import('./x.js'); m.go()") && !US.isModule("let broken code here"), "await at the top level is a module too (WCE), and code that won't compile at all isn't one");
 ok(fusamPicks('{"enabledDistributions":{"BCX":"stable","WCE":"stable"}}').join() === "BCX,WCE" && fusamPicks('{"LSCG":"stable"}').join() === "LSCG" && fusamPicks("not json").length === 0 && fusamPicks(null).length === 0, "FUSAM's own picks are read, in both its shapes");
 ok(fusamPicks('{"enabledDistributions":{"<img>":"x","BCX":"stable"}}').join() === "BCX", "...and nothing odd gets through as a name");
 await am.installKnown("fusam"); await am.installKnown("bcx"); await am.installKnown("mooncebc");
