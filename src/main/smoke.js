@@ -369,6 +369,13 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     const sentOut = await exec("JSON.stringify(window.__sent)").then((x) => JSON.parse(x || "[]")).catch(() => []);
     ok(wh && wh.ok && sentOut.length === 1 && sentOut[0].data.Type === "Whisper" && sentOut[0].data.Target === 4242 && !sentOut.some((x) => x.data && x.data.Type === "Chat"),
       "a whisper from the panel never goes to the room: an add-on spoiling the chat box's whisper is held back, and it goes as a whisper", { wh, sentOut });
+    // (and as Laynie and Alexia saw in 0.9.1: the game won't take them as its whisper target at all; the game's own whisper sender)
+    await exec("(() => { window.__sent.length = 0; window.ChatRoomTargetMemberNumber = -1; window.ChatRoomSetTarget = () => {}; window.ChatRoomSendChat = () => { throw new Error('the chat box is not used when the target did not take'); }; return 0; })()");
+    const wh2 = await games.ask(w, "chat-say", { kind: "whisper", to: 4242, text: "a second secret" });
+    const sent2 = await exec("JSON.stringify(window.__sent)").then((x) => JSON.parse(x || "[]")).catch(() => []);
+    ok(wh2 && wh2.ok && sent2.length === 1 && sent2[0].data.Type === "Whisper" && sent2[0].data.Target === 4242, "...and when the game won't take them as its whisper target, it still goes, as a whisper, by the game's own whisper sender", { wh2, sent2 });
+    await exec(`(() => { window.ChatRoomSetTarget = (n) => { window.ChatRoomTargetMemberNumber = n; };
+      window.ChatRoomSendChat = () => { const b = document.getElementById("InputChat"); ServerSend("ChatRoomChat", { Type: "Chat", Content: b.value }); b.value = ""; }; return 0; })()`);
     const emo = await games.ask(w, "chat-say", { kind: "whisper", to: 4242, text: "*waves*" });
     ok(emo && !emo.ok && /whole room/.test(emo.why), "...and an emote isn't whispered (the game would show it to everyone)", emo);
     await exec("(() => { window.__sent.length = 0; return 0; })()");

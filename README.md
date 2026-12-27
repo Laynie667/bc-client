@@ -25,7 +25,8 @@ you can be signed in on all of them together.
 **The chat, beside the game or in its own window.** Press 💬 on the tab strip: the room's chat docks to the right of
 the game (drag its edge to size it), or goes into a window of its own (⇱, or 💬 from Home), with every open account's
 chat a pick away. While it shows a game's chat, that game's own chat steps aside and the room takes its space (its
-buttons, leave, wardrobe and the rest, stay in a strip above the room); close it and the game's chat comes back.
+buttons, leave, wardrobe and the rest, stay in a strip above the room; in a map room the map is sized to fill the space,
+and everyone on it can be right-clicked); close it and the game's chat, and your map's width, come back.
 - **Channels:** All, Room, Emotes, Whispers, Beeps, OOC (said in brackets), Farm (the farm girl and the farm add-ons'
   notes), System, a tab for each person you whisper or beep, and channels of your own. Hide the ones you don't use.
 - **The open channel decides who hears you:** a person's tab only ever whispers them (or beeps them if they've left);
