@@ -131,6 +131,9 @@
     return { ...a, name: c.name, url: c.kind === "script" ? c.url : a.url, home: c.home || a.home || "", fresh: !!c.fresh, module: !!c.module, fusamId: c.fusamId || "", botOnly: !!c.botOnly, integrity: c.integrity || "", gone: c.gone || "" };
   };
   const get = (id) => list.find((a) => a.id === id) || null;
+  const plainUrl = (u) => String(u || "").split(/[?#]/)[0];
+  // a list add-on, as it's in: by its list name, or put in by the same address
+  const sameAs = (c) => get(c.id) || (c.url ? list.find((a) => a.url && plainUrl(a.url) === plainUrl(c.url)) || null : null);
   function uniqueId(base) { let id = slug(base), n = 2; while (get(id) || known.has(id)) id = slug(base).slice(0, 36) + "-" + n++; return id; }
 
   async function keepCode(a, code) { await files.write(codePath(a.id), code); a.hash = hash(code); }
@@ -194,7 +197,8 @@
 
   const addons = {
     newer,
-    catalog: () => (catalog.addons || []).filter((c) => !c.gone || get(c.id)).map((c) => ({ ...c, installed: !!get(c.id) })),
+    // (v0.8) one already put in by its link counts as in (her farm add-ons went in by link before the list had them)
+    catalog: () => (catalog.addons || []).filter((c) => !c.gone || sameAs(c)).map((c) => ({ ...c, installed: !!sameAs(c) })),
     all: () => list.map((a) => ({ ...current(a) })),
     get: (id) => { const a = get(id); return a ? { ...current(a) } : null; },
 
@@ -202,6 +206,7 @@
       const c = known.get(id); if (!c) throw new Error("not on the list: " + id);
       if (c.gone) throw new Error(c.name + ": " + c.gone);
       if (get(id)) return { ...get(id) };
+      { const same = sameAs(c); if (same) return { ...same }; }   // (v0.8) already in by its link: not a second copy
       const a = { id, name: c.name, kind: c.kind, source: "catalog", url: c.url, home: c.home || "", fresh: !!c.fresh, module: !!c.module, fusamId: c.fusamId || "", botOnly: !!c.botOnly, added: now() };
       if (c.kind === "userscript") {
         const code = await dep.fetchText(c.url);

@@ -123,9 +123,18 @@ function drawAccounts() {
         names.length ? names.map((n, i) => viaFusam.has(a.addons[i]) ? chip(n + " · FUSAM loads it", "info") : chip(n)) : h("span", { class: "muted" }, "none"),
         h("button", { class: "btn sm", onclick: () => pickAddons(a) }, "Choose…"),
         L.open && names.length ? h("span", { class: "muted" }, " (changes take effect on the next reload)") : null),
-      a.addons.includes("fusam") && !(L.open && L.safe) ? fusamRow(a, L) : null));
+      a.addons.includes("fusam") && !(L.open && L.safe) ? fusamRow(a, L) : null,
+      clashList(a.clashes)));
   }
   return out;
+}
+
+// (v0.8) add-ons that don't get on (or need one that isn't on): said, never switched off
+const CLASH_MARK = { clash: ["⚠", "bad"], twice: ["⚠", "bad"], watch: ["◐", "warn"], needs: ["＋", "warn"] };
+function clashList(list) {
+  if (!list || !list.length) return null;
+  return h("div", { class: "clashes small", style: "margin-top:6px" },
+    list.map((c) => { const [m, k] = CLASH_MARK[c.level] || CLASH_MARK.watch; return h("div", { class: "clash " + k }, h("b", null, m + " "), c.text); }));
 }
 
 // what this account picked in FUSAM: its account picks (kept on the game's server, known once you've signed in) and
@@ -201,8 +210,12 @@ function removeAccount(a) {
 function pickAddons(a) {
   if (!S.addons.length) { modal(h("h1", null, "No add-ons yet"), h("p", null, "Put some in on the Add-ons tab first."), h("div", { class: "row" }, h("span", { class: "grow" }), h("button", { class: "btn main", onclick: () => { closeModal(); show("addons"); } }, "Go there"))); return; }
   const boxes = S.addons.map((x) => ({ x, el: h("input", { type: "checkbox", checked: a.addons.includes(x.id) }) }));
+  const warn = h("div", null, clashList(a.clashes));
+  const recheck = async () => { const r = await bcc.ask("clash-check", a.id, boxes.filter((b) => b.el.checked).map((b) => b.x.id)); warn.replaceChildren(...[clashList(r)].filter(Boolean)); };
+  for (const b of boxes) b.el.addEventListener("change", recheck);
   modal(h("h1", null, "Add-ons for " + a.label),
     h("p", { class: "muted small" }, "They go into the game in this order, each time the window opens or reloads."),
+    warn,
     boxes.map(({ x, el }) => h("label", { class: "check" }, el, h("span", null, x.name + (x.version ? " " + x.version : ""),
       h("small", null, x.botOnly ? "Only on the farm's bot account. " : "", x.fusamId ? "Also on FUSAM's list: if FUSAM is on here and you pick it there, FUSAM's copy loads and the client's stays off. " : "", x.description || x.about || "")))),
     h("div", { class: "row" }, h("span", { class: "grow" }), h("button", { class: "btn", onclick: closeModal }, "Cancel"),
@@ -324,6 +337,7 @@ function drawAddons() {
     out.push(h("h2", null, g), h("div", { class: "addon-pick" }, list.map((c) => h("div", { class: "card" },
       h("div", { class: "row" }, h("b", { class: "grow" }, c.name), c.installed ? chip("in", "good") : h("button", { class: "btn sm main", onclick: () => act(bcc.ask("addon-known", c.id), c.name + " is in. Tick the accounts that should use it.") }, "Add")),
       h("div", { class: "small muted", style: "margin-top:4px" }, c.about),
+      c.needs && c.needs.length ? h("div", { class: "small", style: "margin-top:4px" }, "Needs " + c.needs.map((n) => (Array.isArray(n) ? n : [n]).map((x) => (S.catalog.find((k) => k.id === x) || { name: x }).name).join(" or ")).join(", ") + ".") : null,
       h("div", { class: "small", style: "margin-top:4px" }, h("a", { href: "#", onclick: (e) => { e.preventDefault(); bcc.ask("open-external", c.home); } }, hostOf(c.home)))))));
   }
   return out;

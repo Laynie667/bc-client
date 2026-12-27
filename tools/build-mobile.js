@@ -1,7 +1,7 @@
 // npm run mobile:build: puts the phone app's web parts together (then `npx cap sync android` copies them into the
 // Android project, and Gradle builds the app).
 //   mobile/src/*                 the home screen, copied to mobile/www/
-//   src/main/userscript.js, addsource.js, hosts.js   the desktop's own code, wrapped for a web page (mobile/www/shared.js)
+//   src/main/userscript.js, addsource.js, hosts.js, clashes.js   the desktop's own code, wrapped for a web page (mobile/www/shared.js)
 //   src/catalog.json             the add-on list (in shared.js too)
 //   src/game/agent.js            the helper, the same file the desktop puts in its game pages -> android/.../assets/bcc/
 //   (iPhone) agent.js, and Android's shim.js and runner.js (the same page side) -> ios/App/App/bcc/, then `npx cap sync ios`
@@ -47,6 +47,7 @@ ${wrapModule("userscript", "src/main/userscript.js",
 ${wrapModule("addsource", "src/main/addsource.js",
     `var Buffer = { byteLength: function (s) { return new TextEncoder().encode(String(s)).length; } };`)}
 ${wrapModule("hosts", "src/main/hosts.js")}
+${wrapModule("clashes", "src/main/clashes.js")}
 `;
   fs.writeFileSync(path.join(www, "shared.js"), shared);
 

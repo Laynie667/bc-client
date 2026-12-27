@@ -59,8 +59,8 @@ await core.addons.installKnown("farmhand-companion");
 ok(core.addons.all().map((a) => a.id).join() === "bcx,fusam,farmhand-companion", "list add-ons go in");
 ok(disk.get("addons/farmhand-companion.user.js") === companion && fetched.includes(comp.url), "a userscript's copy is kept");
 ok(!disk.has("addons/bcx.user.js"), "a plain script isn't kept: it loads from its own site each time");
-let threw = ""; try { await core.addons.installKnown("lc"); } catch (e) { threw = e.message; }
-ok(/Little|taken|gone|down/i.test(threw) || threw.length > 0, "one taken down at its source isn't put in", threw);
+let threw = ""; try { await core.addons.installKnown("bcplus"); } catch (e) { threw = e.message; }
+ok(/dropped|taken|gone|down/i.test(threw), "one dropped from its list for a good reason isn't put in", threw);
 
 // your own: pasted, and a link
 const mine = "// ==UserScript==\n// @name My Thing\n// @version 1.0\n// @match *://*/*\n// ==/UserScript==\nwindow.__mine = (window.__mine || 0) + 1;";

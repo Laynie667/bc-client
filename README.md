@@ -57,10 +57,10 @@ all open.
 at the end of the tabs, or a quick-bar button). The client runs the farm's own studio from its folder, on this
 computer only, or uses the one you already started from its .bat.
 
-**Add-ons without Tampermonkey.** Put add-ons in from the built-in list (FUSAM, WCE, BCX, BC+, LSCG, MBS, ECHS, ULTRAbc,
-Themed, Responsive, TTS, MoonCEBC, NFT, ABCL, MPA, Echo's Clothing Mod, SCE, Freya's Better Maps, Hypno Reverie, and
-the farm's own: Companion, Dispensary, Deed, Farm Watcher, and for the farm's bot account the Bot and its eight farm
-add-ons), or one of your own:
+**Add-ons without Tampermonkey.** Put add-ons in from the built-in list, in four parts: the farm's own (Companion,
+Dispensary, Deed, Farm Watcher, and for the farm's bot account the Bot and its eight farm add-ons), the add-ons the
+farm works with (LSCG, BCX, ECHS, MBS, WCE, ABCL, MPA, Echo's Clothing Mod, SCE, Freya's Better Maps), FUSAM's whole
+list, and Liko's whole list (with his PCM loader). One that's on two lists is listed once. Or put in one of your own:
 - **A link:** a script's address, a GitHub or GitLab page for one (its raw file is used), or a bookmarklet
   (`javascript:…`, the kind many BC add-ons install by: the script it loads is read out of it).
 - **A file** on your computer: pick it with **From a file…**, or drop it anywhere on the window. A link dropped on the
@@ -70,9 +70,14 @@ add-ons), or one of your own:
 - Whichever way, you see what it is before it goes in: its name, version and author, where it comes from, the
   addresses its code names, and anything worth knowing (it runs code it downloads, it puts other scripts in the page,
   it isn't meant for the game's site). Nothing is saved or run till you press **Add it**.
-- BC+ (FUSAM dropped it on Dec 16, 2026) is on the list, locked to the copy that was checked: a changed file doesn't
-  load till a client update. Littlish Club's author took its files down, so it's off the list; one put in before
-  stays listed, not loaded, so you can take it out.
+- An add-on dropped from its list for a good reason isn't offered or loaded: BC+ (FUSAM dropped it on Dec 16, 2026).
+  One put in before stays listed, not loaded, so you can take it out. DOGS and Littlish Club are back (FUSAM put them
+  back on Dec 24).
+- An add-on you put in by its link that's also on the list counts as the list's one: Add doesn't make a second copy.
+- **Clashes:** add-ons that don't get on together (two that answer for you automatically, two that read the chat
+  aloud, two trance add-ons, Liko's PCM loading a plugin the client loads too, the same add-on in twice), or one
+  missing an add-on it needs, are said on the account's card, while you tick its add-ons, and in bug reports.
+  Nothing is switched off for you.
 - Userscripts get everything they expect: `GM_getValue`/`GM_setValue` (kept per account, and per add-on), menu
   commands (in the tab's menu and the quick bar), `GM_xmlhttpRequest` (only for add-ons that ask for it), `GM_addStyle`,
   `GM_info` and the rest.

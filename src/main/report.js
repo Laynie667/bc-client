@@ -19,7 +19,7 @@ function scrubber(names) {
   };
 }
 
-// what: { client, system, account, status, safe, injected, skipped, mods, errors, crashes, events, cost, compat, about, hide }
+// what: { client, system, account, status, safe, injected, skipped, mods, clashes, errors, crashes, events, cost, compat, about, hide }
 function build(what) {
   const L = [];
   const add = (...x) => L.push(...x);
@@ -33,6 +33,12 @@ function build(what) {
   if (what.skipped && what.skipped.length) add(`- Not loaded: ${what.skipped.map((s) => s.name + " (" + s.why + ")").join("; ")}`);
   if (what.memMB) add(`- Memory: ${what.memMB} MB for this window${what.status.heap ? ", " + what.status.heap + " MB of it the page's own" : ""}`);
   add("");
+  // (v0.8) add-ons that don't get on, by the client's list
+  if (what.clashes && what.clashes.length) {
+    add("## Add-ons that may not get on");
+    for (const c of what.clashes) add(`- ${c.level === "needs" ? "Needs" : c.level === "watch" ? "Worth a look" : "Clash"}: ${c.text}`);
+    add("");
+  }
   if (what.crashes && what.crashes.length) {
     add("## Crashes and hangs");
     for (const c of what.crashes) add(`- ${fmtTime(c.at)}: ${c.reason}${c.mem ? ", " + c.mem + " MB" : ""}${c.heavy && c.heavy.length ? "; busiest add-ons just before: " + c.heavy.map((h) => h.mod + " " + h.perMin + " ms/min").join(", ") : ""}`);

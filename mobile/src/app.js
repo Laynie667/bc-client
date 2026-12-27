@@ -155,6 +155,15 @@
           x.fusamId ? h("small", { style: "display:block" }, "Also on FUSAM's list: if FUSAM is on and you pick it there, FUSAM's copy loads instead.") : null)))
         : h("small", null, "No add-ons yet: put some in from the Add-ons tab."));
 
+      // (v0.8) add-ons that don't get on, said while you tick them (nothing's switched off)
+      const clashBox = h("div", null);
+      const recheck = () => {
+        const ids = [...picks.querySelectorAll("input[data-addon]")].filter((c) => c.checked).map((c) => c.dataset.addon);
+        const list = BCC.mods.clashes ? BCC.mods.clashes.check(core.addons.all().filter((x) => ids.includes(x.id)), [], BCC.catalog) : [];
+        clashBox.replaceChildren(...list.map((c) => h("div", { class: "note clash " + (c.level === "clash" || c.level === "twice" ? "bad" : "warn") }, (c.level === "clash" || c.level === "twice" ? "⚠ " : c.level === "needs" ? "＋ " : "◐ ") + c.text)));
+      };
+      picks.addEventListener("change", recheck); recheck();
+
       async function save() {
         const fields = { label: label.value, loginName: login.value, site: site.value, addons: [...picks.querySelectorAll("input[data-addon]")].filter((c) => c.checked).map((c) => c.dataset.addon) };
         for (const c of switches.querySelectorAll("input[data-k]")) fields[c.dataset.k] = c.checked;
@@ -176,7 +185,7 @@
         h("h2", null, "When you play"),
         h("div", { class: "card" }, switches),
         h("h2", null, "Add-ons for this account"),
-        h("div", { class: "card" }, picks),
+        h("div", { class: "card" }, picks, clashBox),
         h("div", { class: "buttons" },
           h("button", { class: "main", onclick: async (e) => { try { await busy(e.currentTarget, "Saving…", save); toast("Saved."); history.back(); } catch (x) { toast(why(x), true); } } }, id ? "Save" : "Add this account")),
         id ? h("h2", null, "More") : null,

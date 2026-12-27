@@ -84,6 +84,9 @@ p.lead { color: var(--dim); margin: 0 0 16px; }
 .chip { font-size: 12px; padding: 1px 8px; border-radius: 999px; background: var(--panel2); color: var(--dim); border: 1px solid var(--line); }
 .chip.good { color: var(--good); border-color: #2f5a43; }
 .chip.warn { color: var(--warn); border-color: #66502a; }
+.clash { padding: 3px 8px; margin-top: 3px; border-radius: 6px; background: var(--panel2); border-left: 3px solid var(--warn); }
+.clash.bad { border-left-color: var(--bad); }
+.clash.bad b { color: var(--bad); } .clash.warn b { color: var(--warn); }
 .chip.bad { color: var(--bad); border-color: #6a3434; }
 .chip.info { color: var(--info); border-color: #34486a; }
 

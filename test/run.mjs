@@ -236,23 +236,29 @@ fs.writeFileSync(path.join(tmp3a, "notes.txt"), "x");
 threw = ""; try { await am3.inspect({ file: path.join(tmp3a, "notes.txt") }); } catch (e) { threw = e.message; }
 ok(/only \.js/.test(threw), "a file that isn't .js: not taken");
 ok((await am3.installUrl("https://github.com/o/r/blob/main/thing.user.js")).id === in1.id, "the old straight-in way takes GitHub pages too (and knows it's in)");
-// the list: BC+ with its fingerprint, Littlish Club gone
-ok(am3.catalog().some((c) => c.id === "bcplus") && !am3.catalog().some((c) => c.id === "lc"), "the list offers BC+, not Littlish Club");
-web["https://seles84.github.io/bc-plus/bcplus.js"] = "window.BCPlus = {};";
-const lb = await am3.inspect({ text: "javascript:(()=>{const s=document.createElement('script');s.src='https://seles84.github.io/bc-plus/bcplus.js?_='+Date.now();document.head.appendChild(s);})()" });
-ok(lb.known && lb.known.id === "bcplus" && lb.known.locked && lb.name === "BC+ (Bondage Club Plus)", "BC+'s own bookmarklet: known as BC+ from the list, locked", lb.known);
+// the list: BC+ dropped (FUSAM, Dec 16), Littlish Club back (FUSAM put it back Dec 24)
+ok(!am3.catalog().some((c) => c.id === "bcplus") && am3.catalog().some((c) => c.id === "lc"), "the list doesn't offer BC+ (dropped); Littlish Club is back");
+const LSCG = "https://littlesera.github.io/LSCG/bundle.js";
+web[LSCG] = "window.LSCG = {};";
+const lb = await am3.inspect({ text: "javascript:(()=>{const s=document.createElement('script');s.src='" + LSCG + "?_='+Date.now();document.head.appendChild(s);})()" });
+ok(lb.known && lb.known.id === "lscg" && lb.name === "LSCG (Little Sera's Club Games)", "an add-on's own bookmarklet: known from the list", lb.known);
 const inb = await am3.confirm(lb.token);
-ok(inb.id === "bcplus" && inb.source === "catalog" && /s.integrity/.test(am3.forPage(["bcplus"], game, "0.4.0").entries[0].code), "...and it goes in the list's way, fingerprint and all");
-ok((await am3.inspect({ text: "https://seles84.github.io/bc-plus/bcplus.js" })).dup.id === "bcplus", "...looked at again: already in");
-threw = ""; try { await am3.installKnown("lc"); } catch (e) { threw = e.message; }
-ok(/took its files down/.test(threw), "...Littlish Club can't be put in");
-const bcp = am3.forPage(["bcplus"], game, "0.4.0").entries[0].code;
-ok(/s\.integrity = "sha384-6yKDvsu1SIzUoS4lsIXxltB2tnw1HfxqaPXdfX0NQHXSmzHYDNjSxmIB6BnJpEUZ"/.test(bcp) && /seles84\.github\.io\/bc-plus\/bcplus\.js"/.test(bcp), "BC+ goes in with its fingerprint: only the copy checked loads");
+ok(inb.id === "lscg" && inb.source === "catalog", "...and it goes in the list's way");
+ok((await am3.inspect({ text: LSCG })).dup.id === "lscg", "...looked at again: already in");
+threw = ""; try { await am3.installKnown("bcplus"); } catch (e) { threw = e.message; }
+ok(/FUSAM dropped it/.test(threw), "...BC+ can't be put in");
+// one locked to a checked copy (the list can still do it: integrity)
+const tmpP = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-"));
+const amP = createAddons(tmpP, { fetchText: async () => { throw new Error("offline"); }, catalog: { addons: [{ id: "pinned", name: "Pinned", kind: "script", url: "https://p.example/p.js", integrity: "sha384-abc" }] } });
+await amP.installKnown("pinned");
+const pp = amP.forPage(["pinned"], game, "0.4.0").entries[0].code;
+ok(/s\.integrity = "sha384-abc"/.test(pp) && /p\.example\/p\.js"/.test(pp), "one locked to a checked copy goes in with its fingerprint: only that copy loads");
+store.flushAll(); fs.rmSync(tmpP, { recursive: true, force: true });
 const tmp4 = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-"));
-fs.writeFileSync(path.join(tmp4, "addons.json"), JSON.stringify([{ id: "lc", name: "Littlish Club", kind: "script", source: "catalog", url: "https://furryzoi.github.io/Littlish-Club/bundle.js" }]));
+fs.writeFileSync(path.join(tmp4, "addons.json"), JSON.stringify([{ id: "bcplus", name: "BC+ (Bondage Club Plus)", kind: "script", source: "catalog", url: "https://seles84.github.io/bc-plus/bcplus.js" }]));
 const am4 = createAddons(tmp4, { fetchText: async () => { throw new Error("offline"); }, catalog });
-const lcp = am4.forPage(["lc"], game, "0.4.0");
-ok(lcp.entries.length === 0 && /took its files down/.test(lcp.skipped[0].why) && am4.catalog().some((c) => c.id === "lc" && c.installed), "a Littlish Club put in before: not loaded, and still listed so it can be taken out");
+const lcp = am4.forPage(["bcplus"], game, "0.4.0");
+ok(lcp.entries.length === 0 && /FUSAM dropped it/.test(lcp.skipped[0].why) && am4.catalog().some((c) => c.id === "bcplus" && c.installed), "a BC+ put in before: not loaded, and still listed so it can be taken out");
 fs.rmSync(tmp3a, { recursive: true, force: true }); fs.rmSync(tmp4, { recursive: true, force: true });
 
 // ── the quick bar ────────────────────────────────────────────────
@@ -314,6 +320,38 @@ store.flushAll();
 fs.rmSync(tmp3, { recursive: true, force: true });
 store.flushAll();
 fs.rmSync(tmp, { recursive: true, force: true });
+
+// ── (v0.8) the list in her order, and add-ons that don't get on ──
+{
+  const CL = require("../src/main/clashes.js");
+  const groups = [...new Set(catalog.addons.map((c) => c.group))];
+  ok(groups.join("|") === "B&B Farm|Works with the farm|FUSAM's list|Liko's list|Dropped", "the list: the farm's own, what it works with, FUSAM's list, Liko's list (and the dropped, hidden)", groups);
+  ok(new Set(catalog.addons.map((c) => c.id)).size === catalog.addons.length, "...every add-on on it once");
+  ok(catalog.addons.filter((c) => c.group === "FUSAM's list")[0].id === "fusam" && catalog.addons.filter((c) => c.group === "Liko's list")[0].id === "liko-pcm", "...each list starts with its own manager");
+  ok(catalog.addons.find((c) => c.id === "bcplus").gone && !catalog.addons.find((c) => c.id === "lc").gone, "BC+ (dropped by FUSAM) isn't offered; Littlish Club (back on FUSAM's list) is");
+  const ids = new Set(catalog.addons.map((c) => c.id));
+  ok(catalog.clashes.every((r) => r.ids.every((x) => ids.has(x)) && (!r.anchor || ids.has(r.anchor))) && catalog.addons.every((c) => (c.needs || []).flat().every((x) => ids.has(x))), "every clash and need names add-ons on the list");
+  const url = (id) => catalog.addons.find((c) => c.id === id).url;
+  const t = (on, fusam) => CL.check(on.map((x) => typeof x === "string" ? { id: x, name: x, url: catalog.addons.some((c) => c.id === x) ? url(x) : "" } : x), fusam || [], catalog);
+  ok(t(["farmhand-companion", "lscg", "bcx"]).length === 0, "the farm's usual set: nothing to say");
+  const c1 = t(["responsive", "liko-responsive"]);
+  ok(c1.length === 1 && c1[0].level === "clash" && /answer twice/.test(c1[0].text), "two auto-answerers: a clash", c1);
+  ok(t(["brbd"]).some((c) => c.level === "needs" && /BCX/.test(c.text)) && !t(["brbd"], ["BCX"]).some((c) => c.level === "needs"), "an add-on that needs BCX says so, unless BCX is on (FUSAM's counts)");
+  ok(!t(["liko-wps", "liko-lce"]).some((c) => c.level === "needs") && t(["liko-wps"]).some((c) => c.level === "needs" && / or /.test(c.text)), "...a need any one of two can fill");
+  const twice = t([{ id: "bnb-farm-add-on-glory-stalls", name: "BnB Farm add-on: Glory stalls", url: url("farmhand-glory-stalls") + "?x=1" }, "farmhand-glory-stalls", "farmhand-bot"]);
+  ok(twice.length === 1 && twice[0].level === "twice", "the same add-on put in by its link and from the list: it runs twice, said so", twice);
+  ok(t([{ id: "bnb-farm-add-on-glory-stalls", name: "g", url: url("farmhand-glory-stalls") }]).some((c) => c.level === "needs" && /Farmhand Bot/.test(c.text)), "...and one put in by link is known by the list (the farm's add-ons need the bot)");
+  ok(t(["liko-pcm", "liko-tts"]).some((c) => c.level === "watch" && /PCM/.test(c.text)) && !t(["liko-pcm"]).length, "Liko's manager with one of his plugins in the client too: worth a look");
+  ok(t(["synapse", "farmhand-companion"]).some((c) => c.level === "watch"), "SYNAPSE at the farm: worth a look");
+  // her farm add-ons went in by link before the list had them: the list counts them as in, and Add doesn't make a second
+  const tmpL = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-"));
+  fs.writeFileSync(path.join(tmpL, "addons.json"), JSON.stringify([{ id: "bnb-farm-add-on-glory-stalls", name: "BnB Farm add-on: Glory stalls", kind: "userscript", source: "url", url: url("farmhand-glory-stalls") }]));
+  const amL = createAddons(tmpL, { fetchText: async () => { throw new Error("offline"); }, catalog });
+  ok(amL.catalog().find((c) => c.id === "farmhand-glory-stalls").installed, "an add-on put in by its link shows as in on the list");
+  const again = await amL.installKnown("farmhand-glory-stalls");
+  ok(again.id === "bnb-farm-add-on-glory-stalls" && amL.all().length === 1, "...and Add gives that one back, not a second copy");
+  store.flushAll(); fs.rmSync(tmpL, { recursive: true, force: true });
+}
 
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

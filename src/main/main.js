@@ -66,6 +66,13 @@ app.whenReady().then(async () => {
   if (!settings.alertsMute || typeof settings.alertsMute !== "object" || Array.isArray(settings.alertsMute)) settings.alertsMute = {};
   const saveSettings = () => writeJson(settingsFile, settings, 50);
   const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, "../catalog.json"), "utf8"));
+  // (v0.8) add-ons that don't get on, for an account: its own (as the client has them) and what it picked in FUSAM
+  const CL = require("./clashes");
+  function clashesFor(a, w) {
+    const on = (a.addons || []).map((id) => addons.get(id)).filter(Boolean);
+    const f = w && w.fusam ? [...new Set([...(w.fusam.account || []), ...(w.fusam.device || [])])] : a.fusamAccount || [];
+    return CL.check(on, (a.addons || []).includes("fusam") ? f : [], catalog);
+  }
   const agentCode = fs.readFileSync(path.join(__dirname, "../game/agent.js"), "utf8") + "\n//# sourceURL=bc-client/agent.js\n";
 
   async function fetchText(url, { timeout = 30000 } = {}) {
@@ -409,7 +416,7 @@ app.whenReady().then(async () => {
       game: { ...state.game, lastSeen: settings.lastGameVersion },
       accounts: accounts.all().map((a) => {
         const w = games.get(a.id);
-        return { ...a, live: w ? { open: true, safe: w.safe, ver: w.ver, screen: w.status.screen || "", room: w.status.room || "", member: w.status.member || 0,
+        return { ...a, clashes: clashesFor(a, w), live: w ? { open: true, safe: w.safe, ver: w.ver, screen: w.status.screen || "", room: w.status.room || "", member: w.status.member || 0,
           name: w.status.name || "", connected: !!w.status.connected, mem: w.mem, cpu: w.cpu, heap: w.status.heap || 0, heapMax: w.status.heapMax || 0, hung: !!w.hungAt, crashes: w.crashes.length,
           injected: w.injected, skipped: w.skipped, cost: games.heaviest(w), menu: w.menu.length, commands: w.menu.map((m) => ({ id: m.id, addonName: m.addonName, caption: m.caption })),
           loginPaused: w.login.paused, fusam: w.fusam || null, ext: w.ext || [], fps: w.fps, off: [...w.off], popped: tabs.popped(a.id), seen: tabs.seen(a.id), provided: w.provided || [] } : { open: false } };
@@ -559,6 +566,8 @@ app.whenReady().then(async () => {
   L("reload", (id, o) => { const w = games.get(id); return w ? games.reload(w, { ...(o || {}), why: (o && o.safe) ? "Reloaded in safe mode." : "Reloaded from the home window." }).then(() => true) : false; });
   L("focus", (id) => { const w = games.get(id); if (w) tabs.choose(id); return !!w; });
   L("close", (id) => { const w = games.get(id); if (w) games.askClose(w); return !!w; });
+  // (v0.8) what clashes among a set of add-ons for an account, while you're still ticking them (nothing's saved)
+  L("clash-check", (acctId, ids) => { const a = accounts.get(acctId); if (!a || !Array.isArray(ids)) return []; return clashesFor({ ...a, addons: ids.filter((x) => typeof x === "string") }, games.get(acctId)); });
   L("addon-known", async (id) => { const a = await addons.installKnown(id); changed(); return a; });
   L("addon-url", async (url) => { const a = await addons.installUrl(url); changed(); return a; });
   L("addon-file", async () => {
@@ -608,7 +617,7 @@ app.whenReady().then(async () => {
     const compat = state.compat ? compatFor(state.compat, w) : "";
     return Report.build({
       client: { version: VERSION }, system: { electron: process.versions.electron, chrome: process.versions.chrome, os: `${os.type()} ${os.release()} (${os.arch()})` },
-      status: st, safe: w ? w.safe : false, injected: w ? w.injected : [], skipped: w ? w.skipped : [], mods: w && w.hooks ? w.hooks.mods : [], fusam: w ? w.fusam : null,
+      status: st, safe: w ? w.safe : false, injected: w ? w.injected : [], skipped: w ? w.skipped : [], mods: w && w.hooks ? w.hooks.mods : [], fusam: w ? w.fusam : null, clashes: a.id ? clashesFor(a, w) : [],
       memMB: w ? w.mem : 0, errors: logbook.errors(acctId, o.errors || 40), crashes: logbook.crashes(acctId, 6), events: logbook.events(acctId, 20),
       cost: w ? games.heaviest(w) : [], compat, about: o.about || "", hide: o.hide !== false, names: [a.name, st.name, a.label, a.loginName].filter(Boolean),
     });

@@ -52,6 +52,9 @@ function createAddons(dir, { fetchText, catalog, onGmFail }) {
   if (!Array.isArray(list)) list = [];
   const save = () => writeJson(file, list, 50);
   const get = (id) => list.find((a) => a.id === id) || null;
+  const plainUrl = (u) => String(u || "").split(/[?#]/)[0];
+  // a list add-on, as it's in: by its list name, or put in by the same address
+  const sameAs = (c) => get(c.id) || (c.url ? list.find((a) => a.url && plainUrl(a.url) === plainUrl(c.url)) || null : null);
   const known = new Map((catalog.addons || []).map((c) => [c.id, c]));
   const codePath = (id) => path.join(codeDir, id + ".user.js");
   // a list add-on as the list has it now: its address, whether it's a module and its name on FUSAM's list can change
@@ -144,7 +147,8 @@ function createAddons(dir, { fetchText, catalog, onGmFail }) {
 
   const api = {
     newer,
-    catalog: () => (catalog.addons || []).filter((c) => !c.gone || get(c.id)).map((c) => ({ ...c, installed: !!get(c.id) })),
+    // (v0.8) one already put in by its link counts as in (her farm add-ons went in by link before the list had them)
+    catalog: () => (catalog.addons || []).filter((c) => !c.gone || sameAs(c)).map((c) => ({ ...c, installed: !!sameAs(c) })),
     all: () => list.map((a) => ({ ...current(a) })),
     get: (id) => { const a = get(id); return a ? { ...current(a) } : null; },
 
@@ -160,6 +164,7 @@ function createAddons(dir, { fetchText, catalog, onGmFail }) {
       const c = known.get(id); if (!c) throw new Error("not on the list: " + id);
       if (c.gone) throw new Error(c.name + ": " + c.gone);
       if (get(id)) return get(id);
+      { const same = sameAs(c); if (same) return { ...same }; }   // (v0.8) already in by its link: not a second copy
       const a = { id, name: c.name, kind: c.kind, source: "catalog", url: c.url, home: c.home || "", fresh: !!c.fresh, module: !!c.module, fusamId: c.fusamId || "", botOnly: !!c.botOnly, added: Date.now() };
       if (c.kind === "userscript") {
         const code = await fetchText(c.url);

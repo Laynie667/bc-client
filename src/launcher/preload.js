@@ -4,7 +4,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 const ASKS = ["state", "acct-add", "acct-update", "acct-password", "acct-remove", "acct-move", "open", "reload", "focus", "close",
-  "addon-known", "addon-url", "addon-file", "addon-look", "addon-look-file", "addon-look-code", "addon-add", "addon-remove", "addon-update", "addon-for", "settings", "game-check", "compat-run",
+  "addon-known", "addon-url", "addon-file", "addon-look", "addon-look-file", "addon-look-code", "addon-add", "addon-remove", "addon-update", "addon-for", "clash-check", "settings", "game-check", "compat-run",
   "report", "save-text", "copy", "open-external", "open-data", "restart", "studio-open", "studio-start", "studio-stop", "studio-restart", "studio-folder", "studio-folder-clear",
   "stage", "tab", "cover", "show-home", "tab-menu", "pop-out", "pop-in", "tab-close", "open-menu", "quick", "quick-config", "quick-kinds"];
 
