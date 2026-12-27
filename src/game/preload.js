@@ -46,6 +46,8 @@ function start(boot) {
     // (v0.9) chat lines as the game showed them, for the client's chat panel
     chat(b) { ipcRenderer.send("bcc:chat", b); },
     answer(ask, v) { ipcRenderer.send("bcc:answer", ask, v); },
+    // (v0.9.2) the page's prompt() box, which Electron hasn't got: the client's own, holdin' the page till it's answered
+    prompt(message, value) { try { const r = ipcRenderer.sendSync("bcc:prompt", String(message).slice(0, 2000), String(value).slice(0, 300)); return typeof r === "string" ? r : null; } catch (e) { return null; } },
     // how the helper should behave in this tab (frames when hidden)
     conf: Object.freeze({ ...(boot.conf || {}) }),
     // the client's asks go to the first one who listens: the helper, which is put in before anything else

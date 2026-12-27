@@ -12,6 +12,13 @@
   const W = window;
   const safe = (fn) => { try { return fn(); } catch (e) { return undefined; } };
 
+  // ── the prompt() box (v0.9.2) ──
+  // Electron has no box for a page's prompt(): add-ons that ask for a line of text with it (BCOM naming a saved outfit,
+  // Alexia, Dec 27) got nothing. The client's own box answers it instead, the same way: text, or null for Cancel.
+  if (typeof bridge.prompt === "function") safe(() => {
+    W.prompt = function prompt(message, value) { return bridge.prompt(message === undefined ? "" : String(message), value === undefined ? "" : String(value)); };
+  });
+
   // ── frames when you're not looking ───────────────────────────────
   // The game draws (and runs most of its screen logic, and so do add-ons) once per animation frame. A browser stops
   // handing out frames to a page nobody can see: a tab you aren't on while Home is up, a minimized window. The game

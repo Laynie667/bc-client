@@ -394,6 +394,20 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       const r = document.getElementById("chat-room-div"); if (r) r.remove(); return 0; })()`);
     settings().chat.dock = false;
 
+    // 12f. (v0.9.2) the page's prompt() box: Electron has none, so BCOM couldn't name a saved outfit (Alexia, Dec 27)
+    {
+      const P = require("./prompt");
+      const typeIn = async (js) => { for (let i = 0; i < 40 && !P.open.size; i++) await sleep(150); const b = [...P.open][0]; if (!b) return false; for (let i = 0; i < 40 && b.webContents.isLoading(); i++) await sleep(100); await b.webContents.executeJavaScript(js); return true; };
+      const got = exec("window.prompt('Name this outfit', 'Outfit 1')");
+      const typed = await typeIn("(() => { const i = document.querySelector('input'); i.value = 'Barn  best 🐄'; document.querySelector('form').requestSubmit(); return 0; })()");
+      const v = await got.catch((e) => "threw: " + e.message);
+      ok(typed && v === "Barn  best 🐄", "an add-on's prompt() box shows (the client's own) and gives back what was typed", { typed, v });
+      const got2 = exec("window.prompt('Name this outfit')");
+      const typed2 = await typeIn("(() => { document.querySelector('button[type=button]').click(); return 0; })()");
+      const v2 = await got2.catch((e) => "threw: " + e.message);
+      ok(typed2 && v2 === null && P.open.size === 0, "...and Cancel gives back nothing, and the box goes", { typed2, v2 });
+    }
+
     // 13. safe mode: no add-ons at all
     await games.reload(w, { safe: true });
     await waitFor(() => w.status.screen === "Login", 120000);

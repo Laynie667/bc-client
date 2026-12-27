@@ -497,6 +497,11 @@ app.whenReady().then(async () => {
   // ── the page's messages (game windows) ──────────────────────────
   ipcMain.on("bcc:boot", (e, href, fusamDevice) => { try { e.returnValue = games.boot(e.sender, String(href || ""), typeof fusamDevice === "string" ? fusamDevice : ""); } catch (err) { console.error(err); e.returnValue = { ok: false }; } });
   ipcMain.on("bcc:status", (e, s) => games.status(e.sender, s));
+  // (v0.9.2) a game page's prompt() box (prompt.js): only from a game tab; the page waits for the answer
+  ipcMain.on("bcc:prompt", (e, message, value) => {
+    if (!games.fromSender(e.sender)) { e.returnValue = null; return; }
+    require("./prompt").ask(games.hostFor(e.sender), String(message || ""), String(value || "")).then((v) => { e.returnValue = typeof v === "string" ? v : null; }, () => { e.returnValue = null; });
+  });
   ipcMain.on("bcc:cost", (e, c) => games.cost(e.sender, c));
   ipcMain.on("bcc:hooks", (e, h) => games.hooks(e.sender, h));
   ipcMain.on("bcc:log", (e, x) => games.log(e.sender, x));

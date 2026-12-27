@@ -479,6 +479,7 @@ function createGameWindows(ctx) {
     all: () => [...wins.values()],
     fill(id, on) { const w = wins.get(id); if (!alive(w)) return; on = !!on; if (w.fill === on) return; w.fill = on; send(w, "chat-fill", { on }); },
     fromSender: (sender) => byContents.get(sender.id) || null,
+    hostFor(sender) { const w = byContents.get(sender.id); return w ? hostOf(w) : null; },
     answer(ask, v) { const f = asks.get(ask); if (f) { asks.delete(ask); f(v); } },
     menu(sender, list) { const w = byContents.get(sender.id); if (!w || !Array.isArray(list)) return; w.menu = list.slice(0, 200).filter((m) => m && typeof m.id === "string").map((m) => ({ id: m.id, addon: String(m.addon), addonName: String(m.addonName || m.addon), caption: String(m.caption).slice(0, 120) })); ctx.onChange(); },
     // the add-on settings pages the game knows about in that tab (for the quick bar)
