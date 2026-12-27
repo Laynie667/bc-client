@@ -637,8 +637,11 @@ html[data-bcc-pip-mode] { cursor: none; }`;
     if (!m.k) return;
     // (v0.9.1) the same line shown twice, once without a reply id (the game's or an add-on's own copy, at once) and once
     // with one (the server's): kept once
-    if (!old && (m.k === "chat" || m.k === "whisper" || m.k === "emote")) {
-      const mid = content ? String(content.getAttribute("msgid") || "") : "", key = m.k + "|" + from + "|" + to + "|" + text, now = Date.now();
+    // (v0.9.2: and in what was already in the log when the panel started readin' it, matched by the game's own time
+    // stamp on the line, as the live test caught on a slow machine)
+    if (m.k === "chat" || m.k === "whisper" || m.k === "emote") {
+      const mid = content ? String(content.getAttribute("msgid") || "") : "", now = Date.now();
+      const key = m.k + "|" + from + "|" + to + "|" + text + (old ? "|" + String(div.getAttribute("data-time") || "") : "");
       chat.twins = (chat.twins || []).filter((x) => now - x.t < 6000);
       if (chat.twins.some((x) => x.key === key && !!x.mid !== !!mid)) return;
       chat.twins.push({ key, mid, t: now });
