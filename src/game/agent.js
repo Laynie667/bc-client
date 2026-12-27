@@ -321,6 +321,7 @@
       sdk: !!W.bcModSdk,
       fusam: safe(fusamState) || null,
       pip: safe(pipHint) || null,
+      fill: fillWant,
     };
     const fps = fpsNow();
     const key = JSON.stringify(s), t = Date.now();
@@ -380,6 +381,66 @@ html[data-bcc-pip-mode] { cursor: none; }`;
   }
   // (while small, follow the page: the visor going on or off, or walking out of the room, changes what's shown)
   setInterval(() => { if (pipOn) { const m = safe(() => pipHint().mode); if (m && m !== pipOn) safe(() => pip({ on: true })); } }, 1000);
+
+  // ── (v0.9.1) the client's chat open on this game: the game's own chat steps aside and the room takes its space (Laynie,
+  // Dec 27: "when the launcher chat is open, it should hide the normal BC chat and stretch the game screen to fill the
+  // emptied space. When it is closed, the normal chat should return.") The same trick as the small window: the game's
+  // picture is made twice as wide as the room, so the room fills what's free and the chat half falls off the edge. The
+  // room's buttons (leave, wardrobe, profile…) and the struggle bar stay, in a strip just above the room, as wide as it.
+  // Only in a chat room with nothing open over it: a character's menu (it needs the right half), the map's colour picker,
+  // the map with its chat dragged shut, or the small window give the game its own layout back at once.
+  // (nothing of the game's own is changed: take the style away and the game puts everything back itself)
+  let fillWant = false, fillSig = "", fillLoop = 0;
+  function fillNow() {
+    const doc = W.document; if (!doc || !doc.documentElement) return;
+    const st = doc.getElementById("bcc-fill-css");
+    const div = doc.getElementById("chat-room-div"), menu = doc.getElementById("chat-room-top-menu");
+    const view = safe(() => doc.getElementById("chat-room-content").getAttribute("data-view")) || "";
+    const split = Number(W.ChatRoomMapViewSplitPosition) || 1000;
+    const ok = fillWant && !pipOn && String(W.CurrentScreen) === "ChatRoom" && W.CurrentCharacter == null && !W.ChatRoomMapViewColorPicker
+      && !!div && !div.hasAttribute("hidden") && !!menu && !(view === "Map" && split >= 2000);
+    if (!ok) {
+      if (st) {
+        st.remove(); fillSig = "";
+        // (back as it was: the log at its newest line, the typing box measured again, as the game does when its chat comes back)
+        W.requestAnimationFrame(() => safe(() => {
+          const log = doc.getElementById("TextAreaChatLog"); if (log) log.scrollTop = log.scrollHeight;
+          const box = doc.getElementById("InputChat"); if (box) box.dispatchEvent(new W.InputEvent("input"));
+        }));
+      }
+      return;
+    }
+    const vw = W.innerWidth, vh = W.innerHeight;
+    const R = view === "Map" ? Math.max(500, Math.min(1500, split)) : 1000;   // the room's width, in the game's units (it's 1000 tall)
+    const bar = doc.getElementById("chat-room-struggle-bar"), barOn = !!(bar && !bar.hidden && bar.parentElement === div);
+    const rows = barOn ? 2 : 1;
+    const sig = [vw, vh, R, rows].join("|");
+    if (st && sig === fillSig) return;
+    fillSig = sig;
+    // the room as big as fits, with the strip (63 of the game's units a row, as the game's own) above it
+    const k = Math.min(vw / R, vh / (1000 + rows * 63));
+    const rowH = Math.max(18, Math.round(63 * k)), roomW = R * k, roomH = 1000 * k;
+    const top = Math.max(0, Math.round((vh - roomH - rows * rowH) / 2));
+    const left = Math.round((vw - roomW) / 2);
+    const stripW = Math.min(vw, Math.round(Math.max(R, 1000) * k)), stripL = Math.round((vw - stripW) / 2);
+    const px = (n) => Math.round(n) + "px";
+    const css = `#MainCanvas { width: ${px(2000 * k)} !important; height: ${px(roomH)} !important; left: ${px(left)} !important; top: ${px(top + rows * rowH)} !important; right: auto !important; bottom: auto !important; margin: 0 !important; }
+#chat-room-div > :not(#chat-room-top-menu):not(#chat-room-struggle-bar) { display: none !important; }
+#chat-room-top-menu, #chat-room-struggle-bar { position: fixed !important; left: ${px(stripL)} !important; width: ${px(stripW)} !important; height: ${px(rowH - 3)} !important; font-size: ${px(rowH * 0.55)} !important; margin: 0 !important; }
+#chat-room-top-menu { top: ${px(top)} !important; }
+#chat-room-struggle-bar { top: ${px(top + rowH)} !important; }`;
+    let el = st;
+    if (!el) { el = doc.createElement("style"); el.id = "bcc-fill-css"; (doc.head || doc.documentElement).appendChild(el); }
+    el.textContent = css;
+  }
+  function fillTick() { fillLoop = 0; safe(fillNow); if (fillWant || W.document.getElementById("bcc-fill-css")) fillLoop = W.requestAnimationFrame(fillTick); }
+  function fill(on) {
+    fillWant = !!on;
+    if (!fillLoop) fillTick();
+    return fillWant;
+  }
+  // (a tab in the background doesn't draw, so a timer keeps it right too: it's ready the moment the tab comes up)
+  setInterval(() => { if (fillWant || fillSig) safe(fillNow); }, 1000);
 
   function join(room) {
     if (!room || !W.ServerIsConnected || !W.Player || !W.Player.MemberNumber) return false;
@@ -522,7 +583,8 @@ html[data-bcc-pip-mode] { cursor: none; }`;
     if (content) text = content.textContent;
     else {
       const c = div.cloneNode(true);
-      for (const x of c.querySelectorAll(".ReplyButton, .chat-room-message-reply, .ChatMessageName, .chat-room-message-popup, .chat-room-message-original")) x.remove();
+      // (v0.9.1: also the game's hidden time-and-sender tag, put on lines without a reply id: it read as "43221397: …")
+      for (const x of c.querySelectorAll(".ReplyButton, .chat-room-message-reply, .ChatMessageName, .chat-room-message-popup, .chat-room-message-original, .chat-room-metadata, .chat-room-time, .chat-room-sender")) x.remove();
       text = c.textContent;
       if (type === "Chat" || type === "Whisper") text = text.replace(/^[^:]*:\s?/, "");
     }
@@ -532,6 +594,14 @@ html[data-bcc-pip-mode] { cursor: none; }`;
     else if (cls.contains("ChatMessageEnterLeave")) m.k = "enter";
     else m.k = { Chat: "chat", Whisper: "whisper", Emote: "emote", Action: "action", Activity: "activity", ServerMessage: "server", LocalMessage: "local" }[type] || "";
     if (!m.k) return;
+    // (v0.9.1) the same line shown twice, once without a reply id (the game's or an add-on's own copy, at once) and once
+    // with one (the server's): kept once
+    if (!old && (m.k === "chat" || m.k === "whisper" || m.k === "emote")) {
+      const mid = content ? String(content.getAttribute("msgid") || "") : "", key = m.k + "|" + from + "|" + to + "|" + text, now = Date.now();
+      chat.twins = (chat.twins || []).filter((x) => now - x.t < 6000);
+      if (chat.twins.some((x) => x.key === key && !!x.mid !== !!mid)) return;
+      chat.twins.push({ key, mid, t: now });
+    }
     if (m.k === "whisper") {
       const other = m.mine ? to : from, C = safe(() => (W.ChatRoomCharacter || []).find((c) => c && c.MemberNumber === other));
       const shown = nameEl ? String(nameEl.textContent || "").trim() : "";
@@ -588,19 +658,60 @@ html[data-bcc-pip-mode] { cursor: none; }`;
       return { ok: true };
     }
     if (!inRoom()) return { ok: false, why: "only in a chat room" };
-    const prev = typeof W.ChatRoomTargetMemberNumber === "number" ? W.ChatRoomTargetMemberNumber : -1;
+    // (the game's own whisper target from before: if a whisper from here is still settling, the one from before that)
+    const prev = wPend ? wPend.prev : typeof W.ChatRoomTargetMemberNumber === "number" ? W.ChatRoomTargetMemberNumber : -1;
+    if (wPend) { clearTimeout(wPend.t); wPend = null; }
     const setTarget = (n) => safe(() => W.ChatRoomSetTarget(n));
-    if (kind === "whisper") {
-      if (!to) return { ok: false, why: "whisper to who?" };
-      if (!(W.ChatRoomCharacter || []).some((c) => c && c.MemberNumber === to)) return { ok: false, why: "they're not in the room" };
+    if (kind !== "whisper") { setTarget(-1); try { return sayIt(text, true); } finally { setTarget(prev); } }
+    return whisperSafe(to, text, prev, setTarget);
+  }
+  // (v0.9.1) a whisper never lands in the room (Laynie, Dec 27: "when a select whispers or a conversation with a specific
+  // person meant to be a whisper, it currently sends as a regular message to the room"). The game's own chat box sends
+  // to its whisper target, and add-ons hook that path in many ways; so while a whisper goes out, whatever the game sends
+  // to the server is watched: a line about to go to the whole room is held back, and the whisper tried once more through
+  // the game's own whisper sender (gags and rules on whispers still apply). If that's no whisper either, nothing goes.
+  // (after a whisper the game keeps them as its whisper target a moment, so an add-on that sends a beat late still whispers)
+  let wPend = null;
+  function settle(prev, setTarget) { if (wPend) clearTimeout(wPend.t); wPend = { prev, t: setTimeout(() => { wPend = null; setTarget(prev); }, 1500) }; }
+  function whisperSafe(to, text, prev, setTarget) {
+    const no = (why) => { setTarget(prev); return { ok: false, why }; };
+    if (!to) return no("whisper to who?");
+    if (!(W.ChatRoomCharacter || []).some((c) => c && c.MemberNumber === to)) return no("they're not in the room");
+    if (/^\s*(\*|\/(me|emote|action|act)\b)/i.test(text)) return no("emotes and actions go to the whole room in the game, so they can't be whispered");
+    const real = W.ServerSend;
+    if (typeof real !== "function") return no("no way to send here");
+    let sent = false, held = 0, heldAs = "", far = false, noTarget = false;
+    const guard = function (type, data) {
+      if (type === "ChatRoomChat" && data && typeof data === "object" && data.Type !== "Hidden" && data.Type !== "LocalMessage") {
+        if (data.Type === "Whisper" && Number(data.Target) === to) sent = true;
+        else if (data.Type === "Whisper") { held++; heldAs = "a whisper to #" + data.Target; return; }
+        else { held++; heldAs = "a " + String(data.Type || "line").toLowerCase() + " to the room (the whisper target was " + W.ChatRoomTargetMemberNumber + ")"; return; }
+      }
+      return real.apply(this, arguments);
+    };
+    W.ServerSend = guard;
+    try {
       setTarget(to);
-    } else setTarget(-1);
-    try { return sayIt(text, true); } finally { setTarget(prev); }
+      if (W.ChatRoomTargetMemberNumber !== to) noTarget = true;
+      else safe(() => sayIt(text, true));
+      // (the chat box went to send it, but not as a whisper to them: once more, by the game's own whisper sender. Only then:
+      // a line a rule stopped isn't tried again another way)
+      if (!sent && held && typeof W.ChatRoomSendWhisper === "function") { const r = safe(() => W.ChatRoomSendWhisper(to, text)); if (r === "target-out-of-range") far = true; }
+    } finally {
+      if (W.ServerSend === guard) W.ServerSend = real;
+      if (noTarget) setTarget(prev); else settle(prev, setTarget);
+    }
+    if (held) safe(() => report("warn", "chat panel: a whisper to #" + to + " was about to go out as " + heldAs + "; held back" + (sent ? ", and sent as a whisper instead" : ""), "", ""));
+    if (sent) return { ok: true };
+    if (far) return { ok: false, why: "they're too far away on the map to whisper to" };
+    if (noTarget) return { ok: false, why: "the game wouldn't take them as the one to whisper to (an add-on may be in the way)" };
+    return { ok: false, why: held ? "held back: the game was about to say it to the room instead of whispering it (" + heldAs + ")" : "the game didn't send it (a rule or an add-on may have stopped it)" };
   }
 
   bridge.onEvent((type, d) => {
     switch (type) {
       case "chat-say": bridge.answer(d.ask, safe(() => chatSay(d)) || { ok: false, why: "it didn't go" }); break;
+      case "chat-fill": safe(() => fill(d && d.on)); break;
       case "menu": { const m = menu.get(d.id); if (m) { try { m.fn(); } catch (e) { report("error", "menu command " + m.caption + ": " + (e && e.message), e && e.stack, ""); } } break; }
       case "xhr": xhrDone(d.id, d.r); break;
       case "login": bridge.answer(d.ask, login(d.name, d.pw)); d.pw = ""; break;

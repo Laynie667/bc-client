@@ -24,18 +24,22 @@ you can be signed in on all of them together.
 
 **The chat, beside the game or in its own window.** Press 💬 on the tab strip: the room's chat docks to the right of
 the game (drag its edge to size it), or goes into a window of its own (⇱, or 💬 from Home), with every open account's
-chat a pick away.
+chat a pick away. While it shows a game's chat, that game's own chat steps aside and the room takes its space (its
+buttons, leave, wardrobe and the rest, stay in a strip above the room); close it and the game's chat comes back.
 - **Channels:** All, Room, Emotes, Whispers, Beeps, OOC (said in brackets), Farm (the farm girl and the farm add-ons'
-  notes), System, a tab for each person you whisper or beep, and channels of your own (from some people, or saying
-  some words).
-- **Colours:** each name in its own colour from the game, lightened if it's too dark to read; whispers, beeps, emotes,
-  actions and notes each look their own; a line that says your name (or your words) lights up. Badges for your owner,
-  lovers, keyholders (the Deed), those you own, friends, and the farm girl.
-- **Saying things:** to the room, a whisper (pick the person, or click their name) or a beep (anyone, by name or
-  number). It goes through the game's own chat box and beep sender, so gags, rules and the add-ons that watch them still
-  have their say.
-- **What it shows** is read from what the game shows: a gagged voice stays garbled, and a name the game hides
-  (sensory deprivation) stays hidden.
+  notes), System, a tab for each person you whisper or beep, and channels of your own. Hide the ones you don't use.
+- **The open channel decides who hears you:** a person's tab only ever whispers them (or beeps them if they've left);
+  a 🔒 private group whispers each of its people (and beeps anyone not in the room), shown as one line; Whispers and
+  Beeps answer the last one you talked to; Room, Emotes and OOC go to the room. A whisper never goes to the room: if the
+  game (or an add-on) was about to say it out loud, it's held back.
+- **Your look:** ready-made themes (Farmhouse, Midnight, Rose, Barn red, Meadow, Paper) or a colour for each kind of
+  line and the background; names in their game colour (kept readable) or not; a colour of your own for someone's name;
+  text size, a 12 or 24 hour clock, compact lines; badges (owner, lover, keyholder…) if you want them.
+- **People:** click a name to whisper or beep them, open their tab, add them to a private group, give their name a
+  colour, or hide their lines here.
+- **Saying things** goes through the game's own chat box and beep sender, so gags, rules and the add-ons that watch
+  them still have their say. **What it shows** is read from what the game shows: a gagged voice stays garbled, and a
+  name the game hides stays hidden.
 - **Search** this account's chat, and its chat log: a file a day on this computer (on by default, kept 30 days; switch
   it off or open its folder in the chat's ⚙). The log is never sent anywhere and never goes in bug reports.
 

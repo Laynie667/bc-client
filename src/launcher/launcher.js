@@ -63,7 +63,7 @@ const chatShown = () => !!(S && S.settings && S.settings.chat && S.settings.chat
 function dock(onGame) {
   const show = onGame && chatShown();
   $("#chatdock").hidden = !show; $("#chatgrip").hidden = !show;
-  if (!show) return;
+  if (!show) { if (chatPanel) chatPanel.tell(); return; }
   document.body.style.setProperty("--dockw", (S.settings.chat.dockW || 380) + "px");
   if (!chatPanel) chatPanel = createChatPanel($("#chatdock"), { mode: "dock" });
   chatPanel.refresh();

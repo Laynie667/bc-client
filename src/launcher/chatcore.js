@@ -44,6 +44,8 @@
     if (/^p:\d+$/.test(id)) return partner(m) === Number(id.slice(2));
     if (ch && typeof ch === "object") {
       const people = ch.people || [];
+      // (v0.9.1) a private group: only the whispers and beeps between you and them
+      if (ch.priv) return (m.k === "whisper" || m.k === "beep") && people.includes(partner(m));
       if (people.length && (people.includes(m.from) || (partner(m) && people.includes(partner(m))))) return true;
       const rx = ch.rx || (ch.rx = wordsRx(ch.words));
       return !!(rx && rx.test(m.text || ""));
@@ -68,13 +70,31 @@
   const lum = (rgb) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }; return 0.2126 * f(rgb[0]) + 0.7152 * f(rgb[1]) + 0.0722 * f(rgb[2]); };
   const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
   const hex = (rgb) => "#" + rgb.map((v) => Math.round(Math.max(0, Math.min(255, v))).toString(16).padStart(2, "0")).join("");
-  function readable(c, bg = "#211b25", fallback = "#ece6ef") {
-    const rgb = parseHex(c), back = parseHex(bg) || [33, 27, 37];
-    if (!rgb) return fallback;
+  // (on a light background, a colour too pale is darkened instead)
+  function readable(c, bg = "#211b25", fallback) {
+    const back = parseHex(bg) || [33, 27, 37], light = lum(back) > 0.4;
+    const rgb = parseHex(c);
+    if (!rgb) return fallback || (light ? "#2a2230" : "#ece6ef");
     let out = rgb;
-    for (let i = 0; i < 20 && contrast(out, back) < 4.5; i++) out = out.map((v) => v + (255 - v) * 0.15);
+    for (let i = 0; i < 20 && contrast(out, back) < 4.5; i++) out = out.map((v) => (light ? v * 0.85 : v + (255 - v) * 0.15));
     return hex(out);
   }
+  const isLight = (bg) => { const b = parseHex(bg); return !!b && lum(b) > 0.4; };
+
+  // (v0.9.1) the colours a chat can be set to, and some ready-made looks (Laynie, Dec 27: "choosing colors, some
+  // customization options"). Each kind of line has one colour: its words, its edge, and a faint wash behind it.
+  const COLOR_KEYS = [
+    ["bg", "Background"], ["text", "What's said"], ["emote", "Emotes"], ["action", "Actions"], ["whisper", "Whispers"],
+    ["beep", "Beeps"], ["ooc", "OOC"], ["farm", "Farm notes"], ["system", "System and comings and goings"], ["mention", "Your name lit up"],
+  ];
+  const THEMES = {
+    "Farmhouse (the usual)": {},
+    "Midnight": { bg: "#0f0c14", text: "#e6e0f0", action: "#a49bc4", whisper: "#c08cff", beep: "#ffcf6e", ooc: "#8f86a6", farm: "#9fd49a", system: "#6f6782", mention: "#8f6bff" },
+    "Rose": { bg: "#2a1620", text: "#ffe6f0", emote: "#ffb3d1", action: "#e0a9c2", whisper: "#ff8fd0", beep: "#ffd49a", ooc: "#c99aae", farm: "#c6e3a7", system: "#a77d90", mention: "#ff5fa2" },
+    "Barn red": { bg: "#24120f", text: "#f6e4d8", action: "#d1a891", whisper: "#f29ac0", beep: "#f5c96b", ooc: "#b8968a", farm: "#b9d98f", system: "#8f7166", mention: "#e2553f" },
+    "Meadow": { bg: "#132018", text: "#e4f2e6", action: "#a9c4ad", whisper: "#e7a3d8", beep: "#f1d48a", ooc: "#93ad98", farm: "#a8e08f", system: "#6f8a74", mention: "#5fd18a" },
+    "Paper (light)": { bg: "#f6f1ea", text: "#2a2230", action: "#6c5a78", whisper: "#9c2f86", beep: "#8a5a00", ooc: "#6d6573", farm: "#3f6b2a", system: "#8a8190", mention: "#d0347c" },
+  };
 
   // a name's badges: what the game said about them, and the farm girl
   function badges(m, farm) {
@@ -83,9 +103,12 @@
     return out.map((b) => ({ id: b, icon: BADGES[b][0], about: BADGES[b][1] }));
   }
 
-  const hhmm = (t) => { const d = new Date(t); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
+  const hhmm = (t, twelve) => {
+    const d = new Date(t), mm = String(d.getMinutes()).padStart(2, "0"), hr = d.getHours();
+    return twelve ? ((hr % 12) || 12) + ":" + mm + (hr < 12 ? "am" : "pm") : String(hr).padStart(2, "0") + ":" + mm;
+  };
 
-  const api = { CHANNELS, BADGES, inChannel, mentions, readable, contrast: (a, b) => contrast(parseHex(a), parseHex(b)), badges, partner, partnerName, isOoc, isFarm, wordsRx, hhmm };
+  const api = { CHANNELS, BADGES, COLOR_KEYS, THEMES, inChannel, mentions, readable, isLight, contrast: (a, b) => contrast(parseHex(a), parseHex(b)), badges, partner, partnerName, isOoc, isFarm, wordsRx, hhmm };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.ChatCore = api;
 })(typeof window !== "undefined" ? window : this);

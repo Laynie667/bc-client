@@ -376,6 +376,14 @@ fs.rmSync(tmp, { recursive: true, force: true });
   ok(CC.badges(L({ b: ["owner", "nonsense"] }), P.farm).map((b) => b.id).join() === "owner" && CC.badges(L({ from: 260239 }), P.farm).some((b) => b.id === "farm"), "badges: the game's own (owner, lover, key…) and the farm girl");
   ok(clean({ k: "chat", text: "x", from: -5, color: "red;background:url(x)", b: ["owner", "admin"], extra: "no" }, Date.now()).from === 0 && clean({ k: "chat", text: "x", color: "red;x" }, 1).color === "" && clean({ k: "script", text: "x" }, 1) === null,
     "a line from a game page is made safe: only its own fields, numbers as numbers, colours as colours, known kinds");
+  // (v0.9.1) the look: a 12-hour clock, colours kept readable on a light background too, the ready-made themes
+  const noon = new Date(2026, 11, 27, 21, 5).getTime();
+  ok(CC.hhmm(noon) === "21:05" && CC.hhmm(noon, true) === "9:05pm" && CC.hhmm(new Date(2026, 11, 27, 0, 7).getTime(), true) === "12:07am", "the clock, in 24 hours or 12");
+  const onPaper = CC.readable("#ffe0f0", "#f6f1ea");
+  ok(CC.contrast(onPaper, "#f6f1ea") >= 4.5 && CC.isLight("#f6f1ea") && !CC.isLight("#211b25"), "a pale name colour is darkened to read on a light background", onPaper);
+  const hexOk = (v) => /^#[0-9a-f]{6}$/i.test(v), keys = CC.COLOR_KEYS.map(([k]) => k);
+  ok(Object.values(CC.THEMES).every((t) => Object.entries(t).every(([k, v]) => keys.includes(k) && hexOk(v))) && Object.keys(CC.THEMES).length >= 5, "every ready-made theme is made of colours the chat can take", Object.keys(CC.THEMES));
+  ok(Object.entries(CC.THEMES).every(([, t]) => !t.bg || ["text", "action", "whisper", "beep", "farm"].every((k) => !t[k] || CC.contrast(t[k], t.bg) >= 4.5)), "...and each reads well on its own background");
   const tmpC = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-chat-"));
   let t = Date.parse("2026-12-27T12:00:00");
   const ch = createChat(tmpC, { now: () => t });

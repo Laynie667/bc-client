@@ -312,6 +312,9 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       setTimeout(() => add("ChatMessageEmote", { "data-sender": "4242", style: "--label-color:#123456" }, "*Pip waves*"), 300);
       setTimeout(() => add("ChatMessageAction ChatMessageNonDialogue", { "data-sender": "4242" }, "(Pip ties a ribbon)"), 400);
       setTimeout(() => add("ChatMessageLocalMessage ChatMessageNonDialogue", { "data-sender": "0" }, "<div>\u{1F33E} a farm note <b>in bold</b></div>"), 500);
+      // (v0.9.1) a line shown twice, as Laynie saw: first without a reply id (the game's hidden time-and-sender tag on it), then the server's copy
+      setTimeout(() => add("ChatMessageChat", { "data-sender": "4242", "data-time": "21:43" }, '<div class="chat-room-metadata"><time class="chat-room-time">21:43</time><span class="chat-room-sender">4242</span></div><button class="ChatMessageName" style="--label-color:#123456">Pip</button>: a twin line'), 600);
+      setTimeout(() => add("ChatMessageChat", { "data-sender": "4242", "data-time": "21:43" }, '<button class="ChatMessageName" style="--label-color:#123456">Pip</button>: <span class="chat-room-message-content" msgid="t2">a twin line</span><div class="chat-room-message-popup"><div class="chat-room-metadata"><time>21:43</time><span>4242</span></div></div>'), 700);
       if (Array.isArray(window.FriendListBeepLog)) window.FriendListBeepLog.push({ MemberNumber: 4243, MemberName: "Moo", Sent: false, Time: new Date(), Message: "a smoke beep" });
       return 0; })()`);
     const lines = await waitFor(() => { const m = chat.get(a.id).msgs; return m.length >= 4 && m.some((x) => x.k === "local") ? m : null; }, 15000);
@@ -319,6 +322,9 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     ok(said && said.text === "hello from the smoke test" && said.name === "Pip" && said.from === 4242 && said.color === "#123456", "the chat panel reads a line as the game shows it: who, their colour, what they said (not the game's buttons)", said);
     ok(lines && lines.some((x) => x.k === "emote" && x.text === "*Pip waves*") && lines.some((x) => x.k === "action" && x.text === "(Pip ties a ribbon)"), "...emotes and actions, each as its own kind", (lines || []).map((x) => x.k));
     ok(lines && lines.some((x) => x.k === "local" && x.text === "\u{1F33E} a farm note in bold"), "...an add-on's note, as plain text");
+    await sleep(1200);
+    const twins = chat.get(a.id).msgs.filter((x) => /twin line/.test(x.text));
+    ok(twins.length === 1 && twins[0].text === "a twin line", "...a line the game shows twice is kept once, without the game's hidden time-and-sender tag", twins.map((x) => x.text));
     const beeped = await waitFor(() => chat.get(a.id).msgs.find((x) => x.k === "beep"), 5000);
     ok(beeped && beeped.from === 4243 && beeped.name === "Moo" && beeped.text === "a smoke beep" && !beeped.mine, "...and a beep, from the game's own beep log", beeped);
     const noRoom = await games.ask(w, "chat-say", { kind: "room", text: "should not go" }), noBeep = await games.ask(w, "chat-say", { kind: "beep", to: 4243, text: "should not go" });
@@ -341,6 +347,45 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     if (chatW) { chatW.close(); await sleep(300); }
     settings().chat.dock = false;
     await exec("(() => { const l = document.getElementById('TextAreaChatLog'); if (l) l.remove(); return 0; })()");
+
+    // 12e. (v0.9.1) a stand-in room on the sign-in page (the game's own functions swapped for stand-ins, and nothing sent to
+    // the server: what the page sends is only written down): a whisper whose chat box path an add-on spoils (it ignores the
+    // whisper target, as Laynie saw a whisper go to the room) is held back and goes as a whisper; and the room fill: the
+    // client's chat showing this game hides the game's chat and gives the room its space, and closing it puts it back
+    await home().webContents.executeJavaScript("bcc.ask('chat-prefs', { dock: false }).then(() => 0)"); await sleep(500);
+    await exec(`(() => { const W = window, keep = W.__smokeKeep = {};
+      for (const k of ["CurrentScreen", "CurrentCharacter", "ServerPlayerIsInChatRoom", "ChatRoomCharacter", "ChatRoomTargetMemberNumber", "ChatRoomSetTarget", "ChatRoomSendChat", "ChatRoomSendWhisper", "ServerSend", "ChatRoomMapViewSplitPosition"]) keep[k] = W[k];
+      W.__sent = [];
+      W.ServerSend = (type, data) => { W.__sent.push({ type, data: JSON.parse(JSON.stringify(data || null)) }); };
+      W.ServerPlayerIsInChatRoom = () => true; W.ChatRoomCharacter = [{ MemberNumber: 4242, Name: "Pip" }]; W.ChatRoomTargetMemberNumber = -1;
+      W.ChatRoomSetTarget = (n) => { W.ChatRoomTargetMemberNumber = n; };
+      W.ChatRoomSendChat = () => { const b = document.getElementById("InputChat"); ServerSend("ChatRoomChat", { Type: "Chat", Content: b.value }); b.value = ""; };   // (a spoiled path)
+      W.ChatRoomSendWhisper = (t, m) => { ServerSend("ChatRoomChat", { Type: "Whisper", Target: t, Content: m }); return true; };
+      const room = document.createElement("div"); room.id = "chat-room-div"; room.innerHTML = '<div id="chat-room-top-menu"><button>Leave</button></div><div id="TextAreaChatLog2">log</div><div id="chat-room-bot"><textarea id="InputChat"></textarea></div>';
+      document.body.appendChild(room);
+      W.CurrentScreen = "ChatRoom"; W.CurrentCharacter = null;
+      return 0; })()`);
+    const wh = await games.ask(w, "chat-say", { kind: "whisper", to: 4242, text: "a smoke secret" });
+    const sentOut = await exec("JSON.stringify(window.__sent)").then((x) => JSON.parse(x || "[]")).catch(() => []);
+    ok(wh && wh.ok && sentOut.length === 1 && sentOut[0].data.Type === "Whisper" && sentOut[0].data.Target === 4242 && !sentOut.some((x) => x.data && x.data.Type === "Chat"),
+      "a whisper from the panel never goes to the room: an add-on spoiling the chat box's whisper is held back, and it goes as a whisper", { wh, sentOut });
+    const emo = await games.ask(w, "chat-say", { kind: "whisper", to: 4242, text: "*waves*" });
+    ok(emo && !emo.ok && /whole room/.test(emo.why), "...and an emote isn't whispered (the game would show it to everyone)", emo);
+    await exec("(() => { window.__sent.length = 0; return 0; })()");
+    const toAll = await games.ask(w, "chat-say", { kind: "room", text: "to everyone" });
+    const sentRoom = await exec("JSON.stringify(window.__sent)").then((x) => JSON.parse(x || "[]")).catch(() => []);
+    ok(toAll && toAll.ok && sentRoom.length === 1 && sentRoom[0].data.Type === "Chat", "...while a line to the room still goes to the room", sentRoom);
+    tabs.choose(a.id); await sleep(400);
+    await home().webContents.executeJavaScript("bcc.ask('chat-prefs', { dock: true }).then(() => 0)");
+    const filled = await waitFor(() => exec("(() => { const st = document.getElementById('bcc-fill-css'), c = document.getElementById('MainCanvas'), m = document.getElementById('chat-room-top-menu'), b = document.getElementById('chat-room-bot'); return st && c && m && b ? JSON.stringify({ cw: c.clientWidth, vw: innerWidth, menu: getComputedStyle(m).position, bot: getComputedStyle(b).display }) : ''; })()"), 10000);
+    const fl = filled ? JSON.parse(filled) : null;
+    ok(fl && fl.cw > fl.vw && fl.menu === "fixed" && fl.bot === "none", "with the client's chat showing this game, the game's own chat steps aside, the room takes the space, and its buttons stay", fl);
+    await home().webContents.executeJavaScript("document.querySelector('#chatdock button[title=\"Hide the chat\"]').click(); 0");
+    const back = await waitFor(() => exec("(() => !document.getElementById('bcc-fill-css') && getComputedStyle(document.getElementById('chat-room-bot')).display !== 'none')()"), 10000);
+    ok(back, "...and closing the client's chat gives the game its own chat back");
+    await exec(`(() => { const W = window, keep = W.__smokeKeep || {}; for (const [k, v] of Object.entries(keep)) W[k] = v; delete W.__smokeKeep; delete W.__sent;
+      const r = document.getElementById("chat-room-div"); if (r) r.remove(); return 0; })()`);
+    settings().chat.dock = false;
 
     // 13. safe mode: no add-ons at all
     await games.reload(w, { safe: true });

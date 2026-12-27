@@ -69,7 +69,9 @@ app.whenReady().then(async () => {
   const { createChat } = require("./chat");
   const chatStore = createChat(dataDir);
   chatFlush = () => chatStore.flush();
-  const CHAT_DEFAULTS = { log: true, keepDays: 30, dock: false, dockW: 380, follow: true, font: 14, times: true, words: [], channels: [], farm: [260239], withRoom: false };
+  const CHAT_DEFAULTS = { log: true, keepDays: 30, dock: false, dockW: 380, follow: true, font: 14, times: true, words: [], channels: [], farm: [260239], withRoom: false, hideGame: true,
+    hidden: [], colors: {}, people: {}, muted: [], nameColors: true, enter: true, badges: false, clock: "24", compact: false };
+  const CHAT_CHANS = ["room", "emote", "whisper", "beep", "ooc", "farm", "system"], CHAT_COLORS = ["bg", "text", "emote", "action", "whisper", "beep", "ooc", "farm", "system", "mention"];
   function chatClean(p) {
     const d = CHAT_DEFAULTS, o = p && typeof p === "object" ? p : {};
     const num = (v, lo, hi, def) => (Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v) : def);
@@ -77,9 +79,14 @@ app.whenReady().then(async () => {
     const members = (a) => (Array.isArray(a) ? a : []).map(Number).filter((n) => Number.isInteger(n) && n > 0 && n < 1e9).slice(0, 50);
     return {
       log: o.log !== false, keepDays: num(o.keepDays, 1, 365, d.keepDays), dock: !!o.dock, dockW: num(o.dockW, 260, 900, d.dockW), follow: o.follow !== false,
-      font: num(o.font, 11, 22, d.font), times: o.times !== false, words: words(o.words, 30), farm: Array.isArray(o.farm) ? members(o.farm) : d.farm.slice(), withRoom: !!o.withRoom,
-      channels: (Array.isArray(o.channels) ? o.channels : []).slice(0, 20).map((c) => (c && typeof c === "object" ? { id: String(c.id || "").replace(/[^a-z0-9_-]/gi, "").slice(0, 30), name: String(c.name || "").trim().slice(0, 30), people: members(c.people), words: words(c.words, 20) } : null))
-        .filter((c) => c && c.id && c.name && (c.people.length || c.words.length)),
+      font: num(o.font, 11, 22, d.font), times: o.times !== false, hideGame: o.hideGame !== false,
+      // (v0.9.1) the look: channels left out, colours, a colour of your own for some names, people whose lines are hidden here
+      hidden: (Array.isArray(o.hidden) ? o.hidden : []).filter((c) => CHAT_CHANS.includes(c)),
+      colors: Object.fromEntries(CHAT_COLORS.filter((k) => o.colors && /^#[0-9a-f]{6}$/i.test(String(o.colors[k]))).map((k) => [k, String(o.colors[k]).toLowerCase()])),
+      people: Object.fromEntries(Object.entries(o.people && typeof o.people === "object" ? o.people : {}).filter(([k, v]) => /^\d{1,9}$/.test(k) && Number(k) > 0 && /^#[0-9a-f]{6}$/i.test(String(v))).slice(0, 100).map(([k, v]) => [k, String(v).toLowerCase()])),
+      muted: members(o.muted), nameColors: o.nameColors !== false, enter: o.enter !== false, badges: o.badges === true,   // (badges off unless asked for: Laynie, Dec 27, "really noisey") clock: o.clock === "12" ? "12" : "24", compact: !!o.compact, words: words(o.words, 30), farm: Array.isArray(o.farm) ? members(o.farm) : d.farm.slice(), withRoom: !!o.withRoom,
+      channels: (Array.isArray(o.channels) ? o.channels : []).slice(0, 20).map((c) => (c && typeof c === "object" ? { id: String(c.id || "").replace(/[^a-z0-9_-]/gi, "").slice(0, 30), name: String(c.name || "").trim().slice(0, 30), people: members(c.people).slice(0, 10), words: words(c.words, 20), priv: !!c.priv } : null))
+        .filter((c) => c && c.id && c.name && (c.priv ? c.people.length : c.people.length || c.words.length)),
     };
   }
   settings.chat = chatClean(settings.chat);
@@ -341,7 +348,14 @@ app.whenReady().then(async () => {
     onGameVersion: (ver) => sawVersion(ver, "page"),
     onNotify: (w, n) => alert(w, n),
     onChat: (w, b) => chatIn(w, b),
+    chatFill: (id) => chatFillWanted(id),
   });
+
+  // (v0.9.1) which account each chat panel is showing (the one beside the game, the one in its own window): that game hides
+  // its own chat and gives the room the space, and gets it back when the panel closes or moves on (Laynie, Dec 27)
+  const chatShowing = { home: "", win: "" };
+  function chatFillWanted(id) { return !!id && settings.chat.hideGame !== false && (chatShowing.home === id || chatShowing.win === id); }
+  function chatFillSync() { for (const w of games.all()) games.fill(w.id, chatFillWanted(w.id)); }
 
   // ── alerts from add-ons (their own pages' notify()) ─────────────
   // Kept in memory only (the newest 100). A desktop alert comes up when that game isn't on screen, or always when the
@@ -475,7 +489,7 @@ app.whenReady().then(async () => {
     me.webContents.on("will-navigate", (e) => e.preventDefault());
     const keep = () => { try { if (!me.isDestroyed() && !me.isMinimized()) { settings.chatBounds = me.getNormalBounds(); saveSettings(); } } catch (e) { /* fine */ } };
     me.on("resize", keep); me.on("move", keep);
-    me.on("closed", () => { if (chatWin === me) chatWin = null; changed(); });
+    me.on("closed", () => { if (chatWin === me) chatWin = null; chatShowing.win = ""; chatFillSync(); changed(); });
     changed();
     return true;
   }
@@ -671,7 +685,15 @@ app.whenReady().then(async () => {
     return r && typeof r === "object" ? { ok: !!r.ok, why: String(r.why || "").slice(0, 200) } : { ok: false, why: "the game didn't answer" };
   });
   L("chat-search", (acct, q) => chatStore.search(String(acct || ""), String(q || "").slice(0, 100), { days: settings.chat.keepDays }));
-  L("chat-prefs", (p) => { settings.chat = chatClean({ ...settings.chat, ...(p && typeof p === "object" ? p : {}) }); saveSettings(); changed(); return settings.chat; });
+  L("chat-prefs", (p) => { settings.chat = chatClean({ ...settings.chat, ...(p && typeof p === "object" ? p : {}) }); saveSettings(); chatFillSync(); changed(); return settings.chat; });
+  ipcMain.handle("L:chat-showing", (e, acct) => {
+    const id = typeof acct === "string" && accounts.get(acct) ? acct : "";
+    if (home && !home.isDestroyed() && e.sender === home.webContents) chatShowing.home = id;
+    else if (chatWin && !chatWin.isDestroyed() && e.sender === chatWin.webContents) chatShowing.win = id;
+    else throw new Error("only the chat panels say what they show");
+    chatFillSync();
+    return true;
+  });
   L("chat-pop", () => openChatWin());
   L("chat-dock", () => { settings.chat = chatClean({ ...settings.chat, dock: true }); saveSettings(); if (chatWin && !chatWin.isDestroyed()) chatWin.close(); changed(); const hw = makeHome(); if (hw.isMinimized()) hw.restore(); hw.show(); hw.focus(); return true; });
   L("chat-folder", (acct) => { const f = chatStore.folder(acct ? String(acct) : ""); fs.mkdirSync(f, { recursive: true }); shell.openPath(f); return true; });

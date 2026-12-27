@@ -7,7 +7,7 @@ const ASKS = ["state", "acct-add", "acct-update", "acct-password", "acct-remove"
   "addon-known", "addon-url", "addon-file", "addon-look", "addon-look-file", "addon-look-code", "addon-add", "addon-remove", "addon-update", "addon-for", "clash-check", "settings", "game-check", "compat-run",
   "report", "save-text", "copy", "open-external", "open-data", "restart", "studio-open", "studio-start", "studio-stop", "studio-restart", "studio-folder", "studio-folder-clear",
   "stage", "tab", "cover", "show-home", "tab-menu", "pop-out", "pop-in", "tab-close", "open-menu", "quick", "quick-config", "quick-kinds",
-  "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-pop", "chat-dock", "chat-folder"];
+  "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-pop", "chat-dock", "chat-folder", "chat-showing"];
 
 contextBridge.exposeInMainWorld("bcc", {
   ask(name, ...args) { if (!ASKS.includes(name)) return Promise.reject(new Error("no such ask: " + name)); return ipcRenderer.invoke("L:" + name, ...args); },
