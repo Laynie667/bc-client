@@ -353,5 +353,48 @@ fs.rmSync(tmp, { recursive: true, force: true });
   store.flushAll(); fs.rmSync(tmpL, { recursive: true, force: true });
 }
 
+// ── (v0.9) the chat panel: channels, colours, mentions, and each account's chat kept (and logged) ──
+{
+  const CC = require("../src/launcher/chatcore.js");
+  const { createChat, clean } = require("../src/main/chat.js");
+  const P = { farm: [260239] };
+  const L = (o) => ({ k: "chat", from: 600, name: "Pip", to: 0, toName: "", text: "hi", mine: false, b: [], ...o });
+  const where = (m) => CC.CHANNELS.map((c) => c.id).filter((id) => CC.inChannel(m, id, P));
+  ok(where(L({})).join() === "all,room", "a line said out loud: All and Room", where(L({})));
+  ok(where(L({ text: "(brb, tea)" })).join() === "all,ooc", "...in brackets it's OOC, not Room");
+  ok(where(L({ k: "emote", text: "*Pip waves*" })).join() === "all,emote" && where(L({ k: "activity" })).join() === "all,emote", "emotes and activities: Emotes");
+  ok(where(L({ k: "whisper", to: 700 })).join() === "all,whisper" && where(L({ k: "beep", from: 260239 })).join() === "all,beep", "whispers and beeps each their own (a beep from the farm girl isn't a farm note)");
+  ok(where(L({ from: 260239, name: "Farm girl" })).includes("farm") && where(L({ k: "local", from: 0, text: "\u{1F33E} Milked: 2 L" })).join() === "all,farm", "the farm girl and the farm add-ons' notes: Farm");
+  ok(where(L({ k: "local", from: 0, text: "WCE: settings saved" })).join() === "all,system" && where(L({ k: "enter", text: "Moo entered" })).join() === "all,system", "other add-on notes and comings and goings: System");
+  ok(CC.inChannel(L({ k: "whisper", mine: true, from: 1, to: 700 }), "p:700", P) && CC.inChannel(L({ k: "beep", from: 700 }), "p:700", P) && !CC.inChannel(L({ from: 700 }), "p:700", P), "a person's tab: your whispers and beeps with them, both ways");
+  const mine = { id: "c:x", people: [700], words: ["ribbon", "milk"] };
+  ok(CC.inChannel(L({ from: 700 }), mine, P) && CC.inChannel(L({ text: "she won a Ribbon!" }), mine, P) && !CC.inChannel(L({ text: "ribbons" }), mine, P), "your own channel: from those people, or saying those words (whole words)");
+  ok(CC.mentions(L({ text: "hey Laynie, look" }), { name: "Laynie" }, []) && !CC.mentions(L({ text: "hey Laynie", mine: true }), { name: "Laynie" }, []) && CC.mentions(L({ text: "good pet" }), { name: "X" }, ["pet"]) && !CC.mentions(L({ text: "petals" }), { name: "X" }, ["pet"]),
+    "a line that says your name or your words lights up (not your own, not inside other words)");
+  const dark = CC.readable("#101010"), fine = CC.readable("#ffd0e0");
+  ok(CC.contrast(dark, "#211b25") >= 4.5 && fine === "#ffd0e0" && CC.readable("not a colour") === "#ece6ef", "a dark name colour is lightened to read on the panel; a readable one is left alone", { dark, fine });
+  ok(CC.badges(L({ b: ["owner", "nonsense"] }), P.farm).map((b) => b.id).join() === "owner" && CC.badges(L({ from: 260239 }), P.farm).some((b) => b.id === "farm"), "badges: the game's own (owner, lover, key…) and the farm girl");
+  ok(clean({ k: "chat", text: "x", from: -5, color: "red;background:url(x)", b: ["owner", "admin"], extra: "no" }, Date.now()).from === 0 && clean({ k: "chat", text: "x", color: "red;x" }, 1).color === "" && clean({ k: "script", text: "x" }, 1) === null,
+    "a line from a game page is made safe: only its own fields, numbers as numbers, colours as colours, known kinds");
+  const tmpC = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-chat-"));
+  let t = Date.parse("2026-12-27T12:00:00");
+  const ch = createChat(tmpC, { now: () => t });
+  const got = ch.add("acct1", { msgs: [L({ t, text: "first" }), L({ t, k: "beep", from: 700, name: "Moo", text: "" }), { k: "nope" }], people: [{ member: 600, name: "Pip", color: "#abc" }], me: { member: 1, name: "Me" }, room: "Barn" }, { log: true });
+  ok(got.length === 2 && got[0].id === "acct1:1" && ch.get("acct1").room === "Barn" && ch.get("acct1").people[0].name === "Pip", "lines come in with ids, and who's in the room", got.map((m) => m.id));
+  ok(ch.add("acct1", { msgs: [L({ t, text: "first", old: true })] }, { log: true }).length === 0 && ch.add("acct1", { msgs: [L({ t, text: "first" })] }, { log: true }).length === 1, "a line the game already had (when the helper came back) isn't kept twice; a new one the same is");
+  for (let i = 0; i < 1600; i++) ch.add("acct1", { msgs: [L({ t, text: "line " + i })] });
+  ok(ch.get("acct1").msgs.length === 1500 && ch.get("acct1").msgs[0].text === "line 100", "the last 1,500 lines are kept in memory");
+  ch.flush();
+  const logFile = path.join(tmpC, "chat", "acct1", "2026-12-27.jsonl");
+  ok(fs.existsSync(logFile) && fs.readFileSync(logFile, "utf8").trim().split("\n").length === 3, "...and only lines from a logging account go in the day's log file");
+  ok(ch.search("acct1", "first").length >= 1 && ch.search("acct1", "line 1599").length === 1 && ch.search("acct1", "x").length === 0, "search finds lines (two letters or more)");
+  const ch2 = createChat(tmpC, { now: () => t });
+  ok(ch2.search("acct1", "first").length === 1 && ch2.search("acct1", "Moo").length === 1 && ch2.get("acct1").msgs.length === 0, "...in the log too, after a restart (the same line at the same moment, once)");
+  ch2.add("acct2", { msgs: [L({ t, text: "kept" })] }, { log: true }); ch2.flush();
+  t += 40 * 864e5;
+  ok(createChat(tmpC, { now: () => t }).prune(30) === 2 && !fs.existsSync(path.join(tmpC, "chat", "acct1")), "logs older than the days kept are cleared away");
+  fs.rmSync(tmpC, { recursive: true, force: true });
+}
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

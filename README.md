@@ -22,6 +22,23 @@ you can be signed in on all of them together.
   The game's own frame caps (Preferences → Graphics) still apply; Health warns when the "unfocused" one is slowing
   your games.
 
+**The chat, beside the game or in its own window.** Press 💬 on the tab strip: the room's chat docks to the right of
+the game (drag its edge to size it), or goes into a window of its own (⇱, or 💬 from Home), with every open account's
+chat a pick away.
+- **Channels:** All, Room, Emotes, Whispers, Beeps, OOC (said in brackets), Farm (the farm girl and the farm add-ons'
+  notes), System, a tab for each person you whisper or beep, and channels of your own (from some people, or saying
+  some words).
+- **Colours:** each name in its own colour from the game, lightened if it's too dark to read; whispers, beeps, emotes,
+  actions and notes each look their own; a line that says your name (or your words) lights up. Badges for your owner,
+  lovers, keyholders (the Deed), those you own, friends, and the farm girl.
+- **Saying things:** to the room, a whisper (pick the person, or click their name) or a beep (anyone, by name or
+  number). It goes through the game's own chat box and beep sender, so gags, rules and the add-ons that watch them still
+  have their say.
+- **What it shows** is read from what the game shows: a gagged voice stays garbled, and a name the game hides
+  (sensory deprivation) stays hidden.
+- **Search** this account's chat, and its chat log: a file a day on this computer (on by default, kept 30 days; switch
+  it off or open its folder in the chat's ⚙). The log is never sent anywhere and never goes in bug reports.
+
 **More power for drawing.**
 - The client asks Windows for the fast graphics card. On a laptop with two, browsers usually get the power-saving one;
   on Laynie's computer that's the Intel chip against the RTX 4060, and canvas drawing went from 466 ms to 260 ms in a

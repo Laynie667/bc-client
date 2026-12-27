@@ -473,8 +473,134 @@ html[data-bcc-pip-mode] { cursor: none; }`;
     onNew(fn) { if (typeof fn === "function" && fitsHeard.size < 8) fitsHeard.add(fn); },
   });
 
+  // ── (v0.9) the chat, for the client's chat panel ─────────────────
+  // Read from what the game shows (its chat log on screen, and its beep log), never from the wire: a gagged voice
+  // stays garbled, a name the game hides (sensory deprivation) stays hidden, and what an add-on keeps out of the log
+  // never shows. Sending goes through the game's own doors too (its chat box and its beep sender), so gags, rules
+  // and every add-on that listens to them still have their say.
+  const chat = { log: null, obs: null, q: [], timer: 0, seen: new WeakSet(), beeps: new WeakSet(), beepsAt: null, peopleSig: "", meSig: "", room: null };
+  const chatOn = typeof bridge.chat === "function";
+  const nick = (C) => safe(() => W.CharacterNickname(C)) || (C && (C.Nickname || C.Name)) || "";
+  function badgesFor(mn) {
+    const P = W.Player, out = []; if (!P || !mn) return out;
+    if (safe(() => P.Ownership && P.Ownership.MemberNumber === mn)) out.push("owner");
+    if (safe(() => (P.Lovership || []).some((l) => l && l.MemberNumber === mn))) out.push("lover");
+    if (safe(() => W.FarmhandDeed && typeof W.FarmhandDeed.isKey === "function" && W.FarmhandDeed.isKey(mn))) out.push("key");
+    const C = safe(() => (W.ChatRoomCharacter || []).find((c) => c && c.MemberNumber === mn));
+    if (C && safe(() => C.Ownership && C.Ownership.MemberNumber === P.MemberNumber)) out.push("yours");
+    if (!out.length && safe(() => (P.FriendList || []).includes(mn))) out.push("friend");
+    return out;
+  }
+  function chatPush(m) {
+    chat.q.push(m);
+    if (!chat.timer) chat.timer = setTimeout(chatSend, 150);
+  }
+  function chatSend() {
+    chat.timer = 0;
+    const msgs = chat.q.splice(0, 300), out = { msgs };
+    const P = W.Player;
+    if (P && P.MemberNumber) { const me = { member: P.MemberNumber, name: nick(P) }, sig = JSON.stringify(me); if (sig !== chat.meSig) { chat.meSig = sig; out.me = me; } }
+    const room = inRoom() ? String(safe(() => W.ChatRoomData.Name) || "") : "";
+    if (room !== chat.room) { chat.room = room; out.room = room; }
+    const people = inRoom() ? (W.ChatRoomCharacter || []).filter((c) => c && c.MemberNumber && c.MemberNumber !== (P && P.MemberNumber) && !safe(() => W.ChatRoomHideIdentity(c)))
+      .map((c) => ({ member: c.MemberNumber, name: nick(c), color: String(c.LabelColor || ""), b: badgesFor(c.MemberNumber) })) : [];
+    const ps = JSON.stringify(people); if (ps !== chat.peopleSig) { chat.peopleSig = ps; out.people = people; }
+    if (msgs.length || out.me || out.room !== undefined || out.people) safe(() => bridge.chat(out));
+    if (chat.q.length) chat.timer = setTimeout(chatSend, 150);
+  }
+  function chatRead(div, old) {
+    if (!div || div.nodeType !== 1 || !div.classList || !div.classList.contains("ChatMessage") || chat.seen.has(div)) return;
+    chat.seen.add(div);
+    const cls = div.classList, P = W.Player, me = P && P.MemberNumber;
+    const type = ["Chat", "Whisper", "Emote", "Action", "Activity", "ServerMessage", "LocalMessage"].find((t) => cls.contains("ChatMessage" + t)) || "";
+    const from = Number(div.getAttribute("data-sender")) || 0, to = Number(div.getAttribute("data-target")) || 0;
+    const nameEl = div.querySelector(".ChatMessageName");
+    const color = String(safe(() => (nameEl && nameEl.style.getPropertyValue("--label-color")) || div.style.getPropertyValue("--label-color")) || "").trim();
+    const origEl = div.querySelector(".chat-room-message-original");
+    const content = div.querySelector(".chat-room-message-content");
+    let text;
+    if (content) text = content.textContent;
+    else {
+      const c = div.cloneNode(true);
+      for (const x of c.querySelectorAll(".ReplyButton, .chat-room-message-reply, .ChatMessageName, .chat-room-message-popup, .chat-room-message-original")) x.remove();
+      text = c.textContent;
+      if (type === "Chat" || type === "Whisper") text = text.replace(/^[^:]*:\s?/, "");
+    }
+    text = String(text || "").trim();
+    const m = { t: Date.now(), k: "", from, to, text, color, orig: origEl ? String(origEl.textContent || "").replace(/^\[|\]$/g, "") : "", mine: !!me && from === me, old: !!old, room: chat.room || "" };
+    if (cls.contains("chat-room-sep")) { m.k = "room"; m.text = text || String(safe(() => W.ChatRoomData.Name) || ""); }
+    else if (cls.contains("ChatMessageEnterLeave")) m.k = "enter";
+    else m.k = { Chat: "chat", Whisper: "whisper", Emote: "emote", Action: "action", Activity: "activity", ServerMessage: "server", LocalMessage: "local" }[type] || "";
+    if (!m.k) return;
+    if (m.k === "whisper") {
+      const other = m.mine ? to : from, C = safe(() => (W.ChatRoomCharacter || []).find((c) => c && c.MemberNumber === other));
+      const shown = nameEl ? String(nameEl.textContent || "").trim() : "";
+      if (m.mine) { m.name = nick(P); m.toName = shown || nick(C); } else { m.name = shown || nick(C); m.toName = nick(P); }
+      m.b = badgesFor(other);
+    } else if (m.k === "chat") { m.name = nameEl ? String(nameEl.textContent || "").trim() : ""; m.b = badgesFor(from); }
+    else if (m.k === "emote" || m.k === "action" || m.k === "activity") m.b = badgesFor(from);
+    chatPush(m);
+  }
+  function chatWatch() {
+    const log = document.getElementById("TextAreaChatLog");
+    if (log === chat.log) return;
+    if (chat.obs) { chat.obs.disconnect(); chat.obs = null; }
+    chat.log = log;
+    if (!log) return;
+    chat.room = inRoom() ? String(safe(() => W.ChatRoomData.Name) || "") : "";
+    for (const d of log.querySelectorAll(".ChatMessage")) safe(() => chatRead(d, true));
+    chat.obs = new MutationObserver((list) => {
+      for (const r of list) for (const n of r.addedNodes) {
+        if (n.nodeType !== 1) continue;
+        if (n.classList && n.classList.contains("ChatMessage")) safe(() => chatRead(n, false));
+        else if (n.querySelectorAll) for (const d of n.querySelectorAll(".ChatMessage")) safe(() => chatRead(d, false));
+      }
+    });
+    chat.obs.observe(log, { childList: true, subtree: true });
+  }
+  function beepWatch() {
+    const L = W.FriendListBeepLog; if (!Array.isArray(L)) return;
+    const first = chat.beepsAt !== L; chat.beepsAt = L;
+    for (const b of L) {
+      if (!b || typeof b !== "object" || chat.beeps.has(b)) continue;
+      chat.beeps.add(b);
+      if (typeof b.MemberNumber !== "number") continue;
+      const raw = typeof b.Message === "string" ? b.Message : "";
+      const parsed = raw ? safe(() => W.FriendListBeepParseMessage(raw)) : null;
+      if (parsed && parsed.metadata && parsed.metadata.messageType === "Reaction") continue;
+      const text = parsed && typeof parsed.text === "string" ? parsed.text : raw.split("\uf124")[0];
+      const P = W.Player, mine = !!b.Sent;
+      chatPush({ t: b.Time instanceof Date ? b.Time.getTime() : Date.now(), k: "beep", from: mine ? (P && P.MemberNumber) || 0 : b.MemberNumber, to: mine ? b.MemberNumber : (P && P.MemberNumber) || 0,
+        name: mine ? nick(P) : String(b.MemberName || ""), toName: mine ? String(b.MemberName || "") : nick(P), text: String(text || "").trim(), mine, old: first,
+        room: String(b.ChatRoomName || ""), b: badgesFor(b.MemberNumber) });
+    }
+  }
+  if (chatOn) setInterval(() => { safe(chatWatch); safe(beepWatch); if (inRoom() || chat.room) safe(() => { if (!chat.timer) chatSend(); }); }, 1000);
+  // sending, asked by the chat panel: to the room, a whisper, or a beep
+  function chatSay(d) {
+    const kind = String(d && d.kind || ""), text = String(d && d.text || "").slice(0, 1000), to = Number(d && d.to) || 0;
+    if (!text.trim()) return { ok: false, why: "nothing to say" };
+    if (kind === "beep") {
+      if (!signedIn()) return { ok: false, why: "sign in first" };
+      if (!to) return { ok: false, why: "beep who?" };
+      if (typeof W.ServerSendBeepMessage !== "function") return { ok: false, why: "this game version can't beep from here" };
+      W.ServerSendBeepMessage(to, text, { includeRoom: !!d.withRoom });
+      return { ok: true };
+    }
+    if (!inRoom()) return { ok: false, why: "only in a chat room" };
+    const prev = typeof W.ChatRoomTargetMemberNumber === "number" ? W.ChatRoomTargetMemberNumber : -1;
+    const setTarget = (n) => safe(() => W.ChatRoomSetTarget(n));
+    if (kind === "whisper") {
+      if (!to) return { ok: false, why: "whisper to who?" };
+      if (!(W.ChatRoomCharacter || []).some((c) => c && c.MemberNumber === to)) return { ok: false, why: "they're not in the room" };
+      setTarget(to);
+    } else setTarget(-1);
+    try { return sayIt(text, true); } finally { setTarget(prev); }
+  }
+
   bridge.onEvent((type, d) => {
     switch (type) {
+      case "chat-say": bridge.answer(d.ask, safe(() => chatSay(d)) || { ok: false, why: "it didn't go" }); break;
       case "menu": { const m = menu.get(d.id); if (m) { try { m.fn(); } catch (e) { report("error", "menu command " + m.caption + ": " + (e && e.message), e && e.stack, ""); } } break; }
       case "xhr": xhrDone(d.id, d.r); break;
       case "login": bridge.answer(d.ask, login(d.name, d.pw)); d.pw = ""; break;

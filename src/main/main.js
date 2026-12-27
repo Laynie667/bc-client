@@ -52,7 +52,7 @@ const DEFAULTS = { site: "elementfx", gameCheckMin: 30, autoUpdateAddons: true, 
 if (!THROWAWAY && !app.requestSingleInstanceLock()) { app.quit(); }
 
 let home = null;
-let toolsQuit = null, fitsFlush = null, fitsStats = null;   // (stops a studio the client started, when it quits)
+let toolsQuit = null, fitsFlush = null, fitsStats = null, chatFlush = null;   // (stops a studio the client started, when it quits)
 let powerNow = { total: 0, gpuMem: 0, gpuCpu: 0 };
 const state = { game: { newest: "", checkedAt: 0, checking: false, progress: "" }, compat: null, gpu: { started: GPU, card: "", accel: {} } };
 
@@ -65,6 +65,26 @@ app.whenReady().then(async () => {
   if (!settings.quickSeen || typeof settings.quickSeen !== "object") settings.quickSeen = {};
   if (!settings.alertsMute || typeof settings.alertsMute !== "object" || Array.isArray(settings.alertsMute)) settings.alertsMute = {};
   const saveSettings = () => writeJson(settingsFile, settings, 50);
+  // (v0.9) the chat panel: its settings, and each account's chat as its game showed it (chat.js)
+  const { createChat } = require("./chat");
+  const chatStore = createChat(dataDir);
+  chatFlush = () => chatStore.flush();
+  const CHAT_DEFAULTS = { log: true, keepDays: 30, dock: false, dockW: 380, follow: true, font: 14, times: true, words: [], channels: [], farm: [260239], withRoom: false };
+  function chatClean(p) {
+    const d = CHAT_DEFAULTS, o = p && typeof p === "object" ? p : {};
+    const num = (v, lo, hi, def) => (Number.isFinite(v) && v >= lo && v <= hi ? Math.round(v) : def);
+    const words = (a, n) => (Array.isArray(a) ? a : []).map((w) => String(w == null ? "" : w).trim().slice(0, 40)).filter(Boolean).slice(0, n);
+    const members = (a) => (Array.isArray(a) ? a : []).map(Number).filter((n) => Number.isInteger(n) && n > 0 && n < 1e9).slice(0, 50);
+    return {
+      log: o.log !== false, keepDays: num(o.keepDays, 1, 365, d.keepDays), dock: !!o.dock, dockW: num(o.dockW, 260, 900, d.dockW), follow: o.follow !== false,
+      font: num(o.font, 11, 22, d.font), times: o.times !== false, words: words(o.words, 30), farm: Array.isArray(o.farm) ? members(o.farm) : d.farm.slice(), withRoom: !!o.withRoom,
+      channels: (Array.isArray(o.channels) ? o.channels : []).slice(0, 20).map((c) => (c && typeof c === "object" ? { id: String(c.id || "").replace(/[^a-z0-9_-]/gi, "").slice(0, 30), name: String(c.name || "").trim().slice(0, 30), people: members(c.people), words: words(c.words, 20) } : null))
+        .filter((c) => c && c.id && c.name && (c.people.length || c.words.length)),
+    };
+  }
+  settings.chat = chatClean(settings.chat);
+  setTimeout(() => chatStore.prune(settings.chat.keepDays), 30000);
+  setInterval(() => chatStore.prune(settings.chat.keepDays), 6 * 3600000);
   const catalog = JSON.parse(fs.readFileSync(path.join(__dirname, "../catalog.json"), "utf8"));
   // (v0.8) add-ons that don't get on, for an account: its own (as the client has them) and what it picked in FUSAM
   const CL = require("./clashes");
@@ -241,6 +261,7 @@ app.whenReady().then(async () => {
       changeTimer = 0;
       const snap = snapshot();
       if (home && !home.isDestroyed()) home.webContents.send("L:changed", snap);
+      if (chatWin && !chatWin.isDestroyed() && !chatWin.webContents.isLoading()) chatWin.webContents.send("L:changed", snap);
       for (const id of tabs.poppedIds()) { const h = tabs.hostOf(id); if (h && !h.isDestroyed() && !h.webContents.isLoading()) h.webContents.send("L:changed", snap); }
     }, 300);
   }
@@ -275,6 +296,7 @@ app.whenReady().then(async () => {
       }
       try { settings.homeBounds = { ...me.getNormalBounds(), maximized: me.isMaximized() }; saveSettings(); } catch (err) { /* fine */ }
       for (const id of tabs.homeClosing()) { const w = games.get(id); if (w) games.close(w); else tabs.remove(id); }
+      if (chatWin && !chatWin.isDestroyed()) chatWin.close();
     });
     me.on("closed", () => { if (home === me) home = null; });
     me.once("ready-to-show", () => me.show());
@@ -318,6 +340,7 @@ app.whenReady().then(async () => {
     onExt: (w) => { let n = 0; for (const e of w.ext) if (settings.quickSeen[e.id] !== e.label) { settings.quickSeen[e.id] = e.label; n++; } if (n) { const ks = Object.keys(settings.quickSeen); for (const k of ks.slice(0, Math.max(0, ks.length - 150))) delete settings.quickSeen[k]; saveSettings(); } },
     onGameVersion: (ver) => sawVersion(ver, "page"),
     onNotify: (w, n) => alert(w, n),
+    onChat: (w, b) => chatIn(w, b),
   });
 
   // ── alerts from add-ons (their own pages' notify()) ─────────────
@@ -421,7 +444,7 @@ app.whenReady().then(async () => {
           injected: w.injected, skipped: w.skipped, cost: games.heaviest(w), menu: w.menu.length, commands: w.menu.map((m) => ({ id: m.id, addonName: m.addonName, caption: m.caption })),
           loginPaused: w.login.paused, fusam: w.fusam || null, ext: w.ext || [], fps: w.fps, off: [...w.off], popped: tabs.popped(a.id), seen: tabs.seen(a.id), provided: w.provided || [] } : { open: false } };
       }),
-      tabs: tabsState(),
+      tabs: tabsState(), chatWin: !!(chatWin && !chatWin.isDestroyed()),
       toolTabs: toolTabs(), studio: tools ? tools.state() : null,
       alerts: alerts.slice(-60), unread: alerts.reduce((m, a) => { if (!a.read) m[a.acct] = (m[a.acct] || 0) + 1; return m; }, {}),
       quickButtons: Object.fromEntries(accounts.all().map((a) => { const w = games.get(a.id); return [a.id, w ? Q.buttonsFor(settings.quick, { acct: a.id, ext: w.ext || [], fusam: !!(w.fusam && !w.safe) }) : []]; })),
@@ -430,6 +453,31 @@ app.whenReady().then(async () => {
       events: logbook.events(null, 80),
       compat: state.compat,
     };
+  }
+
+  // ── (v0.9) the chat panel: lines in from the games, out to the pages; its own window ──
+  let chatWin = null;
+  function chatPages() { const out = []; if (home && !home.isDestroyed()) out.push(home.webContents); if (chatWin && !chatWin.isDestroyed() && !chatWin.webContents.isLoading()) out.push(chatWin.webContents); return out; }
+  function chatIn(w, b) {
+    const fresh = chatStore.add(w.id, b, { log: settings.chat.log });
+    if (!fresh.length && !("people" in b) && !("me" in b) && !("room" in b)) return;
+    const d = { msgs: fresh, ...chatStore.meta(w.id) };
+    for (const wc of chatPages()) wc.send("L:chat", w.id, d);
+  }
+  function openChatWin() {
+    if (chatWin && !chatWin.isDestroyed()) { if (chatWin.isMinimized()) chatWin.restore(); chatWin.show(); chatWin.focus(); return true; }
+    const b = settings.chatBounds && typeof settings.chatBounds === "object" ? settings.chatBounds : {};
+    const me = chatWin = new BrowserWindow({ width: b.width || 460, height: b.height || 720, x: b.x, y: b.y, minWidth: 300, minHeight: 320, title: "BC Client chat", backgroundColor: "#17131a",
+      autoHideMenuBar: true, icon: ICON, webPreferences: { preload: path.join(__dirname, "../launcher/preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false } });
+    me.setMenu(null);
+    me.loadFile(path.join(__dirname, "../launcher/chat.html"));
+    me.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//i.test(url)) shell.openExternal(url); return { action: "deny" }; });
+    me.webContents.on("will-navigate", (e) => e.preventDefault());
+    const keep = () => { try { if (!me.isDestroyed() && !me.isMinimized()) { settings.chatBounds = me.getNormalBounds(); saveSettings(); } } catch (e) { /* fine */ } };
+    me.on("resize", keep); me.on("move", keep);
+    me.on("closed", () => { if (chatWin === me) chatWin = null; changed(); });
+    changed();
+    return true;
   }
 
   // ── the page's messages (game windows) ──────────────────────────
@@ -461,6 +509,7 @@ app.whenReady().then(async () => {
     return null;
   });
   ipcMain.on("bcc:notify", (e, n) => games.notify(e.sender, n));
+  ipcMain.on("bcc:chat", (e, b) => games.chat(e.sender, b));
   ipcMain.on("bcc:answer", (_e, ask, v) => games.answer(ask, v));
   ipcMain.on("bcc:gm-set", (e, id, k, json) => games.gmSet(e.sender, id, String(k), String(json)));
   ipcMain.on("bcc:gm-del", (e, id, k) => games.gmDel(e.sender, id, String(k)));
@@ -486,8 +535,10 @@ app.whenReady().then(async () => {
   // ── the home window's asks ──────────────────────────────────────
   // the home window may ask anything below; a popped-out game's own bar only a few things, and only about its own game
   const BAR_ASKS = new Set(["state", "stage", "tab-menu", "pop-in", "quick", "show-home", "close", "reload", "tab"]);
+  const CHAT_ASKS = new Set(["state", "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-dock", "chat-folder", "tab"]);
   const L = (name, fn) => ipcMain.handle("L:" + name, async (e, ...a) => {
     if (home && !home.isDestroyed() && e.sender === home.webContents) return fn(...a);
+    if (chatWin && !chatWin.isDestroyed() && e.sender === chatWin.webContents) { if (CHAT_ASKS.has(name)) return fn(...a); throw new Error("the chat window can't ask that"); }
     const mine = tabs.barFor(e.sender);
     if (mine && BAR_ASKS.has(name)) {
       if (name !== "state" && name !== "stage" && name !== "show-home" && a[0] !== mine) throw new Error("a window's bar only speaks for its own game");
@@ -610,6 +661,20 @@ app.whenReady().then(async () => {
     saveSettings(); games.confAll(); changed(); return settings;
   });
   L("game-check", () => gameCheck());
+  // (v0.9) the chat panel's asks
+  L("chat-get", (acct) => (accounts.get(String(acct || "")) ? chatStore.get(String(acct)) : { msgs: [], people: [], me: null, room: "" }));
+  L("chat-send", async (acct, o) => {
+    const w = games.get(String(acct || "")); if (!w) return { ok: false, why: "that account's game isn't open" };
+    o = o && typeof o === "object" ? o : {};
+    const kind = /^(room|whisper|beep)$/.test(o.kind) ? o.kind : "room";
+    const r = await games.ask(w, "chat-say", { kind, to: Number(o.to) || 0, text: String(o.text || "").slice(0, 1000), withRoom: !!settings.chat.withRoom }, 8000);
+    return r && typeof r === "object" ? { ok: !!r.ok, why: String(r.why || "").slice(0, 200) } : { ok: false, why: "the game didn't answer" };
+  });
+  L("chat-search", (acct, q) => chatStore.search(String(acct || ""), String(q || "").slice(0, 100), { days: settings.chat.keepDays }));
+  L("chat-prefs", (p) => { settings.chat = chatClean({ ...settings.chat, ...(p && typeof p === "object" ? p : {}) }); saveSettings(); changed(); return settings.chat; });
+  L("chat-pop", () => openChatWin());
+  L("chat-dock", () => { settings.chat = chatClean({ ...settings.chat, dock: true }); saveSettings(); if (chatWin && !chatWin.isDestroyed()) chatWin.close(); changed(); const hw = makeHome(); if (hw.isMinimized()) hw.restore(); hw.show(); hw.focus(); return true; });
+  L("chat-folder", (acct) => { const f = chatStore.folder(acct ? String(acct) : ""); fs.mkdirSync(f, { recursive: true }); shell.openPath(f); return true; });
   L("compat-run", (o) => runCompat(o || {}));
   L("report", (acctId, o = {}) => {
     const a = accounts.get(acctId) || {}, w = games.get(acctId);
@@ -715,11 +780,11 @@ app.whenReady().then(async () => {
     setInterval(addonTick, Math.max(1, settings.addonCheckHours) * 3600000);
     showHome();
   } else {
-    require("./smoke").run({ app, games, accounts, addons, logbook, runCompat, gameCheck, settings: () => settings, state, dataDir, tabs, runQuick, home: () => home, tools, farm: { alerts: () => alerts } });
+    require("./smoke").run({ app, games, accounts, addons, logbook, runCompat, gameCheck, settings: () => settings, state, dataDir, tabs, runQuick, home: () => home, tools, farm: { alerts: () => alerts }, chat: { get: (id) => chatStore.get(id), win: () => chatWin } });
   }
 
   app.on("second-instance", () => { makeHome(); const h = home; if (h.isMinimized()) h.restore(); h.show(); h.focus(); });
 });
 
-app.on("window-all-closed", () => { flushAll(); app.quit(); });
-app.on("before-quit", () => { flushAll(); try { if (fitsFlush) fitsFlush(); } catch (e) { /* fine */ } try { if (toolsQuit) toolsQuit(); } catch (e) { /* fine */ } });
+app.on("window-all-closed", () => { flushAll(); try { if (chatFlush) chatFlush(); } catch (e) { /* fine */ } app.quit(); });
+app.on("before-quit", () => { flushAll(); try { if (chatFlush) chatFlush(); } catch (e) { /* fine */ } try { if (fitsFlush) fitsFlush(); } catch (e) { /* fine */ } try { if (toolsQuit) toolsQuit(); } catch (e) { /* fine */ } });

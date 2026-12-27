@@ -495,6 +495,7 @@ function createGameWindows(ctx) {
       ctx.onChange();
     },
     notify(sender, n) { const w = byContents.get(sender.id); if (!w || !n || typeof n !== "object") return; if (ctx.onNotify) ctx.onNotify(w, n); },
+    chat(sender, b) { const w = byContents.get(sender.id); if (!w || !b || typeof b !== "object") return; if (ctx.onChat) ctx.onChat(w, b); },
     cost(sender, c) { const w = byContents.get(sender.id); if (!w || !c || !Array.isArray(c.rows)) return; w.cost.push(c); if (w.cost.length > 4) w.cost.shift(); ctx.onChange(); },
     hooks(sender, h) { const w = byContents.get(sender.id); if (!w || !h) return; w.hooks = h; ctx.onHooks(w.id, h); },
     log(sender, e) {

@@ -43,6 +43,8 @@ function start(boot) {
     // the drawn body's fits, shared by every account (the client's fitstore.js)
     fits(op, stamp, a, b) { return /^(list|get|put|touch|clear|stats)$/.test(op) ? ipcRenderer.invoke("bcc:fits", op, stamp, a, b) : Promise.resolve(null); },
     notify(n) { ipcRenderer.send("bcc:notify", n); },
+    // (v0.9) chat lines as the game showed them, for the client's chat panel
+    chat(b) { ipcRenderer.send("bcc:chat", b); },
     answer(ask, v) { ipcRenderer.send("bcc:answer", ask, v); },
     // how the helper should behave in this tab (frames when hidden)
     conf: Object.freeze({ ...(boot.conf || {}) }),

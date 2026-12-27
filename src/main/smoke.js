@@ -20,7 +20,7 @@ async function waitFor(fn, ms, step = 400) {
 // timers and the page's own frames, over 3 seconds (50 timer ticks a second asked for)
 const SPEED = "new Promise((r) => { let n = 0, f = 0; const i = setInterval(() => n++, 20); const raf = () => { f++; if (go) requestAnimationFrame(raf); }; let go = true; requestAnimationFrame(raf); setTimeout(() => { go = false; clearInterval(i); r({ n, f, vis: document.visibilityState, hidden: document.hidden }); }, 3000); })";
 
-async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck, settings, state, dataDir, tabs, runQuick, home, tools, farm }) {
+async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck, settings, state, dataDir, tabs, runQuick, home, tools, farm, chat }) {
   const t0 = Date.now();
   console.log("BC Client smoke test. Throwaway data folder: " + dataDir);
   try {
@@ -302,6 +302,45 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       return { put, junk, n: list.length, k: g.k, tx: g.tx, w: bmp.width, h: bmp.height, after: (await F.list("smoke|R0", 0)).length }; })()`);
     ok(fitRound && fitRound.put && !fitRound.junk && fitRound.n === 1 && fitRound.k === "smoke|fit" && fitRound.tx === 1 && fitRound.w === 6 && fitRound.h === 4 && fitRound.after === 0,
       "a game page keeps a fitted picture in the client's shared store and gets it back whole (and only pictures go in)", fitRound);
+
+    // 12d. (v0.9) the chat panel: lines read from what the game shows (a stand-in chat log shaped like the game's own,
+    // as the sign-in screen has none), beeps from the game's own beep log; nothing can be sent from the sign-in screen;
+    // the panel docked beside the game (the game's box gets narrower), and in a window of its own
+    await exec(`(() => { const log = document.createElement("div"); log.id = "TextAreaChatLog"; log.style.display = "none"; document.body.appendChild(log);
+      const add = (cls, attrs, html) => { const d = document.createElement("div"); d.className = "ChatMessage " + cls; for (const [k, v] of Object.entries(attrs)) d.setAttribute(k, v); d.innerHTML = html; log.appendChild(d); };
+      add("ChatMessageChat", { "data-sender": "4242", "data-time": "12:00" }, '<button class="ChatMessageName" style="--label-color:#123456">Pip</button>: <span class="chat-room-message-content" msgid="s1">hello from the smoke test</span><div class="chat-room-message-popup"><span>12:00</span><button>Reply</button></div>');
+      setTimeout(() => add("ChatMessageEmote", { "data-sender": "4242", style: "--label-color:#123456" }, "*Pip waves*"), 300);
+      setTimeout(() => add("ChatMessageAction ChatMessageNonDialogue", { "data-sender": "4242" }, "(Pip ties a ribbon)"), 400);
+      setTimeout(() => add("ChatMessageLocalMessage ChatMessageNonDialogue", { "data-sender": "0" }, "<div>\u{1F33E} a farm note <b>in bold</b></div>"), 500);
+      if (Array.isArray(window.FriendListBeepLog)) window.FriendListBeepLog.push({ MemberNumber: 4243, MemberName: "Moo", Sent: false, Time: new Date(), Message: "a smoke beep" });
+      return 0; })()`);
+    const lines = await waitFor(() => { const m = chat.get(a.id).msgs; return m.length >= 4 && m.some((x) => x.k === "local") ? m : null; }, 15000);
+    const said = (lines || []).find((x) => x.k === "chat");
+    ok(said && said.text === "hello from the smoke test" && said.name === "Pip" && said.from === 4242 && said.color === "#123456", "the chat panel reads a line as the game shows it: who, their colour, what they said (not the game's buttons)", said);
+    ok(lines && lines.some((x) => x.k === "emote" && x.text === "*Pip waves*") && lines.some((x) => x.k === "action" && x.text === "(Pip ties a ribbon)"), "...emotes and actions, each as its own kind", (lines || []).map((x) => x.k));
+    ok(lines && lines.some((x) => x.k === "local" && x.text === "\u{1F33E} a farm note in bold"), "...an add-on's note, as plain text");
+    const beeped = await waitFor(() => chat.get(a.id).msgs.find((x) => x.k === "beep"), 5000);
+    ok(beeped && beeped.from === 4243 && beeped.name === "Moo" && beeped.text === "a smoke beep" && !beeped.mine, "...and a beep, from the game's own beep log", beeped);
+    const noRoom = await games.ask(w, "chat-say", { kind: "room", text: "should not go" }), noBeep = await games.ask(w, "chat-say", { kind: "beep", to: 4243, text: "should not go" });
+    ok(noRoom && !noRoom.ok && /chat room/.test(noRoom.why) && noBeep && !noBeep.ok && /sign in/.test(noBeep.why), "nothing can be sent from the sign-in screen", { noRoom, noBeep });
+    tabs.choose(a.id); await sleep(500);
+    const wideBefore = w.view.getBounds().width;
+    await home().webContents.executeJavaScript("document.querySelector('.strip-chat').click(); 0");
+    const docked = await waitFor(() => home().webContents.executeJavaScript("(() => { const d = document.getElementById('chatdock'); return !!d && !d.hidden && [...d.querySelectorAll('.chat-line')].some((x) => /hello from the smoke test/.test(x.textContent)); })()"), 10000);
+    await sleep(800);
+    ok(docked && w.view.getBounds().width < wideBefore - 200, "💬 docks the chat beside the game, with its lines, and the game's box gets narrower", { wideBefore, after: w.view.getBounds().width });
+    const chans = await home().webContents.executeJavaScript("[...document.querySelectorAll('#chatdock .chat-chan')].map((b) => b.textContent).join('|')");
+    ok(/All/.test(chans) && /Beeps/.test(chans) && /Farm/.test(chans), "...with its channels", chans);
+    const farmOnly = await home().webContents.executeJavaScript("(async () => { [...document.querySelectorAll('#chatdock .chat-chan')].find((b) => /Farm/.test(b.textContent)).click(); await new Promise((r) => setTimeout(r, 200)); return [...document.querySelectorAll('#chatdock .chat-line')].map((x) => x.textContent).join('|'); })()");
+    ok(/a farm note/.test(farmOnly) && !/hello from the smoke test/.test(farmOnly), "...and the Farm channel shows only the farm's notes", farmOnly);
+    await home().webContents.executeJavaScript("document.querySelector('#chatdock button[title^=\"Into a window\"]').click(); 0");
+    const chatW = await waitFor(() => { const x = chat.win(); return x && !x.webContents.isLoading() ? x : null; }, 10000);
+    const winLines = chatW ? await waitFor(() => chatW.webContents.executeJavaScript("[...document.querySelectorAll('.chat-line')].some((x) => /hello from the smoke test/.test(x.textContent))"), 10000) : false;
+    await sleep(600);
+    ok(chatW && winLines && Math.abs(w.view.getBounds().width - wideBefore) <= 2, "⇱ puts the chat in a window of its own (and the game gets its whole width back)", { win: !!chatW, lines: winLines, width: w.view.getBounds().width, wideBefore });
+    if (chatW) { chatW.close(); await sleep(300); }
+    settings().chat.dock = false;
+    await exec("(() => { const l = document.getElementById('TextAreaChatLog'); if (l) l.remove(); return 0; })()");
 
     // 13. safe mode: no add-ons at all
     await games.reload(w, { safe: true });

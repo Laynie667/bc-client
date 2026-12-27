@@ -23,7 +23,7 @@ function show(t, acct) {
   render(true);
 }
 bcc.onTab((t, acct) => show(t, acct));
-bcc.onChange((s) => { S = s; render(false); });
+bcc.onChange((s) => { S = s; render(false); if (chatPanel) chatPanel.refresh(); });
 bcc.onTabs((t) => { if (!S) return; S.tabs = t; drawStrip(); layout(true); });
 
 // ── the strip: Home, then a tab for each open game (and studio page); popped-out games on the right ──
@@ -33,7 +33,7 @@ let stripSig = "";
 function drawStrip() {
   const T = S.tabs || { active: "home", strip: [], popped: [] };
   const lives = T.strip.concat(T.popped).map((id) => { const a = S.accounts.find((x) => x.id === id); return a ? [a.label, dotKind(a.live), a.live.room || a.live.screen || "", (S.unread || {})[id] || 0] : [tabLabel(id)]; });
-  const sig = JSON.stringify([T, lives, S.client.version]);
+  const sig = JSON.stringify([T, lives, S.client.version, chatShown(), !!S.chatWin]);
   if (sig === stripSig) return;
   stripSig = sig;
   const one = (id) => {
@@ -51,9 +51,46 @@ function drawStrip() {
     T.strip.map(one),
     h("button", { class: "tab-add", title: "Open an account, or a studio page", onclick: () => bcc.ask("open-menu") }, "+"),
     h("span", { class: "grow" }),
+    h("button", { class: "strip-chat" + (chatShown() || S.chatWin ? " on" : ""), title: "Chat: beside the game (on a game's tab), or in a window of its own (from Home, or if it's popped out). Right-click: in its own window.",
+      onclick: () => chatButton(), oncontextmenu: (e) => { e.preventDefault(); act(bcc.ask("chat-pop")); } }, "💬"),
     T.popped.length ? h("span", { class: "muted small" }, "In their own windows:") : null,
     T.popped.map((id) => h("button", { class: "tab-popped", title: "Bring its window up", onclick: () => bcc.ask("tab", id) }, "⇱ " + tabLabel(id))));
 }
+
+// (v0.9) the chat panel, docked to the right of the game (drag its edge to size it), or in a window of its own
+let chatPanel = null;
+const chatShown = () => !!(S && S.settings && S.settings.chat && S.settings.chat.dock && !S.chatWin);
+function dock(onGame) {
+  const show = onGame && chatShown();
+  $("#chatdock").hidden = !show; $("#chatgrip").hidden = !show;
+  if (!show) return;
+  document.body.style.setProperty("--dockw", (S.settings.chat.dockW || 380) + "px");
+  if (!chatPanel) chatPanel = createChatPanel($("#chatdock"), { mode: "dock" });
+  chatPanel.refresh();
+}
+function chatButton() {
+  const T = S.tabs || { active: "home" };
+  if (S.chatWin || T.active === "home" || !isGame(T.active)) { act(bcc.ask("chat-pop")); return; }
+  act(bcc.ask("chat-prefs", { dock: !chatShown() })).then(() => { if (chatPanel && chatShown()) chatPanel.focus(); });
+}
+(function chatGrip() {
+  const grip = $("#chatgrip"); if (!grip) return;
+  grip.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    const startX = e.clientX, startW = $("#chatdock").getBoundingClientRect().width;
+    let w = startW;
+    grip.classList.add("drag");
+    bcc.ask("cover", true).catch(() => {});   // (the game sits over the page: out of the way while dragging, or the mouse is lost over it)
+    const move = (ev) => { w = Math.max(260, Math.min(900, Math.min(window.innerWidth - 300, startW + (startX - ev.clientX)))); document.body.style.setProperty("--dockw", w + "px"); };
+    const up = () => {
+      window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up);
+      grip.classList.remove("drag");
+      bcc.ask("cover", false).catch(() => {});
+      act(bcc.ask("chat-prefs", { dockW: Math.round(w) }));
+    };
+    window.addEventListener("mousemove", move); window.addEventListener("mouseup", up);
+  });
+})();
 
 // Home shows the client's pages; a game tab shows its quick bar, and the game itself sits in the stage below it
 let restage = null;
@@ -63,6 +100,8 @@ function layout(force) {
   document.body.classList.toggle("gametab", game);
   $("#homeui").hidden = game;
   $("#stage").hidden = !game;
+  $("#gamerow").hidden = !game;
+  dock(game && isGame(T.active));
   $("#quick").hidden = !game || !isGame(T.active);
   if (game && isGame(T.active)) drawQuick($("#quick"), T.active, { force });
   if (game) { if (!restage) restage = watchStage(); else restage(); }
