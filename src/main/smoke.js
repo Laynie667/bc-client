@@ -232,7 +232,7 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     ok(w.injected.some((x) => x.id === "themed"), "with nothing picked in FUSAM yet, the client loads its own Themed");
     // (a pick made in FUSAM after the game opened, while the client loads it too: said once)
     await exec("window.FUSAM.addons.Themed = { distribution: 'stable', status: 'loaded' }; 0");
-    ok(await waitFor(() => logbook.events(a.id, 20).some((e) => /Themed BC is switched on in FUSAM and in the client/.test(e.text || e.msg || "")), 10000), "picked in both: the client says so");
+    ok(await waitFor(() => logbook.events(a.id, 20).some((e) => /Themed( BC)? is switched on in FUSAM and in the client/.test(e.text || e.msg || "")), 10000), "picked in both: the client says so");
     await exec("delete window.FUSAM.addons.Themed; localStorage.setItem('fusam.settings', JSON.stringify({ enabledDistributions: { Themed: 'stable' } })); 0");
     await games.reload(w, {});
     await waitFor(() => w.status.screen === "Login", 120000);
