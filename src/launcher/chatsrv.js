@@ -266,6 +266,7 @@ function createSrvView(x) {
   // the player brought to where the server says the film's up to
   function apply(w, force) {
     const p = W.p; if (!p || !w || !p.steer || !p.ready()) return;
+    if (!force && Date.now() - (W.movedAt || 0) < 1500) return;   // (0.12.1) our own move is on its way to the server: don't undo it first
     const at = w.pos + (w.playing ? (Date.now() - (w.got || Date.now())) / 1000 : 0);
     if (force || Math.abs(p.time() - at) > (w.kind === "video" ? 1.5 : 2.5)) p.seek(at);
     if (w.playing && !p.playing()) p.play().catch(() => { if (!W.warned) { W.warned = true; toast("📺 Press play to join in"); } });
@@ -274,6 +275,7 @@ function createSrvView(x) {
   // the player moved by the person watching: sent on, if they steer it
   function moved(kind) {
     const w = watchNow(), p = W.p; if (!w || !p || !steering(w)) return;
+    W.movedAt = Date.now();
     send(kind, p.time());
   }
   function send(op, pos) { bcc.ask("srv-do", W.acct, W.host, { t: "watch", ch: W.ch, op, pos: Math.round(pos * 10) / 10 }).catch(() => {}); }

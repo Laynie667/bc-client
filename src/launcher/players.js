@@ -13,11 +13,14 @@
 
   function video(url, onMove, onErr) {
     const v = make("video", { class: "srv-watch-film", src: url, controls: "", playsinline: "", preload: "auto" });
-    const expect = { play: 0, pause: 0, seek: 0 }, readyFns = [];
-    const own = (k) => { if (expect[k] > 0) { expect[k]--; return; } onMove(k); };
-    v.addEventListener("play", () => own("play"));
-    v.addEventListener("pause", () => own("pause"));
-    v.addEventListener("seeked", () => own("seek"));
+    // (0.12.1) what we asked the film to do ourselves, for a short while: an event that matches it is ours, anything else
+    // is the person watching. Not a count: the browser folds quick seeks into one "seeked", and a count left over then
+    // swallowed the person's next real move (and the next redraw put the film back where it was).
+    const mine = { play: 0, pause: 0, seek: 0, seekTo: -1 }, readyFns = [];
+    const ours = (k) => Date.now() < mine[k];
+    v.addEventListener("play", () => { if (ours("play")) { mine.play = 0; return; } onMove("play"); });
+    v.addEventListener("pause", () => { if (ours("pause")) { mine.pause = 0; return; } onMove("pause"); });
+    v.addEventListener("seeked", () => { if (ours("seek") && Math.abs((v.currentTime || 0) - mine.seekTo) < 0.75) return; onMove("seek"); });
     v.addEventListener("loadedmetadata", () => { for (const fn of readyFns) fn(); });
     v.addEventListener("error", () => { if (onErr) onErr(); });
     return {
@@ -25,9 +28,12 @@
       ready: () => v.readyState >= 1,
       time: () => v.currentTime || 0,
       playing: () => !v.paused,
-      play: () => { if (!v.paused) return Promise.resolve(); expect.play++; return v.play().catch((e) => { expect.play = Math.max(0, expect.play - 1); throw e; }); },
-      pause: () => { if (v.paused) return; expect.pause++; v.pause(); },
-      seek: (t) => { expect.seek++; v.currentTime = isFinite(v.duration) && v.duration > 0 ? Math.min(t, Math.max(0, v.duration - 0.25)) : t; },
+      play: () => { if (!v.paused) return Promise.resolve(); mine.play = Date.now() + 1500; return v.play().catch((e) => { mine.play = 0; throw e; }); },
+      pause: () => { if (v.paused) return; mine.pause = Date.now() + 1500; v.pause(); },
+      seek: (t) => {
+        const to = isFinite(v.duration) && v.duration > 0 ? Math.min(t, Math.max(0, v.duration - 0.25)) : t;
+        mine.seek = Date.now() + 4000; mine.seekTo = to; v.currentTime = to;
+      },
       onReady: (fn) => readyFns.push(fn),
       destroy: () => { try { v.pause(); v.removeAttribute("src"); v.load(); } catch (e) { /* fine */ } },
     };
