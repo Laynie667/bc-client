@@ -294,7 +294,8 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
       const key = await shared(l.acct, theirs);
       text = Buffer.from(await subtle.decrypt({ name: "AES-GCM", iv: Buffer.from(iv, "base64") }, key, Buffer.from(ct, "base64"))).toString("utf8");
     } catch (e) { text = ""; }
-    l.dms.push({ id: str(m.id, 24), from: Number(m.from) || 0, name: str(m.name, 80), text: text || "(a private message this computer couldn't open)", t: Number(m.t) || now(), locked: !text });
+    // (when it was sent: "at" on one passed straight on, "t" on one that was held)
+    l.dms.push({ id: str(m.id, 24), from: Number(m.from) || 0, name: str(m.name, 80), text: text || "(a private message this computer couldn't open)", t: Number(m.at) || (typeof m.t === "number" ? m.t : 0) || now(), locked: !text });
     if (l.dms.length > KEEP_DMS) l.dms.shift();
     changed(l);
     if (!quiet) emit({ acct: l.acct, host: l.host, dm: { from: Number(m.from) || 0, name: str(m.name, 80) } });

@@ -152,7 +152,7 @@ function createHub(data, { now = () => Date.now(), save = () => {}, banned = () 
         if (dts.length >= 10 && mn !== d.host) { to(mn, { t: "err", why: "slow down a little" }); break; }
         dts.push(now()); rate.set("dm" + mn, dts);
         const item = { from: mn, name: me.name, box, t: now(), id: str(m.id, 24) };
-        if (online.has(t)) to(t, { t: "dm", ...item });
+        if (online.has(t)) to(t, { ...item, t: "dm", at: item.t });   // (its time as "at": "t" says what kind of message it is)
         else { const q = d.dmq[t] = d.dmq[t] || []; q.push(item); if (q.length > DM_HOLD) q.shift(); save(); }
         to(mn, { t: "dmok", id: item.id, held: !online.has(t) });
         break;
