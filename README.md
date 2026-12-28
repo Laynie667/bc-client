@@ -44,6 +44,18 @@ and everyone on it can be right-clicked); close it and the game's chat, and your
 - **Search** this account's chat, and its chat log: a file a day on this computer (on by default, kept 30 days; switch
   it off or open its folder in the chat's ⚙). The log is never sent anywhere and never goes in bug reports.
 
+**Chat servers players host themselves** (🏠 in the chat's channel bar). Any account can host one, right from the
+client: channels, private messages, and the lines kept for whoever was away (30 days unless the host picks otherwise).
+- **No sign-up and no password.** You ask to join with the host's member number, while you're in the same room as them
+  or friends with them both ways: the game carries that first hello (unseen), so each side knows the other's member
+  number is real. The host, or a moderator they pick, lets each person in. The host's game blacklist counts as banned.
+- **Clients connect straight to each other,** not through anybody's website. The host's client keeps the server; it's
+  up while that account's game is open in the client, and members' clients reconnect by themselves when it's back.
+- **Private messages are locked on your computer** for the one person they're to: the host's client passes them on
+  but can't read them.
+- The host and moderators can take lines down, kick, ban, add channels (and ones only moderators post in). A few
+  networks won't let two computers connect straight to each other; those members can't reach that host yet.
+
 **More power for drawing.**
 - The client asks Windows for the fast graphics card. On a laptop with two, browsers usually get the power-saving one;
   on Laynie's computer that's the Intel chip against the RTX 4060, and canvas drawing went from 466 ms to 260 ms in a
@@ -243,6 +255,9 @@ npm start
 | `src/main/logbook.js` | console errors, crashes and events per account, and which add-on each error came from |
 | `src/main/report.js` | the bug report, and the name/number hiding |
 | `src/main/hosts.js` | the game's sites and finding its newest version |
+| `src/main/hub.js` | a player-hosted chat server's rules: who's in, asks to join, channels, lines, bans, moderators |
+| `src/main/servers.js` | the servers this client hosts or is in: the handshake through the game, the direct connections, locked private messages, what's kept |
+| `src/net/` | the hidden window the direct connections live in (WebRTC) |
 | `src/game/preload.js` | the bridge in each game page: runs first, puts the helper and the add-ons in at the right moment |
 | `src/game/agent.js` | the helper inside the game page: watches (never changes) the game, keeps frames coming when it's hidden, measures add-on costs, carries menus and web requests, signs in and rejoins when asked, the quick bar's doors, add-ons' pages for the Farm page |
 | `src/launcher/` | the client's window: the tab strip, the quick bar, Home (accounts, Farm, add-ons, quick bar, studio, health, update check, bug report, settings), and the bar over a popped-out game |

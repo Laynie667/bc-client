@@ -404,5 +404,65 @@ fs.rmSync(tmp, { recursive: true, force: true });
   fs.rmSync(tmpC, { recursive: true, force: true });
 }
 
+// ── (v0.10) a player-hosted chat server: the part that decides things ──
+{
+  const { createHub, blank } = require("../src/main/hub.js");
+  let t = 1_800_000_000_000, saves = 0;
+  const H = 100, A = 200, B = 300, C = 400;
+  const hub = createHub(blank({ id: "s1", name: "The Barn", host: H, hostName: "Laynie", now: t }), { now: () => t, save: () => saves++, banned: (mn) => mn === C });
+  const kinds = (out, mn) => out.filter(([m]) => m === mn).map(([, x]) => x.t);
+  let o = hub.come(H, "Laynie", {});
+  ok(kinds(o, H).includes("welcome") && o.find(([, x]) => x.t === "welcome")[1].view.me.role === "host", "the host is in, as the host");
+  o = hub.come(A, "Pip", { note: "hi!", key: "pip-lock" });
+  ok(kinds(o, A)[0] === "wait" && kinds(o, H).includes("ask") && !hub.isMember(A), "somebody new waits, and the host is asked");
+  o = hub.msg(A, { t: "say", ch: "general", text: "let me in" });
+  ok(kinds(o, A)[0] === "err" && !hub.data().lines.length, "...and can't say anything while waiting");
+  o = hub.msg(H, { t: "let", member: A, yes: true });
+  ok(kinds(o, A).includes("welcome") && hub.isMember(A), "the host lets them in: they get the welcome");
+  ok(hub.data().keys[A] === "pip-lock", "...and the lock for private messages they sent while waiting is theirs now");
+  o = hub.come(C, "Spam", {});
+  ok(kinds(o, C)[0] === "no" && !hub.data().asks[C], "someone on the host's game blacklist is turned away");
+  o = hub.msg(A, { t: "say", ch: "general", text: "moo" });
+  const line = o.find(([m, x]) => m === H && x.t === "line");
+  ok(line && line[1].line.text === "moo" && line[1].line.name === "Pip" && kinds(o, A).includes("line"), "a line goes to everyone here, sender too");
+  for (let i = 0; i < 12; i++) o = hub.msg(A, { t: "say", ch: "general", text: "x" + i });
+  ok(kinds(o, A)[0] === "err", "more than ten lines in ten seconds: slow down");
+  t += 20000;
+  o = hub.msg(A, { t: "chan", op: "add", name: "Rules" });
+  ok(!hub.data().channels.some((c) => c.id === "rules"), "a member can't make channels");
+  o = hub.msg(H, { t: "chan", op: "add", name: "Rules!", post: "mods" });
+  ok(hub.data().channels.some((c) => c.id === "rules" && c.post === "mods"), "the host makes #rules, moderators only");
+  o = hub.msg(A, { t: "say", ch: "rules", text: "hi" });
+  ok(kinds(o, A)[0] === "err", "...and a member can't post there");
+  hub.msg(H, { t: "role", member: A, role: "mod" });
+  o = hub.msg(A, { t: "say", ch: "rules", text: "be kind" });
+  ok(kinds(o, H).includes("line"), "made a moderator, they can");
+  hub.gone(A);
+  o = hub.msg(H, { t: "dm", to: A, box: "locked-words", id: "d1" });
+  ok(hub.data().dmq[A] && hub.data().dmq[A][0].box === "locked-words" && o.find(([, x]) => x.t === "dmok" && x.held), "a private message to someone away is held for them");
+  const since = hub.data().seq - 2;
+  o = hub.come(A, "Pip", { since });
+  const w = o.find(([, x]) => x.t === "welcome")[1];
+  ok(w.lines.length === 2 && kinds(o, A).includes("dms") && !hub.data().dmq[A], "back again: only what they missed, and the held private message");
+  hub.come(B, "Moo", {}); hub.msg(A, { t: "let", member: B, yes: true });
+  o = hub.msg(B, { t: "kick", member: A });
+  ok(kinds(o, B)[0] === "err" && hub.isMember(A), "a member can't kick a moderator");
+  o = hub.msg(A, { t: "ban", member: B, why: "rude" });
+  ok(kinds(o, B)[0] === "no" && hub.isBanned(B) && !hub.isMember(B), "a moderator bans someone: out, and kept out");
+  o = hub.come(B, "Moo", {});
+  ok(kinds(o, B)[0] === "no", "...even when they come back");
+  o = hub.msg(A, { t: "kick", member: H });
+  ok(kinds(o, A)[0] === "err" && hub.isMember(H), "nobody kicks the host");
+  const seq1 = hub.data().lines.find((l) => l.text === "moo").seq;
+  o = hub.msg(B, { t: "del", seq: seq1 });
+  hub.msg(H, { t: "del", seq: seq1 });
+  ok(hub.data().lines.find((l) => l.seq === seq1).del === H, "the host takes a line down");
+  t += 31 * 864e5; hub.msg(H, { t: "say", ch: "general", text: "a month on" });
+  ok(hub.data().lines.length === 1, "lines older than the days kept are let go");
+  ok(saves > 5, "it saves as it goes");
+  o = hub.msg(A, { t: "leave" });
+  ok(!hub.isMember(A) && kinds(o, A)[0] === "no", "a member leaves");
+}
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

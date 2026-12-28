@@ -45,6 +45,8 @@ function start(boot) {
     notify(n) { ipcRenderer.send("bcc:notify", n); },
     // (v0.9) chat lines as the game showed them, for the client's chat panel
     chat(b) { ipcRenderer.send("bcc:chat", b); },
+    // (v0.10) a handshake for a player-hosted chat server, brought by the game (a hidden message or a beep)
+    net(b) { ipcRenderer.send("bcc:net", b); },
     answer(ask, v) { ipcRenderer.send("bcc:answer", ask, v); },
     // (v0.9.2) the page's prompt() box, which Electron hasn't got: the client's own, holdin' the page till it's answered
     prompt(message, value) { try { const r = ipcRenderer.sendSync("bcc:prompt", String(message).slice(0, 2000), String(value).slice(0, 300)); return typeof r === "string" ? r : null; } catch (e) { return null; } },

@@ -52,7 +52,7 @@ const DEFAULTS = { site: "elementfx", gameCheckMin: 30, autoUpdateAddons: true, 
 if (!THROWAWAY && !app.requestSingleInstanceLock()) { app.quit(); }
 
 let home = null;
-let toolsQuit = null, fitsFlush = null, fitsStats = null, chatFlush = null;   // (stops a studio the client started, when it quits)
+let toolsQuit = null, fitsFlush = null, fitsStats = null, chatFlush = null, serversFlush = null;   // (stops a studio the client started, when it quits)
 let powerNow = { total: 0, gpuMem: 0, gpuCpu: 0 };
 const state = { game: { newest: "", checkedAt: 0, checking: false, progress: "" }, compat: null, gpu: { started: GPU, card: "", accel: {} } };
 
@@ -358,6 +358,32 @@ app.whenReady().then(async () => {
     chatFill: (id) => chatFillWanted(id),
   });
 
+  // (v0.10) player-hosted chat servers (servers.js, hub.js), with their direct connections in a hidden window (src/net)
+  let netWin = null;
+  function makeNetWin() {
+    const me = netWin = new BrowserWindow({ show: false, width: 240, height: 120, title: "BC Client connections",
+      webPreferences: { preload: path.join(__dirname, "../net/net-preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false } });
+    me.setMenu(null);
+    me.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+    me.webContents.on("will-navigate", (e) => e.preventDefault());
+    me.on("closed", () => { if (netWin === me) netWin = null; });
+    me.loadFile(path.join(__dirname, "../net/net.html"));
+    return me;
+  }
+  ipcMain.on("net:tell", (e, type, d) => { if (netWin && !netWin.isDestroyed() && e.sender === netWin.webContents) servers.fromNet(String(type), d); });
+  // (the hidden window never keeps the client open: once it's the only one left, it goes too)
+  app.on("browser-window-created", (_e, bw) => bw.on("closed", () => setImmediate(() => {
+    if (netWin && !netWin.isDestroyed() && BrowserWindow.getAllWindows().every((x) => x === netWin || x.isDestroyed())) netWin.destroy();
+  })));
+  const { createServers } = require("./servers");
+  const servers = createServers({ dir: dataDir, games, netWindow: makeNetWin,
+    me: (acct) => (chatStore.meta(acct) || {}).me,
+    emit: (d) => { for (const wc of chatPages()) wc.send("L:srv", d); },
+    log: (k, s) => { try { logbook.event(null, k, s); } catch (e) { /* fine */ } } });
+  serversFlush = () => servers.flush();
+  servers.boot(accounts.all().map((a) => a.id));
+  ipcMain.on("bcc:net", (e, b) => { const w = games.fromSender(e.sender); if (w) servers.fromGame(w.id, b); });
+
   // (v0.9.1) which account each chat panel is showing (the one beside the game, the one in its own window): that game hides
   // its own chat and gives the room the space, and gets it back when the panel closes or moves on (Laynie, Dec 27)
   const chatShowing = { home: "", win: "" };
@@ -481,6 +507,7 @@ app.whenReady().then(async () => {
   function chatPages() { const out = []; if (home && !home.isDestroyed()) out.push(home.webContents); if (chatWin && !chatWin.isDestroyed() && !chatWin.webContents.isLoading()) out.push(chatWin.webContents); return out; }
   function chatIn(w, b) {
     const fresh = chatStore.add(w.id, b, { log: settings.chat.log });
+    if (b && b.me && b.me.member) servers.signedIn(w.id);   // (v0.10) its server, and the servers it's in
     if (!fresh.length && !("people" in b) && !("me" in b) && !("room" in b)) return;
     const d = { msgs: fresh, ...chatStore.meta(w.id) };
     for (const wc of chatPages()) wc.send("L:chat", w.id, d);
@@ -561,7 +588,7 @@ app.whenReady().then(async () => {
   // ── the home window's asks ──────────────────────────────────────
   // the home window may ask anything below; a popped-out game's own bar only a few things, and only about its own game
   const BAR_ASKS = new Set(["state", "stage", "tab-menu", "pop-in", "quick", "show-home", "close", "reload", "tab"]);
-  const CHAT_ASKS = new Set(["state", "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-dock", "chat-folder", "tab"]);
+  const CHAT_ASKS = new Set(["state", "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-dock", "chat-folder", "tab", "srv-list", "srv-get", "srv-host", "srv-stop", "srv-join", "srv-do", "srv-dm"]);
   const L = (name, fn) => ipcMain.handle("L:" + name, async (e, ...a) => {
     if (home && !home.isDestroyed() && e.sender === home.webContents) return fn(...a);
     if (chatWin && !chatWin.isDestroyed() && e.sender === chatWin.webContents) { if (CHAT_ASKS.has(name)) return fn(...a); throw new Error("the chat window can't ask that"); }
@@ -697,6 +724,14 @@ app.whenReady().then(async () => {
     return r && typeof r === "object" ? { ok: !!r.ok, why: String(r.why || "").slice(0, 200) } : { ok: false, why: "the game didn't answer" };
   });
   L("chat-search", (acct, q) => chatStore.search(String(acct || ""), String(q || "").slice(0, 100), { days: settings.chat.keepDays }));
+  // (v0.10) player-hosted chat servers
+  L("srv-list", (acct) => ({ list: servers.list(String(acct || "")), hosting: servers.hosting(String(acct || "")) }));
+  L("srv-get", (acct, hostMn) => servers.get(String(acct || ""), Number(hostMn)));
+  L("srv-host", (acct, name) => servers.host(String(acct || ""), String(name || "")));
+  L("srv-stop", (acct, forget) => servers.stopHosting(String(acct || ""), !!forget));
+  L("srv-join", (acct, hostMn, note) => servers.join(String(acct || ""), Number(hostMn), String(note || "")));
+  L("srv-do", (acct, hostMn, m) => servers.act(String(acct || ""), Number(hostMn), m && typeof m === "object" ? m : null));
+  L("srv-dm", (acct, hostMn, to, text) => servers.sendDm(String(acct || ""), Number(hostMn), Number(to), String(text || "")));
   L("chat-prefs", (p) => { settings.chat = chatClean({ ...settings.chat, ...(p && typeof p === "object" ? p : {}) }); saveSettings(); chatFillSync(); changed(); return settings.chat; });
   ipcMain.handle("L:chat-showing", (e, acct) => {
     const id = typeof acct === "string" && accounts.get(acct) ? acct : "";
@@ -814,11 +849,11 @@ app.whenReady().then(async () => {
     setInterval(addonTick, Math.max(1, settings.addonCheckHours) * 3600000);
     showHome();
   } else {
-    require("./smoke").run({ app, games, accounts, addons, logbook, runCompat, gameCheck, settings: () => settings, state, dataDir, tabs, runQuick, home: () => home, tools, farm: { alerts: () => alerts }, chat: { get: (id) => chatStore.get(id), win: () => chatWin } });
+    require("./smoke").run({ app, games, accounts, addons, logbook, runCompat, gameCheck, settings: () => settings, state, dataDir, tabs, runQuick, home: () => home, tools, farm: { alerts: () => alerts }, chat: { get: (id) => chatStore.get(id), win: () => chatWin }, servers });
   }
 
   app.on("second-instance", () => { makeHome(); const h = home; if (h.isMinimized()) h.restore(); h.show(); h.focus(); });
 });
 
 app.on("window-all-closed", () => { flushAll(); try { if (chatFlush) chatFlush(); } catch (e) { /* fine */ } app.quit(); });
-app.on("before-quit", () => { flushAll(); try { if (chatFlush) chatFlush(); } catch (e) { /* fine */ } try { if (fitsFlush) fitsFlush(); } catch (e) { /* fine */ } try { if (toolsQuit) toolsQuit(); } catch (e) { /* fine */ } });
+app.on("before-quit", () => { flushAll(); try { if (chatFlush) chatFlush(); } catch (e) { /* fine */ } try { if (serversFlush) serversFlush(); } catch (e) { /* fine */ } try { if (fitsFlush) fitsFlush(); } catch (e) { /* fine */ } try { if (toolsQuit) toolsQuit(); } catch (e) { /* fine */ } });

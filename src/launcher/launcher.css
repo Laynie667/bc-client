@@ -237,3 +237,15 @@ body.chat-page #chat { flex: 1; display: flex; flex-direction: column; min-heigh
 .chat-gear select { width: auto; padding: 3px 6px; }
 .chat-input { overflow-y: hidden; }
 .chat-input::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* (v0.10) player-hosted chat servers */
+.srv-bar { position: sticky; top: -6px; z-index: 1; display: flex; flex-direction: column; gap: 3px; margin: -6px -8px 4px; padding: 5px 8px; background: var(--panel2); border-bottom: 1px solid var(--line); }
+.srv-bar .row { display: flex; align-items: center; gap: 6px; }
+.srv-chans { display: flex; flex-wrap: wrap; gap: 3px; }
+.srv-pane { display: flex; flex-direction: column; gap: 5px; font-size: 12.5px; }
+.srv-pane .row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.srv-pane .row input:not([type=checkbox]) { flex: 1; min-width: 90px; }
+.srv-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+.srv-dot.on { background: #6fd08c; }
+.srv-del { opacity: 0.6; }
+.srv-more { align-self: center; margin: 4px 0; }

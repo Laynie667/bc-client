@@ -706,6 +706,57 @@ html[data-bcc-pip-mode] { cursor: none; }`;
     }
   }
   if (chatOn) setInterval(() => { safe(chatWatch); safe(beepWatch); if (inRoom() || chat.room) safe(() => { if (!chat.timer) chatSend(); }); }, 1000);
+  // ── (v0.10) player-hosted chat servers: the handshake that starts a direct connection goes through the game ──
+  // As a hidden message when they're in this room (the game never shows those), or as a beep of our own kind, which the
+  // game delivers only if they have us on their friend list and never shows either. The game says who sent it, so the
+  // other client knows the member number is real. In pieces of 900 when it's a beep.
+  const NET = "BCCNet";
+  function netSend(d) {
+    if (!signedIn() || !W.ServerSocket || typeof W.ServerSend !== "function") return { ok: false, why: "sign in to the game first" };
+    const to = Number(d && d.to) || 0; if (!to) return { ok: false, why: "to who?" };
+    const json = JSON.stringify(d.data || {});
+    if (json.length > 12000) return { ok: false, why: "too long" };
+    if (inRoom() && (W.ChatRoomCharacter || []).some((c) => c && c.MemberNumber === to)) {
+      W.ServerSend("ChatRoomChat", { Content: NET, Type: "Hidden", Target: to, Dictionary: [{ Tag: "bccnet", Text: json }] });
+      return { ok: true, how: "room" };
+    }
+    const P = W.Player;
+    if (!(P && Array.isArray(P.FriendList) && P.FriendList.includes(to))) return { ok: false, why: "be in the same room as them, or friends with them both ways" };
+    const id = Math.random().toString(36).slice(2, 8), n = Math.ceil(json.length / 900);
+    for (let i = 0; i < n; i++) W.ServerSend("AccountBeep", { MemberNumber: to, BeepType: NET, Message: id + "|" + i + "|" + n + "|" + json.slice(i * 900, (i + 1) * 900) });
+    return { ok: true, how: "beep" };
+  }
+  let netSock = null;
+  const netParts = new Map();
+  function netIn(from, name, json) {
+    let data; try { data = JSON.parse(json); } catch (e) { return; }
+    const P = W.Player, black = !!(P && Array.isArray(P.BlackList) && P.BlackList.includes(from));
+    safe(() => bridge.net({ from, name: String(name || "").slice(0, 80), black, d: data }));
+  }
+  function netWatch() {
+    const S = W.ServerSocket;
+    if (!S || typeof S.on !== "function" || netSock === S || typeof bridge.net !== "function") return;
+    netSock = S;
+    S.on("ChatRoomMessage", (d) => safe(() => {
+      if (!d || d.Type !== "Hidden" || d.Content !== NET || !Array.isArray(d.Dictionary) || typeof d.Sender !== "number") return;
+      const x = d.Dictionary.find((e) => e && e.Tag === "bccnet"); if (!x || typeof x.Text !== "string" || x.Text.length > 12000) return;
+      const C = (W.ChatRoomCharacter || []).find((c) => c && c.MemberNumber === d.Sender);
+      netIn(d.Sender, C ? nick(C) : "", x.Text);
+    }));
+    S.on("AccountBeep", (d) => safe(() => {
+      if (!d || d.BeepType !== NET || typeof d.Message !== "string" || typeof d.MemberNumber !== "number") return;
+      const parts = d.Message.split("|"), id = parts[0], i = Number(parts[1]), n = Number(parts[2]), body = parts.slice(3).join("|");
+      if (!(n > 0 && n <= 14 && i >= 0 && i < n)) return;
+      const k = d.MemberNumber + ":" + id, p = netParts.get(k) || { got: [], at: Date.now() };
+      p.got[i] = body; netParts.set(k, p);
+      for (const [kk, v] of netParts) if (Date.now() - v.at > 60000) netParts.delete(kk);
+      if (p.got.filter((s) => s !== undefined).length < n) return;
+      netParts.delete(k);
+      netIn(d.MemberNumber, String(d.MemberName || ""), p.got.join(""));
+    }));
+  }
+  setInterval(() => safe(netWatch), 2000);
+
   // sending, asked by the chat panel: to the room, a whisper, or a beep
   function chatSay(d) {
     const kind = String(d && d.kind || ""), text = String(d && d.text || "").slice(0, 1000), to = Number(d && d.to) || 0;
@@ -776,6 +827,7 @@ html[data-bcc-pip-mode] { cursor: none; }`;
   bridge.onEvent((type, d) => {
     switch (type) {
       case "chat-say": bridge.answer(d.ask, safe(() => chatSay(d)) || { ok: false, why: "it didn't go" }); break;
+      case "net-send": bridge.answer(d.ask, safe(() => netSend(d)) || { ok: false, why: "it didn't go" }); break;
       case "chat-fill": safe(() => fill(d && d.on)); break;
       case "menu": { const m = menu.get(d.id); if (m) { try { m.fn(); } catch (e) { report("error", "menu command " + m.caption + ": " + (e && e.message), e && e.stack, ""); } } break; }
       case "xhr": xhrDone(d.id, d.r); break;

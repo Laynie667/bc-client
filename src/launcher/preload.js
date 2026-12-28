@@ -7,7 +7,8 @@ const ASKS = ["state", "acct-add", "acct-update", "acct-password", "acct-remove"
   "addon-known", "addon-url", "addon-file", "addon-look", "addon-look-file", "addon-look-code", "addon-add", "addon-remove", "addon-update", "addon-for", "clash-check", "settings", "game-check", "compat-run",
   "report", "save-text", "copy", "open-external", "open-data", "restart", "studio-open", "studio-start", "studio-stop", "studio-restart", "studio-folder", "studio-folder-clear",
   "stage", "tab", "cover", "show-home", "tab-menu", "pop-out", "pop-in", "tab-close", "open-menu", "quick", "quick-config", "quick-kinds",
-  "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-pop", "chat-dock", "chat-folder", "chat-showing"];
+  "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-pop", "chat-dock", "chat-folder", "chat-showing",
+  "srv-list", "srv-get", "srv-host", "srv-stop", "srv-join", "srv-do", "srv-dm"];
 
 contextBridge.exposeInMainWorld("bcc", {
   ask(name, ...args) { if (!ASKS.includes(name)) return Promise.reject(new Error("no such ask: " + name)); return ipcRenderer.invoke("L:" + name, ...args); },
@@ -16,6 +17,8 @@ contextBridge.exposeInMainWorld("bcc", {
   onTabs(fn) { ipcRenderer.on("L:tabs", (_e, t) => fn(t)); },
   // (v0.9) new chat lines from an account's game, for the chat panel
   onChat(fn) { ipcRenderer.on("L:chat", (_e, acct, d) => fn(acct, d)); },
+  // (v0.10) a player-hosted chat server changed (new lines, someone came or went, asked in)
+  onSrv(fn) { ipcRenderer.on("L:srv", (_e, d) => fn(d)); },
   // (v0.4) a file dropped on the window: where it is on this computer (a page can't see that by itself any more)
   pathOf(file) { try { return webUtils.getPathForFile(file) || ""; } catch (e) { return ""; } },
 });

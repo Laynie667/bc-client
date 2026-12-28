@@ -1,7 +1,7 @@
 // (v0.9) The chat panel: docked beside the game in the client's window, or in a window of its own. Each open
 // account's chat as its game showed it, in channels, coloured by who said it and how, with search, and a line to say
 // things: they go through the game's own chat box or beep sender, so gags and rules still have their say.
-/* global document, window, bcc, h, put, S, toast, act, ChatCore */
+/* global document, window, bcc, h, put, S, toast, act, ChatCore, createSrvView */
 "use strict";
 
 function createChatPanel(root, { mode = "dock" } = {}) {
@@ -41,6 +41,9 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   const sendBtn = h("button", { class: "btn main sm", onclick: () => send() }, "Send");
   const findBox = h("input", { class: "chat-find", type: "search", placeholder: "Search this account's chat and its log…", oninput: findSoon });
   put(el.foot, toBtn, input, sendBtn);
+  // (v0.10) player-hosted chat servers: their buttons in the channel bar, their lines, people and private messages
+  const srv = createSrvView({ st, el, input, prefs: () => prefs(), popup: (...a) => popup(...a), item: (...a) => item(...a), closeMenu: () => closeMenu(),
+    hhmm: (t, twelve) => C.hhmm(t, twelve), linkify: (t) => text(t), redraw: () => { drawList(); drawFoot(); drawChans(); }, drawChans: () => drawChans(), pick: (id) => pickChan(id) });
   root.classList.add("chat-panel", "chat-" + mode);
   put(root, el.head, el.chans, el.gear, el.search, el.list, el.foot);
   el.list.addEventListener("click", (e) => {
@@ -54,6 +57,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     for (const c of p.channels || []) list.push({ id: "c:" + c.id, name: c.name, icon: c.priv ? "🔒" : "📌", about: c.priv ? "Private: what you send here is whispered to " + c.people.map(nameFor).join(", ") + " (a beep to anyone not in the room)" : describe(c), people: c.people, words: c.words, own: c.id, priv: !!c.priv });
     const dm = st.dms.get(st.acct), shut = st.shut.get(st.acct) || new Set();
     if (dm) for (const [mn, name] of dm) if (!shut.has(mn)) list.push({ id: "p:" + mn, name, icon: "👤", about: "Your whispers and beeps with " + name + " #" + mn, person: mn });
+    list.push(...srv.tabs());
     return list;
   }
   const describe = (c) => [c.people && c.people.length ? "from " + c.people.map((n) => "#" + n).join(", ") : "", c.words && c.words.length ? "saying " + c.words.join(", ") : ""].filter(Boolean).join(" or ");
@@ -95,7 +99,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     const d = cur();
     put(el.chans, channels().map((c) => {
       const seen = st.seen.get(st.acct + "|" + c.id) || 0;
-      const n = c.id === st.ch || c.id === "all" || c.id === "system" ? 0 : d.msgs.reduce((k, m) => k + (nOf(m) > seen && !m.mine && !m.old && fits(m, c) ? 1 : 0), 0);
+      const n = srv.isSrv(c.id) ? (c.unread || 0) : c.id === st.ch || c.id === "all" || c.id === "system" ? 0 : d.msgs.reduce((k, m) => k + (nOf(m) > seen && !m.mine && !m.old && fits(m, c) ? 1 : 0), 0);
       return h("button", { class: "chat-chan" + (c.id === st.ch ? " on" : "") + (c.person ? " person" : ""), title: c.about || c.name, onclick: () => pickChan(c.id) },
         c.icon + " " + c.name, n ? h("b", null, n > 99 ? "99+" : String(n)) : null,
         c.person || c.own ? h("i", { class: "x", title: c.person ? "Close this tab" : "Remove this channel", onclick: (e) => { e.stopPropagation(); closeChan(c); } }, "×") : null);
@@ -108,7 +112,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     if (c.person || (c.own && c.priv)) st.to = null;
     else if (id === "whisper") { const p = lastPartner("whisper"); if (p) st.to = { kind: inRoomNow(p.member) ? "whisper" : "beep", ...p }; }
     else if (id === "beep") { const p = lastPartner("beep"); if (p) st.to = { kind: "beep", ...p }; }
-    else if (id === "room" || id === "emote" || id === "ooc") st.to = null;
+    else if (id === "room" || id === "emote" || id === "ooc" || srv.isSrv(id)) st.to = null;
     drawChans(); drawList(); drawFoot();
   }
   function closeChan(c) {
@@ -161,6 +165,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     return st.ch === "all" ? "Nothing yet. Lines show here as the game shows them." : "Nothing in " + chanOf(st.ch).name + " yet.";
   }
   function drawList() {
+    if (srv.isSrv(st.ch)) { st.tail = null; srv.draw(el.list); return; }
     const d = cur(), c = chanOf(st.ch);
     const ms = d.msgs.filter((m) => fits(m, c)).slice(-500), gs = groups(ms);
     put(el.list, gs.length ? gs.map((g) => lineFor(g, d)) : h("div", { class: "chat-empty" }, emptyText()));
@@ -169,6 +174,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     markSeen();
   }
   function appendLines(fresh) {
+    if (srv.isSrv(st.ch)) { drawChans(); return; }
     const d = cur(), c = chanOf(st.ch);
     const atBottom = el.list.scrollHeight - el.list.scrollTop - el.list.clientHeight < 48;
     const add = fresh.filter((m) => fits(m, c));
@@ -190,6 +196,12 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   function inRoomNow(mn) { return (cur().people || []).some((p) => p.member === mn); }
   function aim(mn, name) { st.to = mn ? { kind: inRoomNow(mn) ? "whisper" : "beep", member: mn, name: name || "#" + mn } : null; drawFoot(); }
   function drawFoot() {
+    if (srv.isSrv(st.ch)) {
+      const f = srv.foot();
+      toBtn.textContent = f.label; input.placeholder = f.placeholder; input.title = "Enter sends. Up arrow: what you sent before.";
+      input.disabled = !st.acct || !!f.disabled; sendBtn.disabled = input.disabled || !!st.sending;
+      return;
+    }
     const live = liveOf(st.acct), lock = locked();
     if (lock) {
       const away = lock.members.filter((x) => !inRoomNow(x.member));
@@ -209,6 +221,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     sendBtn.disabled = input.disabled;
   }
   function pickTarget(anchor) {
+    if (srv.isSrv(st.ch)) return;
     const lock = locked();
     if (lock) {
       popup(anchor, [h("div", { class: "chat-menu-head" }, "This channel sends only to"), lock.members.map((x) => h("div", { class: "chat-menu-item" }, (inRoomNow(x.member) ? "🤫 " : "🔔 ") + x.name + "  #" + x.member)),
@@ -273,6 +286,16 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   async function send() {
     const t = input.value.replace(/\s*\n\s*/g, " ").trim();
     if (!t || !st.acct || sendBtn.disabled) return;
+    if (srv.isSrv(st.ch)) {
+      sendBtn.disabled = true;
+      try {
+        const r = await srv.send(t);
+        if (r && r.ok) { st.history.push(t); if (st.history.length > 50) st.history.shift(); st.hi = -1; input.value = ""; grow(); }
+        else toast("Didn't go: " + ((r && r.why) || "no answer"));
+      } catch (e) { toast("Didn't go: " + String(e && e.message || e)); }
+      finally { drawFoot(); input.focus(); }
+      return;
+    }
     const lock = locked();
     if (lock) return sendTo(lock, t);
     const o = st.to ? { kind: st.to.kind, to: st.to.member, text: t } : { kind: "room", text: t };
@@ -432,7 +455,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     } catch (e) { /* the client's still starting */ }
     st.loading.delete(acct);
   }
-  async function loadAndDraw() { await load(st.acct); drawAll(); tell(); }
+  async function loadAndDraw() { await Promise.all([load(st.acct), srv.loadAll(st.acct)]); drawAll(); tell(); }
   // (v0.9.1) tell the client whose chat is up here, so that game hides its own and the room takes the space
   let told = null;
   function tell() {

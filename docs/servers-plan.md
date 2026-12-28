@@ -1,0 +1,62 @@
+# Player-hosted chat servers, and chat translation (plan, Dec 28)
+
+## Servers: instant messages, pictures, films
+
+Anyone can host a server from their own client, like a Discord server that lives on the host's computer. Members
+join with the host's OK, talk in channels and private messages, share pictures and films, and watch together.
+
+### How people connect (peer to peer, introduced through the game)
+
+- **The host's client is the server.** It keeps the member list, the channels and the message history, and it
+  holds messages for members who are away until they come back.
+- **Connections are direct (WebRTC), client to client.** No port to open on the router, no address to hand out,
+  nothing to download. The two clients find a way through their routers with a public "STUN" helper, which only
+  tells each one its own outside address.
+- **The game does the introductions.** A connection needs a short handshake (an offer and an answer). It goes
+  through Bondage Club itself: a hidden message when you're in the same room as the host, or a beep when you're
+  friends both ways. The client hides those from the game's chat and beep list. Because the game delivered it,
+  the host knows the member number is real: no passwords, no accounts.
+- **Joining:** a member asks (from the host's profile in the room, or with an invite they were given); the host,
+  or a moderator, sees the ask with the name and member number and lets them in or not. The host's BC blacklist
+  counts as a ban.
+- **What can't connect directly:** some networks (strict phone carriers, some workplaces) block direct
+  connections. Those will get a second way in later: the host opens a port, or runs a tunnel, and gives out a
+  link. That one shows the host's address to members, so it's off unless the host turns it on.
+
+### Inside a server
+
+- Channels the host makes (#general to start), each with who may read and post.
+- Roles: host, moderators (let people in, kick, ban, delete lines), members.
+- Private messages between members, locked end to end (the host's client passes them on but can't read them).
+- History kept by the host for as long as the host sets (30 days to start), sent to members as they come back.
+- Shows in the chat panel as a tab per server, beside the game's rooms; the same colours, search and log.
+
+### Pictures and films
+
+- **By link:** the visor's trusted hosts open right in the chat (pictures shown, films playable); any other link is
+  shown as a plain link until you click it.
+- **Watch together:** a film in a channel can be watched in step; play, pause and skip follow whoever started it.
+- **Your own files:** sent straight from your computer to the people watching, while you're online. The host
+  decides whether the server keeps copies (off to start; on, with a size and time limit), and each sharer decides
+  for their own files (live only, or kept).
+
+### Order
+
+1. **Text:** host a server, join with the host's OK, channels, history, away messages, moderators, private messages.
+2. **Links:** pictures and films by link, watch together.
+3. **Own files:** sharing from your computer, the host's keep-or-not setting, each sharer's own.
+4. **The second way in** (port or tunnel), and phones: the server list on the phone, an outbox that sends when the
+   server's back, Android staying connected in the background, iPhone only while on screen.
+
+## Translating chat
+
+- **In the chat panel:** lines in other languages shown in yours, the original a hover away; optionally, what you
+  type turned into the room's language before it goes.
+- **On your own computer:** Mozilla's free translator (the one in Firefox). It runs inside the client, offline,
+  and no chat leaves your computer. Each language is a one-time download of about 15 to 40 MB, fetched when you
+  turn that language on.
+- **Online services** (DeepL, Google): only if you turn one on and give your own key, since every line would go
+  to them.
+- **The client's own words** in other languages come after. Add-ons' words are harder: many draw straight onto the
+  game's picture, so only some of them could be translated.
+- Desktop first; phones later (the translator is heavy for a phone).

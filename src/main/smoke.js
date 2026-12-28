@@ -20,7 +20,7 @@ async function waitFor(fn, ms, step = 400) {
 // timers and the page's own frames, over 3 seconds (50 timer ticks a second asked for)
 const SPEED = "new Promise((r) => { let n = 0, f = 0; const i = setInterval(() => n++, 20); const raf = () => { f++; if (go) requestAnimationFrame(raf); }; let go = true; requestAnimationFrame(raf); setTimeout(() => { go = false; clearInterval(i); r({ n, f, vis: document.visibilityState, hidden: document.hidden }); }, 3000); })";
 
-async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck, settings, state, dataDir, tabs, runQuick, home, tools, farm, chat }) {
+async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck, settings, state, dataDir, tabs, runQuick, home, tools, farm, chat, servers }) {
   const t0 = Date.now();
   console.log("BC Client smoke test. Throwaway data folder: " + dataDir);
   try {
@@ -431,6 +431,32 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
         nw.document.write("<img alt='from canvas'><p id='x'>a photo</p>"); nw.document.close();
         const r = { text: nw.document.getElementById("x").textContent, bridge: typeof nw.__bcc }; nw.close(); return JSON.stringify(r); })()`).then((x) => JSON.parse(x)).catch((e) => ({ err: e.message }));
       ok(pop && pop.text === "a photo" && pop.bridge === "undefined", "a blank window an add-on opens and writes into (LSCG's camera photo) shows what it wrote, with nothing of the client's in it", pop);
+    }
+
+    // 12h. (v0.10) a player-hosted chat server, for real: two stand-in accounts in this client (one hosts, one asks to join)
+    // over a direct connection from the hidden connections window, with the handshake passed straight between them
+    // (no game: the sign-in screen can't carry it). Asked in, let in, a line each way, a locked private message.
+    {
+      await servers.__me("smkHost", 4242, "Hosty"); await servers.__me("smkPip", 4243, "Pip");
+      servers.__loop(async (acct, to, data) => { const other = servers.__whoIs(to); if (!other) return { ok: false, why: "nobody" };
+        setTimeout(() => servers.fromGame(other, { from: acct === "smkHost" ? 4242 : 4243, name: acct === "smkHost" ? "Hosty" : "Pip", d: data }), 20); return { ok: true, how: "loop" }; });
+      const hosted = servers.host("smkHost", "Smoke Barn");
+      const joined = servers.join("smkPip", 4242, "moo");
+      const waiting = await waitFor(() => { const g = servers.get("smkPip", 4242); return g && g.status === "waiting" ? g : null; }, 30000);
+      const asked = waitFor(() => { const g = servers.get("smkHost", 4242); return g && g.view && g.view.asks.some((a) => a.member === 4243) ? g : null; }, 5000);
+      ok(hosted.ok && joined.ok && waiting && await asked, "a chat server: one account hosts it, another connects straight to it and asks to join; the host sees the ask (v0.10)", { hosted, joined, st: (servers.get("smkPip", 4242) || {}).status, why: (servers.get("smkPip", 4242) || {}).why });
+      servers.act("smkHost", 4242, { t: "let", member: 4243, yes: true });
+      const inNow = await waitFor(() => { const g = servers.get("smkPip", 4242); return g && g.status === "in" ? g : null; }, 10000);
+      servers.act("smkPip", 4242, { t: "say", ch: "general", text: "moo from the smoke test" });
+      const heard = await waitFor(() => (servers.get("smkHost", 4242) || { lines: [] }).lines.find((l) => l.text === "moo from the smoke test"), 10000);
+      ok(inNow && heard && heard.name === "Pip" && heard.from === 4243, "...let in, they talk: the host's side has the line, with who said it", heard);
+      const dm = await servers.sendDm("smkHost", 4242, 4243, "a locked hello");
+      const got = await waitFor(() => (servers.get("smkPip", 4242) || { dms: [] }).dms.find((m) => !m.mine && m.text === "a locked hello"), 10000);
+      ok(dm.ok && got && got.from === 4242, "...and a private message, locked for them alone, opens on their side", { dm, got });
+      servers.stopHosting("smkHost", true);
+      const off = await waitFor(() => { const g = servers.get("smkPip", 4242); return g && g.status === "off" ? g : null; }, 40000);
+      ok(off, "...the host stops: the member's side knows it's off", (servers.get("smkPip", 4242) || {}).status);
+      servers.act("smkPip", 4242, { t: "forget" }); servers.__loop(null);
     }
 
     // 13. safe mode: no add-ons at all
