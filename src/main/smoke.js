@@ -344,7 +344,7 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     ok(/All/.test(chans) && /Beeps/.test(chans) && /Farm/.test(chans), "...with its channels", chans);
     const farmOnly = await home().webContents.executeJavaScript("(async () => { [...document.querySelectorAll('#chatdock .chat-chan')].find((b) => /Farm/.test(b.textContent)).click(); await new Promise((r) => setTimeout(r, 200)); return [...document.querySelectorAll('#chatdock .chat-line')].map((x) => x.textContent).join('|'); })()");
     ok(/a farm note/.test(farmOnly) && !/hello from the smoke test/.test(farmOnly), "...and the Farm channel shows only the farm's notes", farmOnly);
-    // (0.12.2) the newest line stays in view when something above the list squeezes it (Laynie's live test: the film box
+    // (0.12.2) the newest line stays in view when something above the list squeezes it (a live test: the film box
     // coming back after a reload made the panel stop following, as if she'd scrolled up)
     await home().webContents.executeJavaScript("[...document.querySelectorAll('#chatdock .chat-chan')].find((b) => /All/.test(b.textContent)).click(); 0");
     const sheep = (t) => exec(`(() => { const log = document.getElementById("TextAreaChatLog"); for (const x of ${JSON.stringify(t)}) { const d = document.createElement("div"); d.className = "ChatMessage ChatMessageAction ChatMessageNonDialogue"; d.setAttribute("data-sender", "4242"); d.textContent = x; log.appendChild(d); } return 0; })()`);

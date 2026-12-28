@@ -357,7 +357,7 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
     const h = hosted.get(acct);
     if (!h && readJson(file("host", acct)) && !(readJson(file("host", acct)) || {}).stopped) loadHost(acct);
     // (0.12.4) the server this account hosts started before its game signed in: it takes the member's name now (the
-    // host's lines said "#" and their number after a restart, Laynie's live test)
+    // host's lines said "#" and their number after a restart, a live test)
     const m = me(acct), hm = h && h.hub.data().members[h.member];
     if (h && m && m.name && hm && hm.name !== str(m.name, 80).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")) {
       const l = links.get(acct + "|" + h.member);

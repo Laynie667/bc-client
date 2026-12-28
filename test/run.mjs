@@ -591,7 +591,7 @@ fs.rmSync(tmp, { recursive: true, force: true });
   ok(!threw && logged.some((x) => /couldn't start the server account a1 hosts: Cannot access/.test(x)), "a server that won't start doesn't stop the client starting", { threw: threw && threw.message, logged });
   s3.stop();
   // (0.12.4) the host's own name after a restart: the server starts before the game signs in, and the host's lines
-  // said "#4242" (Laynie's live test)
+  // said "#4242" (a live test)
   {
     const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-srv-"));
     let who = { member: 4242, name: "Pip" }, emits = 0;
