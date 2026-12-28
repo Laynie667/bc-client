@@ -16,6 +16,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     shut: new Map(),     // account -> Set of person tabs closed by hand
     seen: new Map(),     // account|channel -> the last line number seen there
     to: null,            // { kind: "whisper"|"beep", member, name }, or null for the room
+    stuck: true,         // (0.12.2) following the newest line: changed only by your own scrolling, not by the panel changing size
     searching: false, q: "", found: null, history: [], hi: -1, menu: null, gear: false,
     parts: new Set(["look"]), look: "",   // (the settings parts left open; what the lines were last drawn with)
   };
@@ -48,6 +49,11 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     hhmm: (t, twelve) => C.hhmm(t, twelve), linkify: (t) => text(t), redraw: () => { drawList(); drawFoot(); drawChans(); }, drawChans: () => drawChans(), pick: (id) => pickChan(id) });
   root.classList.add("chat-panel", "chat-" + mode);
   put(root, el.head, el.chans, el.gear, el.search, el.watch, el.list, el.foot);
+  // (0.12.2) whether the list follows the newest line is yours to say, by scrolling: the film box coming back above it
+  // (or a menu, or a smaller window) squeezes the list, and that used to look like you'd scrolled up
+  const gap = () => el.list.scrollHeight - el.list.scrollTop - el.list.clientHeight;
+  el.list.addEventListener("scroll", () => { if (el.list.clientHeight > 0) st.stuck = gap() < 48; });
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => { if (st.stuck && el.list.clientHeight > 0) el.list.scrollTop = el.list.scrollHeight; }).observe(el.list);
   el.list.addEventListener("click", (e) => {
     const a = e.target.closest && e.target.closest("a[data-link]");
     if (a) { e.preventDefault(); window.open(a.getAttribute("data-link"), "_blank"); }
@@ -172,13 +178,13 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     const ms = d.msgs.filter((m) => fits(m, c)).slice(-500), gs = groups(ms);
     put(el.list, gs.length ? gs.map((g) => lineFor(g, d)) : h("div", { class: "chat-empty" }, emptyText()));
     st.tail = gs.length ? { el: el.list.lastElementChild, g: gs[gs.length - 1] } : null;
-    el.list.scrollTop = el.list.scrollHeight;
+    el.list.scrollTop = el.list.scrollHeight; st.stuck = true;
     markSeen();
   }
   function appendLines(fresh) {
     if (srv.isSrv(st.ch)) { drawChans(); return; }
     const d = cur(), c = chanOf(st.ch);
-    const atBottom = el.list.scrollHeight - el.list.scrollTop - el.list.clientHeight < 48;
+    const atBottom = st.stuck;
     const add = fresh.filter((m) => fits(m, c));
     if (add.length) {
       const empty = el.list.querySelector(".chat-empty"); if (empty) empty.remove();

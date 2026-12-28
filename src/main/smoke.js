@@ -344,6 +344,22 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     ok(/All/.test(chans) && /Beeps/.test(chans) && /Farm/.test(chans), "...with its channels", chans);
     const farmOnly = await home().webContents.executeJavaScript("(async () => { [...document.querySelectorAll('#chatdock .chat-chan')].find((b) => /Farm/.test(b.textContent)).click(); await new Promise((r) => setTimeout(r, 200)); return [...document.querySelectorAll('#chatdock .chat-line')].map((x) => x.textContent).join('|'); })()");
     ok(/a farm note/.test(farmOnly) && !/hello from the smoke test/.test(farmOnly), "...and the Farm channel shows only the farm's notes", farmOnly);
+    // (0.12.2) the newest line stays in view when something above the list squeezes it (Laynie's live test: the film box
+    // coming back after a reload made the panel stop following, as if she'd scrolled up)
+    await home().webContents.executeJavaScript("[...document.querySelectorAll('#chatdock .chat-chan')].find((b) => /All/.test(b.textContent)).click(); 0");
+    const sheep = (t) => exec(`(() => { const log = document.getElementById("TextAreaChatLog"); for (const x of ${JSON.stringify(t)}) { const d = document.createElement("div"); d.className = "ChatMessage ChatMessageAction ChatMessageNonDialogue"; d.setAttribute("data-sender", "4242"); d.textContent = x; log.appendChild(d); } return 0; })()`);
+    await sheep(Array.from({ length: 60 }, (_, i) => "(Pip counts sheep number " + i + ")"));
+    await sleep(1500);
+    const gapNow = "(() => { const l = document.querySelector('#chatdock .chat-list'); return Math.round(l.scrollHeight - l.scrollTop - l.clientHeight); })()";
+    const g0 = await home().webContents.executeJavaScript(gapNow);
+    await home().webContents.executeJavaScript("(() => { const l = document.querySelector('#chatdock .chat-list'); const s = document.createElement('div'); s.id = 'smoke-squeeze'; s.style.cssText = 'height:220px;flex:0 0 220px'; l.parentNode.insertBefore(s, l); return 0; })()");
+    await sleep(400);
+    await sheep(["(Pip counts the very last sheep)"]);
+    await sleep(1500);
+    const g1 = await home().webContents.executeJavaScript(gapNow);
+    const lastIn = await home().webContents.executeJavaScript("(() => { const l = document.querySelector('#chatdock .chat-list'), last = l.lastElementChild; return !!last && /very last sheep/.test(last.textContent) && last.getBoundingClientRect().bottom <= l.getBoundingClientRect().bottom + 2; })()");
+    await home().webContents.executeJavaScript("(() => { const s = document.getElementById('smoke-squeeze'); if (s) s.remove(); return 0; })()");
+    ok(g0 < 48 && g1 < 48 && lastIn, "...and the newest line stays in view when something above the list squeezes it (the film box coming back)", { g0, g1, lastIn });
     await home().webContents.executeJavaScript("document.querySelector('#chatdock button[title^=\"Into a window\"]').click(); 0");
     const chatW = await waitFor(() => { const x = chat.win(); return x && !x.webContents.isLoading() ? x : null; }, 10000);
     const winLines = chatW ? await waitFor(() => chatW.webContents.executeJavaScript("[...document.querySelectorAll('.chat-line')].some((x) => /hello from the smoke test/.test(x.textContent))"), 10000) : false;
