@@ -356,6 +356,13 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
   function signedIn(acct) {
     const h = hosted.get(acct);
     if (!h && readJson(file("host", acct)) && !(readJson(file("host", acct)) || {}).stopped) loadHost(acct);
+    // (0.12.4) the server this account hosts started before its game signed in: it takes the member's name now (the
+    // host's lines said "#" and their number after a restart, Laynie's live test)
+    const m = me(acct), hm = h && h.hub.data().members[h.member];
+    if (h && m && m.name && hm && hm.name !== str(m.name, 80).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "")) {
+      const l = links.get(acct + "|" + h.member);
+      route(acct, h.hub.come(h.member, m.name, { since: (l && l.seq) || 0, key: (keys.get(acct) || {}).pub || "" }));
+    }
     for (const l of links.values()) if (l.acct === acct && !l.local && l.status === "off") { l.tries = 0; dial(l); }
   }
 

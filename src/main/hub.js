@@ -83,7 +83,8 @@ function createHub(data, { now = () => Date.now(), save = () => {}, banned = () 
     if (!mnOk(mn)) return [];
     hello = hello && typeof hello === "object" ? hello : {};
     if (d.bans[mn] || (mn !== d.host && banned(mn))) { to(mn, { t: "no", why: "banned" }); return take(); }
-    const nm = str(name, 80) || "#" + mn;
+    // (0.12.4) no name given (the host's own server starts before its game has signed in) keeps the one it had
+    const nm = str(name, 80) || (d.members[mn] && d.members[mn].name) || "#" + mn;
     if (d.members[mn]) {
       d.members[mn].name = nm; d.members[mn].seen = now();
       online.add(mn);

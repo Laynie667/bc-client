@@ -575,6 +575,23 @@ fs.rmSync(tmp, { recursive: true, force: true });
   let threw = null; try { s3.boot(["a1", "a2"]); } catch (e) { threw = e; }
   ok(!threw && logged.some((x) => /couldn't start the server account a1 hosts: Cannot access/.test(x)), "a server that won't start doesn't stop the client starting", { threw: threw && threw.message, logged });
   s3.stop();
+  // (0.12.4) the host's own name after a restart: the server starts before the game signs in, and the host's lines
+  // said "#4242" (Laynie's live test)
+  {
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-srv-"));
+    let who = { member: 4242, name: "Pip" }, emits = 0;
+    const mk2 = () => createServers({ dir: dir2, games: { all: () => [], get: () => null }, me: () => who, emit: () => { emits++; }, netWindow: fakeNet });
+    const nameNow = () => JSON.parse(fs.readFileSync(path.join(dir2, "servers", "host-a1.json"), "utf8")).members["4242"].name;
+    const a = mk2(); a.host("a1", "The Barn"); a.flush(); a.stop();
+    who = { member: 4242, name: "" };
+    const b = mk2(); b.boot(["a1"]); b.flush();
+    ok(nameNow() === "Pip", "a restart before the game signs in keeps the host's name (not their number)", nameNow());
+    who = { member: 4242, name: "Pip the Pig" }; b.signedIn("a1"); b.flush();
+    ok(nameNow() === "Pip the Pig", "...and once the game signs in, the server takes the name it has now", nameNow());
+    emits = 0; b.signedIn("a1"); b.signedIn("a1");
+    ok(emits === 0, "...and only when it changed (no fresh hello every time the game says who it is)", emits);
+    b.stop(); fs.rmSync(dir2, { recursive: true, force: true });
+  }
   fs.rmSync(dir, { recursive: true, force: true });
   // main.js: the chat window is declared before the servers boot, and a failed start says so instead of staying hidden
   const mainSrc = fs.readFileSync(new URL("../src/main/main.js", import.meta.url), "utf8");
