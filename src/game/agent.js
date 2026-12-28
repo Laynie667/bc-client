@@ -658,10 +658,12 @@ html[data-bcc-pip-mode] { cursor: none; }`;
     // stamp on the line, as the live test caught on a slow machine)
     if (m.k === "chat" || m.k === "whisper" || m.k === "emote") {
       const mid = content ? String(content.getAttribute("msgid") || "") : "", now = Date.now();
-      const key = m.k + "|" + from + "|" + to + "|" + text + (old ? "|" + String(div.getAttribute("data-time") || "") : "");
+      // (0.12.1: one copy already in the log and the other arriving just after the panel started reading are matched by
+      // the game's time stamp too; two live copies need no stamp, two old ones need the same stamp)
+      const base = m.k + "|" + from + "|" + to + "|" + text, tm = String(div.getAttribute("data-time") || "");
       chat.twins = (chat.twins || []).filter((x) => now - x.t < 6000);
-      if (chat.twins.some((x) => x.key === key && !!x.mid !== !!mid)) return;
-      chat.twins.push({ key, mid, t: now });
+      if (chat.twins.some((x) => x.base === base && !!x.mid !== !!mid && ((!old && !x.old) || (tm && x.tm === tm)))) return;
+      chat.twins.push({ base, mid, t: now, old: !!old, tm });
     }
     if (m.k === "whisper") {
       const other = m.mine ? to : from, C = safe(() => (W.ChatRoomCharacter || []).find((c) => c && c.MemberNumber === other));

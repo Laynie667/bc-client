@@ -8,7 +8,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   const C = ChatCore, KEEP = 1500;
   const st = {
     // (0.12.1) a chat window popped out opens on the account the panel beside the game was showing
-    acct: (mode !== "dock" && new URLSearchParams(window.location.search).get("acct")) || "", pinned: false, lastTab: "", lastWin: false,
+    acct: "", first: (mode !== "dock" && new URLSearchParams(window.location.search).get("acct")) || "", pinned: false, lastTab: "", lastWin: false,
     data: new Map(),     // account -> { msgs, people, me, room }
     loading: new Set(),
     ch: "all",
@@ -502,6 +502,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     // (0.12.1) back beside the game after a window of its own: follow the tab again, not a pick from before it popped out
     if (mode === "dock") { const win = !!S.chatWin; if (st.lastWin && !win) st.pinned = false; st.lastWin = win; }
     let want = st.acct;
+    if (!want && st.first) { want = st.first; st.first = ""; }
     if (mode === "dock" && p.follow && !st.pinned && open.includes(active)) want = active;
     if (!open.includes(want)) want = open.includes(active) ? active : open[0] || "";
     if (want !== st.acct) { st.acct = want; st.to = null; loadAndDraw(); return; }
