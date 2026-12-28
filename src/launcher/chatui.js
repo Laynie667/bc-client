@@ -118,7 +118,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     const c = chanOf(id);
     // (each channel's own way of talking: its people, the last one you whispered or beeped, or the room)
     if (c.person || (c.own && c.priv)) st.to = null;
-    else if (id === "whisper") { const p = lastPartner("whisper"); if (p) st.to = { kind: inRoomNow(p.member) ? "whisper" : "beep", ...p }; }
+    else if (id === "whisper") { const p = lastPartner("whisper"); if (p) st.to = { kind: inRoomNow(p.member) ? "whisper" : "beep", ...p, auto: true }; }
     else if (id === "beep") { const p = lastPartner("beep"); if (p) st.to = { kind: "beep", ...p }; }
     else if (id === "room" || id === "emote" || id === "ooc" || srv.isSrv(id)) st.to = null;
     drawChans(); drawList(); drawFoot();
@@ -202,7 +202,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
 
   // ── who it goes to ──
   function inRoomNow(mn) { return (cur().people || []).some((p) => p.member === mn); }
-  function aim(mn, name) { st.to = mn ? { kind: inRoomNow(mn) ? "whisper" : "beep", member: mn, name: name || "#" + mn } : null; drawFoot(); }
+  function aim(mn, name) { st.to = mn ? { kind: inRoomNow(mn) ? "whisper" : "beep", member: mn, name: name || "#" + mn, auto: true } : null; drawFoot(); }
   function drawFoot() {
     if (srv.isSrv(st.ch)) {
       const f = srv.foot();
@@ -220,7 +220,9 @@ function createChatPanel(root, { mode = "dock" } = {}) {
       input.disabled = !st.acct; sendBtn.disabled = input.disabled || !!st.sending;
       return;
     }
-    if (st.to && st.to.kind === "whisper" && !inRoomNow(st.to.member)) st.to.kind = "beep";
+    // a beep while they're out of the room, and (0.12.2) a whisper again when they come back in (a pick of "Beep them" stays a beep)
+    if (st.to && st.to.auto) st.to.kind = inRoomNow(st.to.member) ? "whisper" : "beep";
+    else if (st.to && st.to.kind === "whisper" && !inRoomNow(st.to.member)) st.to.kind = "beep";
     toBtn.textContent = st.to ? (st.to.kind === "whisper" ? "🤫 " : "🔔 ") + st.to.name : live.room ? "🗨️ Room" : "🔔 Beep…";
     input.placeholder = !st.acct ? "Open a game first" : st.to ? (st.to.kind === "whisper" ? "Whisper to " : "Beep ") + st.to.name + "…  (Esc: the room)"
       : live.room ? "Say something…  (* emote, ( OOC)" : "Not in a room: pick someone to beep";
