@@ -329,6 +329,7 @@
       fusam: safe(fusamState) || null,
       pip: safe(pipHint) || null,
       fill: fillWant,
+      far: farOn,
     };
     const fps = fpsNow();
     const key = JSON.stringify(s), t = Date.now();
@@ -739,6 +740,7 @@ html[data-bcc-pip-mode] { cursor: none; }`;
     netSock = S;
     S.on("ChatRoomMessage", (d) => safe(() => {
       if (!d || d.Type !== "Hidden" || d.Content !== NET || !Array.isArray(d.Dictionary) || typeof d.Sender !== "number") return;
+      if (farIn(d)) return;
       const x = d.Dictionary.find((e) => e && e.Tag === "bccnet"); if (!x || typeof x.Text !== "string" || x.Text.length > 12000) return;
       const C = (W.ChatRoomCharacter || []).find((c) => c && c.MemberNumber === d.Sender);
       netIn(d.Sender, C ? nick(C) : "", x.Text);
@@ -756,6 +758,43 @@ html[data-bcc-pip-mode] { cursor: none; }`;
     }));
   }
   setInterval(() => safe(netWatch), 2000);
+
+  // ── (v0.12) whispers across the map (Laynie, Dec 28: "being able to whisper across the map in our chat would be nice") ──
+  // The game lets you whisper only someone a step away on a map, and strips a whisper from further off down to its OOC
+  // bits on the hearer's side. Between two people on the BC Client who both have it switched on: the sender's client
+  // asks the other's (unseen) whether it hears whispers from across the map, and if so the whisper goes the game's own
+  // way with only the distance lifted for it (gags and rules still apply); the hearer's client lets whispers to them
+  // through the map's distance (being deafened still counts). Nobody else ever gets a half-stripped whisper.
+  var farOn = false;   // (var: the page's status, sent from further up, may read it before this line has run)
+  const farYes = new Map(), farWait = new Map();   // member -> when they said yes · member -> who's waiting for their answer
+  function farHide(to, text) { W.ServerSend("ChatRoomChat", { Content: NET, Type: "Hidden", Target: to, Dictionary: [{ Tag: "bccfar", Text: text }] }); }
+  function farIn(d) {
+    const x = d.Dictionary.find((e) => e && e.Tag === "bccfar"); if (!x) return false;
+    if (x.Text === "?" && farOn) safe(() => farHide(d.Sender, "!"));
+    if (x.Text === "!") { farYes.set(d.Sender, Date.now()); const w = farWait.get(d.Sender); if (w) { farWait.delete(d.Sender); w(true); } }
+    return true;
+  }
+  function farAsk(to) {
+    const was = farYes.get(to);
+    if (was && Date.now() - was < 600000) return Promise.resolve(true);
+    return new Promise((res) => {
+      const t = setTimeout(() => { if (farWait.get(to) === done) farWait.delete(to); res(false); }, 2500);
+      const done = (v) => { clearTimeout(t); res(v); };
+      farWait.set(to, done);
+      if (!safe(() => { farHide(to, "?"); return true; })) done(false);
+    });
+  }
+  // the hearer's side: the map's hearing distance steps aside for whispers to this player (and nothing else)
+  let farHooked = null;
+  function farHook() {
+    const list = W.ChatRoomMessageHandlers; if (!Array.isArray(list)) return;
+    const hd = list.find((x) => x && x.Description === "Map room hearing distances" && typeof x.Callback === "function");
+    if (!hd || hd === farHooked || hd.__bccFar) return;
+    const orig = hd.Callback;
+    hd.Callback = function (data) { if (farOn && data && data.Type === "Whisper") return false; return orig.apply(this, arguments); };
+    hd.__bccFar = true; farHooked = hd;
+  }
+  setInterval(() => safe(farHook), 3000);
 
   // sending, asked by the chat panel: to the room, a whisper, or a beep
   function chatSay(d) {
@@ -786,13 +825,16 @@ html[data-bcc-pip-mode] { cursor: none; }`;
   // (after a whisper the game keeps them as its whisper target a moment, so an add-on that sends a beat late still whispers)
   let wPend = null;
   function settle(prev, setTarget) { if (wPend) clearTimeout(wPend.t); wPend = { prev, t: setTimeout(() => { wPend = null; setTarget(prev); }, 1500) }; }
-  function whisperSafe(to, text, prev, setTarget) {
+  function whisperSafe(to, text, prev, setTarget, lift) {
     const no = (why) => { setTarget(prev); return { ok: false, why }; };
     if (!to) return no("whisper to who?");
     const them = (W.ChatRoomCharacter || []).find((c) => c && c.MemberNumber === to);
     if (!them) return no("they're not in the room");
-    if (safe(() => W.ChatRoomMapViewIsActive() && !W.ChatRoomMapViewCharacterOnWhisperRange(them) && !W.ChatRoomMapViewHasSuperPowers())) return no("they're too far away on the map to whisper to");
     if (/^\s*(\*|\/(me|emote|action|act)\b)/i.test(text)) return no("emotes and actions go to the whole room in the game, so they can't be whispered");
+    if (!lift && safe(() => W.ChatRoomMapViewIsActive() && !W.ChatRoomMapViewCharacterOnWhisperRange(them) && !W.ChatRoomMapViewHasSuperPowers())) {
+      if (!farOn) return no("they're too far away on the map to whisper to (whispers across the map, with others on the BC Client, can be switched on in the chat's settings)");
+      return farAsk(to).then((yes) => (yes ? whisperSafe(to, text, prev, setTarget, true) : no("they're too far away on the map: whispering across it needs them on the BC Client, with whispers across the map switched on")));
+    }
     const real = W.ServerSend;
     if (typeof real !== "function") return no("no way to send here");
     let sent = false, held = 0, heldAs = "", far = false, noTarget = false, targetErr = "";
@@ -805,6 +847,10 @@ html[data-bcc-pip-mode] { cursor: none; }`;
       return real.apply(this, arguments);
     };
     W.ServerSend = guard;
+    // (across the map: the distance lifted for this one whisper to them, while it's sent)
+    const realRange = W.ChatRoomMapViewCharacterOnWhisperRange;
+    const near = lift && typeof realRange === "function" ? function (C) { return (C && C.MemberNumber === to) || realRange.apply(this, arguments); } : null;
+    if (near) W.ChatRoomMapViewCharacterOnWhisperRange = near;
     try {
       try { W.ChatRoomSetTarget(to); } catch (e) { targetErr = String(e && e.message || e).slice(0, 200); }
       if (W.ChatRoomTargetMemberNumber !== to) noTarget = true;
@@ -815,6 +861,7 @@ html[data-bcc-pip-mode] { cursor: none; }`;
       if (!sent && (held || noTarget) && typeof W.ChatRoomSendWhisper === "function") { const r = safe(() => W.ChatRoomSendWhisper(to, text)); if (r === "target-out-of-range") far = true; }
     } finally {
       if (W.ServerSend === guard) W.ServerSend = real;
+      if (near && W.ChatRoomMapViewCharacterOnWhisperRange === near) W.ChatRoomMapViewCharacterOnWhisperRange = realRange;
       if (noTarget) setTarget(prev); else settle(prev, setTarget);
     }
     if (held) safe(() => report("warn", "chat panel: a whisper to #" + to + " was about to go out as " + heldAs + "; held back" + (sent ? ", and sent as a whisper instead" : ""), "", ""));
@@ -826,7 +873,8 @@ html[data-bcc-pip-mode] { cursor: none; }`;
 
   bridge.onEvent((type, d) => {
     switch (type) {
-      case "chat-say": bridge.answer(d.ask, safe(() => chatSay(d)) || { ok: false, why: "it didn't go" }); break;
+      case "chat-say": Promise.resolve(safe(() => chatSay(d))).then((r) => bridge.answer(d.ask, r || { ok: false, why: "it didn't go" }), () => bridge.answer(d.ask, { ok: false, why: "it didn't go" })); break;
+      case "chat-far": farOn = !!(d && d.on); break;
       case "net-send": bridge.answer(d.ask, safe(() => netSend(d)) || { ok: false, why: "it didn't go" }); break;
       case "chat-fill": safe(() => fill(d && d.on)); break;
       case "menu": { const m = menu.get(d.id); if (m) { try { m.fn(); } catch (e) { report("error", "menu command " + m.caption + ": " + (e && e.message), e && e.stack, ""); } } break; }

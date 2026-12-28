@@ -31,7 +31,8 @@ function html(message, value) {
 function ask(parent, message, value) {
   return new Promise((resolve) => {
     let done = false, win = null;
-    const finish = (v) => { if (done) return; done = true; open.delete(win); resolve(v); if (win && !win.isDestroyed()) win.destroy(); };
+    // (the box goes a beat after its answer, not inside the page's own event that gave it)
+    const finish = (v) => { if (done) return; done = true; open.delete(win); resolve(v); setTimeout(() => { if (win && !win.isDestroyed()) win.destroy(); }, 0); };
     try {
       const lines = String(message).split("\n").length, extra = Math.min(140, Math.max(0, lines - 2) * 20 + Math.max(0, String(message).length - 120) / 3);
       win = new BrowserWindow({

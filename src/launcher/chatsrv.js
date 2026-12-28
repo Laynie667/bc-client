@@ -1,7 +1,7 @@
 // (v0.10) Player-hosted chat servers in the chat panel: a 🏠 button for each server this account is in (its channels,
 // its people, private messages), and the 🏠 Servers page (host one, ask to join one). The client does the talking
 // (servers.js); this only draws and asks.
-/* global h, put, bcc, toast, act, BccMedia, document */
+/* global h, put, bcc, toast, act, BccMedia, BccPlayers, document */
 "use strict";
 
 function createSrvView(x) {
@@ -13,7 +13,9 @@ function createSrvView(x) {
   st.sseen = new Map();   // "acct|host|channel" -> the last line number seen there
   st.smembers = false;
   st.shown = new Set();   // (v0.11) links clicked to show here
-  st.found = new Map();   // page link -> the film's own file, looked up ({ url, note, pic } or { busy })
+  st.found = new Map();   // page link -> the film's own file, looked up ({ url, note, pic, choices, embed } or { busy })
+  st.picked = new Map();  // page link -> the film picked from several (an archive.org item, a Pixeldrain list)
+  st.boxPick = null;      // the 📺 box's link turned out to hold several films: { ch, note, choices }
   st.watchBox = false;    // the "watch a film together" box open in the server's bar
 
   const isSrv = (id) => typeof id === "string" && id.startsWith("s:");
@@ -108,14 +110,8 @@ function createSrvView(x) {
     const dmWith = [...new Set((d.dms || []).map((m) => (m.mine ? m.to : m.from)))].slice(-6);
     const dms = dmWith.map((mn) => h("button", { class: "chat-chan person" + (ch === "dm:" + mn && !st.smembers ? " on" : ""), title: "Private messages with " + nameIn(d, mn) + " (locked: only the two of you can read them)", onclick: () => { st.smembers = false; st.sch.set(key(host), "dm:" + mn); x.redraw(); } }, "✉️ " + nameIn(d, mn)));
     const asks = v && v.asks ? v.asks.length : 0;
-    const film = h("input", { placeholder: "a film's link (.mp4/.webm, RedGIFs, Pixeldrain, YouTube…)" });
-    const startFilm = async () => {
-      let u = film.value.trim(); if (!u) return;
-      let mo = BccMedia.mediaOf(u);
-      if (mo.kind === "lookup") { const r = await bcc.ask("media-find", mo.url).catch(() => null); if (!r || !r.url || r.pic) { toast((r && r.note) || "No film found there"); return; } mo = { kind: "film", url: r.url }; }
-      if (!(mo.kind === "film" || mo.kind === "embed") || !BccMedia.watchable(mo.url)) { toast("That isn't a film that can be watched together: a link straight to an .mp4 or .webm, or RedGIFs, Pixeldrain, archive.org, YouTube, Vimeo and the like"); return; }
-      st.watchBox = false; doIt(host, { t: "watch", ch: chOf(host).startsWith("dm:") ? "general" : chOf(host), op: "start", url: mo.url });
-    };
+    const film = h("input", { placeholder: "a film's link: .mp4, .mkv, a live stream, YouTube, Vimeo, archive.org, Dropbox…" });
+    const startFilm = () => startFrom(host, film.value, chOf(host).startsWith("dm:") ? "general" : chOf(host));
     film.addEventListener("keydown", (e) => { if (e.key === "Enter") startFilm(); });
     const w = d.watch && d.watch[ch];
     return h("div", { class: "srv-bar" },
@@ -124,7 +120,8 @@ function createSrvView(x) {
           onclick: () => { if (w && W.key !== st.acct + "|" + host + "|" + ch) joinWatch(host, ch); else { st.watchBox = !st.watchBox; x.redraw(); } } }, w ? "📺•" : "📺") : null,
         h("button", { class: "icon" + (st.smembers ? " on" : ""), title: "People" + (isMod(host) ? ", asks and settings" : ""), onclick: () => { st.smembers = !st.smembers; x.redraw(); } }, "👥" + (asks ? " " + asks : ""))),
       h("div", { class: "srv-chans" }, chans, dms),
-      st.watchBox && d.status === "in" ? h("div", { class: "row" }, film, h("button", { class: "btn sm main", onclick: startFilm }, "Watch together")) : null);
+      st.watchBox && d.status === "in" ? [h("div", { class: "row" }, film, h("button", { class: "btn sm main", onclick: startFilm }, "Watch together")),
+        st.boxPick ? h("div", { class: "srv-picks" }, h("span", { class: "muted small" }, st.boxPick.note + ": "), st.boxPick.choices.map((c) => h("button", { class: "btn sm", onclick: () => { const pk = st.boxPick; st.boxPick = null; st.watchBox = false; doIt(host, { t: "watch", ch: pk.ch, op: "start", url: c.url }); } }, c.name))) : null] : null);
   }
   const nameIn = (d, mn) => { const p = d.view && (d.view.members || []).find((q) => q.member === mn); if (p) return p.name || "#" + mn; const m = (d.dms || []).find((q) => q.from === mn && q.name); return m ? m.name : "#" + mn; };
   function linesOf(host, d) {
@@ -146,70 +143,95 @@ function createSrvView(x) {
         p.times ? h("span", { class: "chat-time", title: new Date(m.t).toLocaleString() }, x.hhmm(m.t, p.clock === "12")) : null,
         h("span", { class: "chat-body" }, h("span", { class: "chat-name", style: "color:" + nameColor(m.from), title: "#" + m.from, onclick: (e) => personMenu(host, d, m.from, m.name, e.currentTarget, m) }, m.name || "#" + m.from), ": ",
           m.del ? h("i", null, "(taken down)") : m.film ? ["📺 put on a film to watch together: ", x.linkify(m.text), " ", watchJoinBtn(host, d, m)] : x.linkify(m.text)),
-        m.del ? null : mediaOf(host, d, m)));
+        m.del || m.film ? null : mediaOf(host, d, m)));
     }
     return out;
   }
 
-  // ── (v0.11) pictures and films from links ──
+  // ── (v0.11) pictures and films from links (v0.12: more sites, files with several films, live streams) ──
   function mediaOf(host, d, m) {
     const links = BccMedia.linksIn(m.text); if (!links.length) return null;
     const pref = x.prefs().media || "trusted", out = [];
     for (const raw of links) {
       let mo = BccMedia.mediaOf(raw);
       if (mo.kind === "lookup") {
-        const f = st.found.get(mo.url);
-        if (!f || f.busy || !f.url) { out.push(h("div", { class: "srv-media" }, h("button", { class: "btn sm", disabled: !!(f && f.busy), onclick: () => findFilm(mo.url) }, f && f.busy ? "Looking…" : "🎬 Find the " + mo.site + " film"), f && !f.busy && !f.url ? h("span", { class: "muted small" }, " " + f.note) : null)); continue; }
-        mo = { kind: f.pic ? "pic" : "film", url: f.url, site: mo.site, auto: true };
+        const f = st.found.get(mo.url), picked = st.picked.get(mo.url);
+        if (picked) mo = { kind: "film", url: picked, site: mo.site, auto: true };
+        else if (f && f.choices && f.choices.length) {
+          out.push(h("div", { class: "srv-media srv-picks" }, h("span", { class: "muted small" }, (f.title ? f.title + ": " : "") + f.note + ". Which one? "),
+            f.choices.slice(0, 30).map((c) => h("button", { class: "btn sm", onclick: () => { st.picked.set(mo.url, c.url); x.redraw(); } }, c.name))));
+          continue;
+        } else if (f && f.embed) mo = { kind: "embed", url: f.embed, site: mo.site, auto: false };
+        else if (!f || f.busy || !f.url) { out.push(h("div", { class: "srv-media" }, h("button", { class: "btn sm", disabled: !!(f && f.busy), onclick: () => findFilm(mo.url) }, f && f.busy ? "Looking…" : "🎬 Find the " + mo.site + " film"), f && !f.busy && !f.url ? h("span", { class: "muted small" }, " " + f.note) : null)); continue; }
+        else mo = { kind: f.pic ? "pic" : "film", url: f.url, site: mo.site, auto: true, stream: !!f.stream };
       }
       if (!mo.kind) continue;
       const show = pref === "all" || (pref === "trusted" && mo.auto) || st.shown.has(mo.url);
       if (mo.kind === "embed") {
         out.push(h("div", { class: "srv-media srv-embed" },
-          st.shown.has(mo.url) ? h("iframe", { src: mo.url, allow: "autoplay; fullscreen; encrypted-media; picture-in-picture", allowfullscreen: "", referrerpolicy: "strict-origin-when-cross-origin", class: "srv-frame" })
-            : h("button", { class: "btn sm", onclick: () => { st.shown.add(mo.url); x.redraw(); } }, "▶ Play the " + mo.site + " video here"),
-          watchBtn(host, m.ch, mo.url, d), h("a", { href: "#", "data-link": raw, class: "small" }, "open on " + mo.site)));
+          st.shown.has(mo.url) ? BccPlayers.linePlayer(mo.url) : h("button", { class: "btn sm", onclick: () => { st.shown.add(mo.url); x.redraw(); } }, "▶ Play the " + mo.site + " video here"),
+          h("div", { class: "row" }, watchBtn(host, m.ch, mo.url, d, mo.start), h("a", { href: "#", "data-link": raw, class: "small" }, "open on " + mo.site))));
         continue;
       }
-      if (!show) { out.push(h("div", { class: "srv-media" }, h("button", { class: "btn sm", title: "Showing it tells " + mo.site + " someone's looking", onclick: () => { st.shown.add(mo.url); x.redraw(); } }, (mo.kind === "pic" ? "🖼️ Show the picture" : "🎬 Show the film") + " (from " + mo.site + ")"))); continue; }
+      if (!show) { out.push(h("div", { class: "srv-media" }, h("button", { class: "btn sm", title: "Showing it tells " + mo.site + " someone's looking", onclick: () => { st.shown.add(mo.url); x.redraw(); } }, (mo.kind === "pic" ? "🖼️ Show the picture" : mo.stream ? "🔴 Show the stream" : "🎬 Show the film") + " (from " + mo.site + ")"))); continue; }
       if (mo.kind === "pic") out.push(h("div", { class: "srv-media" }, h("img", { class: "srv-pic", src: mo.url, alt: "", loading: "lazy", referrerpolicy: "no-referrer", title: "Click to see it bigger", onclick: () => big(mo.url), onerror: (e) => { e.target.replaceWith(h("span", { class: "muted small" }, "(the picture wouldn't load)")); } })));
-      else out.push(h("div", { class: "srv-media" }, h("video", { class: "srv-film", src: mo.url, controls: "", preload: "metadata", playsinline: "", loop: /giphy|imgur|redgifs|tenor/.test(mo.site) ? "" : null }), watchBtn(host, m.ch, mo.url, d)));
+      else out.push(h("div", { class: "srv-media" }, mo.stream ? h("span", { class: "srv-live", title: "A live stream (or a film sent in pieces)" }, "🔴") : null,
+        h("video", { class: "srv-film", src: mo.url, controls: "", preload: "metadata", playsinline: "", loop: /giphy|imgur|redgifs|tenor/.test(mo.site) ? "" : null,
+          onerror: (e) => { e.target.replaceWith(h("span", { class: "muted small" }, "(this film won't play here: its kind of file, or its site doesn't let other pages play it)")); } }),
+        watchBtn(host, m.ch, mo.url, d)));
     }
     return out.length ? out : null;
   }
-  async function findFilm(url) {
+  async function findFilm(url, opt) {
     st.found.set(url, { busy: true }); x.redraw();
-    let r = null; try { r = await bcc.ask("media-find", url); } catch (e) { r = null; }
+    let r = null; try { r = await bcc.ask("media-find", url, opt || null); } catch (e) { r = null; }
     st.found.set(url, r && typeof r === "object" ? r : { url: "", note: "it didn't answer" }); x.redraw();
+    return st.found.get(url);
   }
   function big(url) {
     const o = h("div", { class: "srv-big", title: "Click to close", onclick: () => o.remove() }, h("img", { src: url, alt: "", referrerpolicy: "no-referrer" }));
     document.body.append(o);
   }
-  function watchBtn(host, ch, url, d) {
+  function watchBtn(host, ch, url, d, start) {
     if (!BccMedia.watchable(url) || !d.view) return null;
     const c = (d.view.channels || []).find((q) => q.id === ch);
     if (!c || (c.post === "mods" && !isMod(host))) return null;
     return h("button", { class: "btn sm", title: BccMedia.syncable(url) ? "Everyone here watches it with you: play, pause and skipping follow you" : "Everyone here gets the same video (its own player: they press play themselves)",
-      onclick: () => doIt(host, { t: "watch", ch, op: "start", url }) }, "📺 Watch together");
+      onclick: () => doIt(host, { t: "watch", ch, op: "start", url, pos: start || 0 }) }, "📺 Watch together");
   }
   function watchJoinBtn(host, d, m) {
     const w = d.watch && d.watch[m.ch];
     if (!w || w.url !== m.text) return null;
     return W.key === st.acct + "|" + host + "|" + m.ch ? h("span", { class: "muted small" }, "(on now)") : h("button", { class: "btn sm main", onclick: () => joinWatch(host, m.ch) }, "Join in");
   }
+  // a link pasted in the server's 📺 box: made into a film to watch together, looked up or checked if it has to be
+  async function startFrom(host, raw, ch) {
+    const u = String(raw || "").trim(); if (!u) return;
+    st.boxPick = null;
+    let mo = BccMedia.mediaOf(u), start = mo.start || 0;
+    if (mo.kind === "lookup" || (!mo.kind && BccMedia.okLink(u.replace(/^http:/i, "https:")))) {
+      const r = await bcc.ask("media-find", mo.kind ? mo.url : u.replace(/^http:/i, "https:"), mo.kind ? null : { sniff: true }).catch(() => null);
+      if (r && r.choices && r.choices.length) { st.boxPick = { ch, note: (r.title ? r.title + ": " : "") + r.note, choices: r.choices.slice(0, 30) }; x.redraw(); return; }
+      if (r && r.embed) mo = { kind: "embed", url: r.embed };
+      else if (r && r.url && !r.pic) mo = { kind: "film", url: r.url };
+      else { toast((r && r.note) || "No film found there"); return; }
+    }
+    if (!(mo.kind === "film" || mo.kind === "embed") || !BccMedia.watchable(mo.url)) { toast("That isn't a film that can be watched together: a link to a film's own file (.mp4, .webm, .mkv, a live stream), or YouTube, Vimeo, archive.org, Dropbox, Google Drive, Streamable, RedGIFs, Pixeldrain and the like"); return; }
+    st.watchBox = false; doIt(host, { t: "watch", ch, op: "start", url: mo.url, pos: start });
+  }
 
   // ── (v0.11) watching together: one film at a time, docked at the top of the panel, in step with whoever steers it ──
-  const W = { key: "", acct: "", host: 0, ch: "", url: "", video: null, frame: null, beat: 0, expect: { seek: 0, play: 0, pause: 0 }, warned: false };
+  // (v0.12) through BccPlayers: a film's own file, YouTube's and Vimeo's players steered, other sites' players only shown
+  const W = { key: "", acct: "", host: 0, ch: "", url: "", p: null, beat: 0, warned: false, big: false };
   function joinWatch(host, ch) {
     leaveWatch(true);
     Object.assign(W, { key: st.acct + "|" + host + "|" + ch, acct: st.acct, host, ch, url: "", warned: false });
     drawWatch();
   }
+  function dropPlayer() { if (W.p) { try { W.p.destroy(); } catch (e) { /* fine */ } } W.p = null; clearInterval(W.beat); W.beat = 0; }
   function leaveWatch(quiet) {
-    if (W.video) { try { W.video.pause(); } catch (e) { /* fine */ } }
-    clearInterval(W.beat); W.beat = 0;
-    W.key = ""; W.video = null; W.frame = null; W.url = "";
+    dropPlayer();
+    W.key = ""; W.url = "";
     if (x.el.watch) { x.el.watch.hidden = true; put(x.el.watch); }
     if (!quiet) x.redraw();
   }
@@ -220,47 +242,39 @@ function createSrvView(x) {
     if (!W.key) { box.hidden = true; return; }
     const d = st.srvData.get(W.acct + "|" + W.host), w = watchNow();
     if (!d || !w) { const was = !!W.url; leaveWatch(true); if (was) toast("📺 The film's over (it was stopped, or the server's gone)"); return; }
-    if (W.acct !== st.acct) { box.hidden = true; if (W.video && !W.video.paused) { W.expect.pause++; W.video.pause(); } return; }
+    if (W.acct !== st.acct) { box.hidden = true; if (W.p && W.p.playing()) W.p.pause(); return; }
     box.hidden = false;
+    box.classList.toggle("big", !!W.big);
     if (W.url !== w.url) {
-      W.url = w.url; W.video = null; W.frame = null; clearInterval(W.beat); W.beat = 0;
-      let media;
-      if (w.kind === "sync") {
-        const v = W.video = h("video", { class: "srv-watch-film", src: w.url, controls: "", playsinline: "", preload: "auto" });
-        v.addEventListener("play", () => moved("play"));
-        v.addEventListener("pause", () => moved("pause"));
-        v.addEventListener("seeked", () => moved("seek"));
-        v.addEventListener("loadedmetadata", () => apply(watchNow()));
-        v.addEventListener("error", () => toast("📺 That film won't play here (its site may not let other pages play it)", 6000));
-        media = v;
-        // (whoever steers tells the others where it's up to now and then, so nobody drifts)
-        W.beat = setInterval(() => { const ww = watchNow(); if (W.video && !W.video.paused && ww && steering(ww)) send("play", W.video.currentTime); }, 15000);
-      } else {
-        media = W.frame = h("iframe", { class: "srv-watch-frame", src: w.url, allow: "autoplay; fullscreen; encrypted-media; picture-in-picture", allowfullscreen: "", referrerpolicy: "strict-origin-when-cross-origin" });
-      }
-      put(box, h("div", { class: "srv-watch-head" }), media);
+      dropPlayer();
+      W.url = w.url;
+      W.p = BccPlayers.player(w.kind, w.url, { start: w.pos, onMove: moved, onError: () => toast("📺 That film won't play here (its kind of file, or its site doesn't let other pages play it)", 6000) });
+      W.p.onReady(() => apply(watchNow()));
+      // (whoever steers tells the others where it's up to now and then, so nobody drifts)
+      if (W.p.steer) W.beat = setInterval(() => { const ww = watchNow(); if (W.p && W.p.playing() && ww && steering(ww)) send("play", W.p.time()); }, 15000);
+      put(box, h("div", { class: "srv-watch-head" }), W.p.el);
     }
-    const head = box.querySelector(".srv-watch-head"), can = steering(w);
-    put(head, h("span", { class: "grow" }, "📺 " + (w.byName || "Someone") + "'s film · #" + W.ch + " on " + d.name + (w.kind === "embed" ? " (its own player: press play yourself)" : can ? " · you steer it" : "")),
-      w.kind === "sync" ? h("button", { class: "icon", title: "Back to where everyone's up to", onclick: () => apply(watchNow(), true) }, "⟲") : null,
+    const head = box.querySelector(".srv-watch-head"), can = steering(w), steer = W.p && W.p.steer;
+    put(head, h("span", { class: "grow" }, "📺 " + (w.byName || "Someone") + "'s film · #" + W.ch + " on " + d.name + (!steer ? " (its own player: press play yourself)" : can ? " · you steer it" : "")),
+      steer ? h("button", { class: "icon", title: "Back to where everyone's up to", onclick: () => apply(watchNow(), true) }, "⟲") : null,
+      h("button", { class: "icon" + (W.big ? " on" : ""), title: W.big ? "Smaller" : "Bigger", onclick: () => { W.big = !W.big; box.classList.toggle("big", W.big); } }, "⤢"),
+      W.p && W.p.video && document.pictureInPictureEnabled ? h("button", { class: "icon", title: "Pop it out into a little window that stays on top", onclick: () => { const v = W.p && W.p.video; if (!v) return; (document.pictureInPictureElement === v ? document.exitPictureInPicture() : v.requestPictureInPicture()).catch(() => toast("It won't pop out yet: let it load first")); } }, "⧉") : null,
       can ? h("button", { class: "icon", title: "Stop the film for everyone", onclick: () => doIt(W.host, { t: "watch", ch: W.ch, op: "stop" }) }, "⏹") : null,
       h("button", { class: "icon", title: "Leave (it carries on for the others)", onclick: () => leaveWatch() }, "×"));
     apply(w);
   }
   // the player brought to where the server says the film's up to
   function apply(w, force) {
-    const v = W.video; if (!v || !w || w.kind !== "sync" || !(v.readyState >= 1)) return;
+    const p = W.p; if (!p || !w || !p.steer || !p.ready()) return;
     const at = w.pos + (w.playing ? (Date.now() - (w.got || Date.now())) / 1000 : 0);
-    if (force || Math.abs(v.currentTime - at) > 1.5) { W.expect.seek++; v.currentTime = Math.min(at, isFinite(v.duration) ? Math.max(0, v.duration - 0.2) : at); }
-    if (w.playing && v.paused) { W.expect.play++; v.play().catch(() => { W.expect.play = Math.max(0, W.expect.play - 1); if (!W.warned) { W.warned = true; toast("📺 Press play to join in"); } }); }
-    else if (!w.playing && !v.paused) { W.expect.pause++; v.pause(); }
+    if (force || Math.abs(p.time() - at) > (w.kind === "video" ? 1.5 : 2.5)) p.seek(at);
+    if (w.playing && !p.playing()) p.play().catch(() => { if (!W.warned) { W.warned = true; toast("📺 Press play to join in"); } });
+    else if (!w.playing && p.playing()) p.pause();
   }
-  // the player moved: by this client (ignored) or by you (sent on, if you steer it)
+  // the player moved by the person watching: sent on, if they steer it
   function moved(kind) {
-    if (W.expect[kind] > 0) { W.expect[kind]--; return; }
-    const w = watchNow(), v = W.video; if (!w || !v || !steering(w)) return;
-    if (kind === "seek") send("seek", v.currentTime);
-    else send(kind, v.currentTime);
+    const w = watchNow(), p = W.p; if (!w || !p || !steering(w)) return;
+    send(kind, p.time());
   }
   function send(op, pos) { bcc.ask("srv-do", W.acct, W.host, { t: "watch", ch: W.ch, op, pos: Math.round(pos * 10) / 10 }).catch(() => {}); }
 

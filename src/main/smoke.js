@@ -413,7 +413,7 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     // 12f. (v0.9.2) the page's prompt() box: Electron has none, so BCOM couldn't name a saved outfit (Alexia, Dec 27)
     {
       const P = require("./prompt");
-      const typeIn = async (js) => { for (let i = 0; i < 40 && !P.open.size; i++) await sleep(150); const b = [...P.open][0]; if (!b) return false; for (let i = 0; i < 40 && b.webContents.isLoading(); i++) await sleep(100); await b.webContents.executeJavaScript(js); return true; };
+      const typeIn = async (js) => { for (let i = 0; i < 40 && !P.open.size; i++) await sleep(150); const b = [...P.open][0]; if (!b) return false; for (let i = 0; i < 40 && b.webContents.isLoading(); i++) await sleep(100); await b.webContents.executeJavaScript(js).catch(() => 0); return true; };   // (OK or Cancel closes the box, which can cut off its reply)
       const got = exec("window.prompt('Name this outfit', 'Outfit 1')");
       const typed = await typeIn("(() => { const i = document.querySelector('input'); i.value = 'Barn  best 🐄'; document.querySelector('form').requestSubmit(); return 0; })()");
       const v = await got.catch((e) => "threw: " + e.message);
@@ -465,6 +465,13 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       const off = await waitFor(() => { const g = servers.get("smkPip", 4242); return g && g.status === "off" ? g : null; }, 40000);
       ok(off, "...the host stops: the member's side knows it's off", (servers.get("smkPip", 4242) || {}).status);
       servers.act("smkPip", 4242, { t: "forget" }); servers.__loop(null);
+    }
+
+    // 12i. (v0.12) whispers across the map: the game's own map hearing filter steps aside for whispers (only those), and
+    // the page knows the setting's on
+    {
+      const hooked = await waitFor(async () => (await exec("(() => { const h = (window.ChatRoomMessageHandlers || []).find((x) => x && x.Description === 'Map room hearing distances'); return !!(h && h.__bccFar); })()")) && w.status.far === true, 15000);
+      ok(hooked, "whispers across the map: the game's map hearing filter lets whispers through (and only those), and the page has the setting on (v0.12)", { far: w.status.far });
     }
 
     // 13. safe mode: no add-ons at all

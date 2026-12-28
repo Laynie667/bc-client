@@ -242,7 +242,7 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
   function watchIn(w) {
     if (!w || typeof w !== "object") return null;
     const url = str(w.url, 600); if (!/^https:\/\//.test(url)) return null;
-    return { url, kind: w.kind === "embed" ? "embed" : "sync", by: Number(w.by) || 0, byName: str(w.byName, 80), playing: !!w.playing, pos: Math.max(0, Number(w.pos) || 0), started: Number(w.started) || 0, got: now() };
+    return { url, kind: ["video", "yt", "vimeo", "embed"].includes(w.kind) ? w.kind : "embed", by: Number(w.by) || 0, byName: str(w.byName, 80), playing: !!w.playing, pos: Math.max(0, Number(w.pos) || 0), started: Number(w.started) || 0, got: now() };
   }
   function merge(l, lines) {
     const by = new Map(l.lines.map((x) => [x.seq, x]));

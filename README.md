@@ -33,6 +33,9 @@ and everyone on it can be right-clicked); close it and the game's chat, and your
   a 🔒 private group whispers each of its people (and beeps anyone not in the room), shown as one line; Whispers and
   Beeps answer the last one you talked to; Room, Emotes and OOC go to the room. A whisper never goes to the room: if the
   game (or an add-on) was about to say it out loud, it's held back.
+- **Whispers across a map room:** the game only lets you whisper someone a step away on a map. With someone else on the
+  BC Client who has it on too (chat ⚙ → Sending, on to start with), a whisper reaches them anywhere on the map, sent
+  the game's own way (gags and rules still apply; being deafened still counts). Nobody else gets a half-heard whisper.
 - **Your look:** ready-made themes (Farmhouse, Midnight, Rose, Barn red, Meadow, Paper) or a colour for each kind of
   line and the background; names in their game colour (kept readable) or not; a colour of your own for someone's name;
   text size, a 12 or 24 hour clock, compact lines; badges (owner, lover, keyholder…) if you want them.
@@ -55,12 +58,18 @@ client: channels, private messages, and the lines kept for whoever was away (30 
   but can't read them.
 - **Pictures and films from links** show under the line: from sites people share on (Imgur, Giphy, Tenor, RedGIFs,
   Discord, catbox and the like) at once, from anywhere else on a click (showing one tells its site someone's looking;
-  the chat's ⚙ → 🏠 Servers sets it). Giphy and Imgur page links are made into the picture itself; RedGIFs, Pixeldrain
-  and archive.org links into their film; YouTube, Vimeo and the big tube sites play in their own player.
+  the chat's ⚙ → 🏠 Servers sets it). Giphy and Imgur page links are made into the picture itself.
+- **Films from almost anywhere:** a direct link to an .mp4, .webm, .m4v, .mkv or .mov file; live streams (.m3u8);
+  Reddit videos; Dropbox, Google Drive and Pixeldrain shares (a Pixeldrain list shows its films to pick from);
+  Streamable, Bunny, RedGIFs; archive.org (an item with many films, like a series, shows its episodes to pick from,
+  and a link to one file plays that one); and in their own players YouTube, Vimeo, Dailymotion, Rumble, Bilibili,
+  PeerTube and the big adult tube sites. A link's start time (`t=1m30s`) is kept. A link with no ending is checked
+  to see if it's a film.
 - **📺 Watch together:** put a film on in a channel and everyone there watches it in step with you: play, pause and
   skipping follow whoever put it on (or a moderator; anyone, once they've gone). It sits at the top of the chat, and
-  whoever comes in late starts where everyone's up to. A tube site's video is shared too, in its own player (everyone
-  presses play themselves).
+  whoever comes in late starts where everyone's up to. YouTube and Vimeo keep in step too (Vimeo's copy-locked films
+  can't play outside its site); other tube players are shared, and everyone presses play themselves. ⤢ makes it
+  bigger, ⧉ floats a film in its own little window.
 - The host and moderators can take lines down, kick, ban, add channels (and ones only moderators post in). A few
   networks won't let two computers connect straight to each other; those members can't reach that host yet.
 

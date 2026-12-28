@@ -412,6 +412,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
         tick(p.hideGame !== false, "While this is open, hide the game's own chat and give the room its space (its buttons stay, above the room)", (v) => ({ hideGame: v })),
         mode === "dock" ? tick(p.follow, "Show the chat of the tab I'm on", (v) => ({ follow: v })) : null,
         tick(p.withRoom, "Beeps I send from here say which room I'm in", (v) => ({ withRoom: v })),
+        tick(p.farWhisper !== false, "Whisper and be whispered across a map room, with others on the BC Client who have this on too (gags and rules still apply; being deafened still counts)", (v) => ({ farWhisper: v })),
       ]),
       part("srv", "🏠 Servers", [
         h("label", null, "Pictures and films from links on chat servers", h("select", { onchange: (e) => set({ media: e.target.value }) },

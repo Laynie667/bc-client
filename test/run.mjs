@@ -473,8 +473,18 @@ fs.rmSync(tmp, { recursive: true, force: true });
   ok(M.mediaOf("https://giphy.com/gifs/happy-cat-xT9IgG50Fb7Mi0prBC").url === "https://media.giphy.com/media/xT9IgG50Fb7Mi0prBC/giphy.gif", "a Giphy page made into its GIF");
   ok(M.mediaOf("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3").url === "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ" && M.mediaOf("https://youtu.be/dQw4w9WgXcQ").kind === "embed", "a YouTube link: its own player (no cookies kind)");
   ok(M.mediaOf("https://www.redgifs.com/watch/tiredicyjunebug").kind === "lookup" && M.mediaOf("https://pixeldrain.com/u/abcd1234").kind === "lookup", "RedGIFs and Pixeldrain pages need looking up");
+  // (v0.12) more of them
+  ok(M.mediaOf("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=1m30s").start === 90 && M.mediaOf("https://youtu.be/dQw4w9WgXcQ?t=42").start === 42, "YouTube's start time comes along");
+  ok(["https://www.dailymotion.com/video/x8abcde", "https://www.bilibili.com/video/BV1xx411c7mD", "https://framatube.org/w/9c9de5e8-0a1e-484a-b099-e80766180a6d", "https://www.redtube.com/12345678", "https://www.youporn.com/watch/1234567/slug/", "https://www.xnxx.com/video-1abc2de/slug", "https://www.eporner.com/video-AbCdE12345/slug/"]
+    .every((u) => M.mediaOf(u).kind === "embed" && M.embedSite(M.mediaOf(u).url)), "more tube sites: Dailymotion, Bilibili, PeerTube, RedTube, YouPorn, XNXX, Eporner");
+  ok(M.mediaOf("https://en.wikipedia.org/w/index.php").kind === "" && M.mediaOf("https://example.com/film.torrent").kind === "", "a wiki page isn't PeerTube, and a torrent isn't a film");
+  ok(M.mediaOf("https://v.redd.it/abc123xyz").url === "https://v.redd.it/abc123xyz/HLSPlaylist.m3u8" && M.mediaOf("https://v.redd.it/abc123xyz").stream, "a Reddit video: its stream (with its sound)");
+  ok(M.mediaOf("https://www.dropbox.com/scl/fi/abc/film.mp4?rlkey=xyz&dl=0").url === "https://www.dropbox.com/scl/fi/abc/film.mp4?rlkey=xyz&raw=1" && M.mediaOf("https://www.dropbox.com/s/abc/film.mkv").url.endsWith("film.mkv?raw=1"), "a Dropbox share link: the file itself");
+  ok(M.mediaOf("https://cdn.discordapp.com/attachments/1/2/a.mov?ex=1").kind === "film" && M.mediaOf("https://x.example/live/index.m3u8").stream && M.syncKind("https://x.example/live/index.m3u8") === "video", ".mov, .mkv and live streams (.m3u8) are films too");
+  ok(["https://streamable.com/abc123", "https://rumble.com/v4abcd-a-title.html", "https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/view", "https://pixeldrain.com/l/abcd1234", "https://iframe.mediadelivery.net/play/1/0a1b2c3d-1111-2222-3333-444455556666", "https://archive.org/details/x/y.mp4"]
+    .every((u) => M.mediaOf(u).kind === "lookup"), "Streamable, Rumble, Google Drive, Pixeldrain lists, Bunny and archive.org pages are looked up");
   ok(M.mediaOf("https://example.com/page.html").kind === "" && M.mediaOf("javascript:alert(1)").kind === "" && M.mediaOf("https://x.com/a\"onerror=\".png").kind === "", "pages, scripts and odd links aren't shown");
-  ok(M.syncable("https://files.catbox.moe/x.webm") && !M.syncable("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ") && M.watchable("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"), "a film's own file is kept in step; a tube player is only shared");
+  ok(M.syncKind("https://files.catbox.moe/x.webm") === "video" && M.syncKind("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ") === "yt" && M.syncKind("https://player.vimeo.com/video/1084537") === "vimeo" && M.syncKind("https://www.pornhub.com/embed/abc123") === "embed", "a film's own file, YouTube and Vimeo are kept in step; other tube players are only shared");
   ok(JSON.stringify(M.linksIn("look https://i.imgur.com/a.png, and (https://x.y/b.mp4).")) === JSON.stringify(["https://i.imgur.com/a.png", "https://x.y/b.mp4"]), "links found in a line, without the punctuation after them");
 
   const { createHub, blank } = require("../src/main/hub.js");
@@ -485,7 +495,7 @@ fs.rmSync(tmp, { recursive: true, force: true });
   const film = "https://files.catbox.moe/barn.mp4";
   let o = hub.msg(A, { t: "watch", ch: "general", op: "start", url: film });
   const st = (out, mn) => (out.find(([m, x]) => m === mn && x.t === "watch") || [])[1];
-  ok(st(o, B) && st(o, B).w.url === film && st(o, B).w.kind === "sync" && !st(o, B).w.playing && o.some(([m, x]) => m === B && x.t === "line" && x.line.film), "a member puts a film on: everyone's told, with a line in the channel");
+  ok(st(o, B) && st(o, B).w.url === film && st(o, B).w.kind === "video" && !st(o, B).w.playing && o.some(([m, x]) => m === B && x.t === "line" && x.line.film), "a member puts a film on: everyone's told, with a line in the channel");
   o = hub.msg(A, { t: "watch", ch: "general", op: "play", pos: 0 });
   t += 10000;
   o = hub.come(B, "Moo", { since: hub.data().seq });
@@ -503,24 +513,40 @@ fs.rmSync(tmp, { recursive: true, force: true });
   o = hub.msg(B, { t: "watch", ch: "general", op: "stop" });
   ok(!hub.watches().general && st(o, H) && st(o, H).w === null, "stopped: everyone's player goes");
   o = hub.msg(B, { t: "watch", ch: "general", op: "start", url: "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ" });
-  ok(hub.watches().general && hub.watches().general.kind === "embed", "a tube site's video can be put on too (only which one is shared)");
+  ok(hub.watches().general && hub.watches().general.kind === "yt", "a YouTube video can be put on too (its player's steered from the page)");
   for (let i = 0; i < 12; i++) o = hub.msg(B, { t: "dm", to: A, box: "x" + i, id: "q" + i });
   ok(o[0][1].t === "err" && hub.data().dmq[A].length === 10, "private messages slow down too (ten in ten seconds), so nobody's held messages get flooded", hub.data().dmq[A] && hub.data().dmq[A].length);
 }
 {
   const { createFinder } = require("../src/main/mediafind.js");
   const asked = [];
-  const f = createFinder(async (url) => {
+  const f = createFinder({ getJson: async (url) => {
     asked.push(url);
     if (/redgifs/.test(url)) return { thumbnail_url: "https://media.redgifs.com/TiredIcyJunebug-poster.jpg" };
     if (/pixeldrain.*info/.test(url)) return { mime_type: "video/mp4" };
-    if (/archive\.org\/metadata/.test(url)) return { files: [{ name: "a.ogv" }, { name: "film.mp4", source: "derivative", format: "h.264", height: 480 }, { name: "big film.mp4", source: "original", height: 1080 }] };
+    if (/archive\.org\/metadata\/barn_film/.test(url)) return { files: [{ name: "a.ogv" }, { name: "film.mp4", source: "derivative", format: "h.264", height: 480, original: "big film.mp4" }, { name: "big film.mp4", source: "original", height: 1080 }] };
+    if (/archive\.org\/metadata\/barn_show/.test(url)) return { metadata: { title: "Barn Show" }, files: [{ name: "ep2.mp4", source: "original", title: "Episode 2" }, { name: "ep1.avi", source: "original" }, { name: "ep1.mp4", source: "derivative", format: "h.264", original: "ep1.avi" }, { name: "ep10.mp4", source: "original" }] };
+    if (/api\.streamable\.com\/videos\/abc123/.test(url)) return { title: "Moo", files: { mp4: { url: "//cdn-cf-east.streamable.com/video/mp4/abc123.mp4?token=x" } } };
+    if (/pixeldrain\.com\/api\/list\/abcd1234/.test(url)) return { title: "Barn", files: [{ id: "f1aaaa", name: "one.mp4", mime_type: "video/mp4" }, { id: "f2bbbb", name: "pic.png", mime_type: "image/png" }, { id: "f3cccc", name: "two.webm", mime_type: "video/webm" }] };
+    if (/rumble\.com\/api\/Media\/oembed/.test(url)) return { title: "R", html: '<iframe src="https://rumble.com/embed/v2abcd/?pub=4" ></iframe>' };
     const e = new Error("no"); e.status = 404; throw e;
-  });
+  }, getText: async (url) => (/mediadelivery\.net\/play\/1\/0a1b2c3d-1111-2222-3333-444455556666/.test(url) ? 'src="https://vz-x.b-cdn.net/0a1b2c3d-1111-2222-3333-444455556666/play_480p.mp4" src="//vz-x.b-cdn.net/0a1b2c3d-1111-2222-3333-444455556666/play_720p.mp4"' : ""),
+  sniff: async (url) => ({ type: /drive\.usercontent/.test(url) ? "video/mp4" : /stream/.test(url) ? "application/vnd.apple.mpegurl" : /page/.test(url) ? "text/html; charset=utf-8" : "image/jpeg", url }) });
   ok((await f.find("https://www.redgifs.com/watch/tiredicyjunebug")).url === "https://media.redgifs.com/TiredIcyJunebug.mp4", "a RedGIFs clip: its film, from the picture's name");
   ok((await f.find("https://pixeldrain.com/u/abcd1234")).url === "https://pixeldrain.com/api/file/abcd1234", "a Pixeldrain file: its film");
   const ar = await f.find("https://archive.org/details/barn_film");
   ok(ar.url === "https://archive.org/download/barn_film/film.mp4", "an archive.org item: its best film a browser plays", ar);
+  const show = await f.find("https://archive.org/details/barn_show");
+  ok(show.choices && show.choices.map((c) => c.name).join(",") === "ep1,Episode 2,ep10" && show.choices[0].url.endsWith("/ep1.mp4") && show.title === "Barn Show", "an archive.org item with several films: a choice of them, in order, each its playable copy", show);
+  const one = await f.find("https://archive.org/details/barn_show/ep1.avi");
+  ok(one.url === "https://archive.org/download/barn_show/ep1.mp4", "...and a link to one of them: that one (its copy a browser plays)", one);
+  ok((await f.find("https://streamable.com/abc123")).url === "https://cdn-cf-east.streamable.com/video/mp4/abc123.mp4?token=x", "a Streamable clip: its film");
+  const pl = await f.find("https://pixeldrain.com/l/abcd1234");
+  ok(pl.choices && pl.choices.length === 2 && pl.choices[1].url === "https://pixeldrain.com/api/file/f3cccc", "a Pixeldrain list: its films to pick from (not its pictures)", pl);
+  ok((await f.find("https://iframe.mediadelivery.net/play/1/0a1b2c3d-1111-2222-3333-444455556666")).url === "https://vz-x.b-cdn.net/0a1b2c3d-1111-2222-3333-444455556666/play_720p.mp4", "a Bunny Stream page: its best film inside");
+  ok((await f.find("https://drive.google.com/file/d/1AbCdEfGhIjKlMnOpQrStUvWxYz012345/view")).url === "https://drive.usercontent.google.com/download?id=1AbCdEfGhIjKlMnOpQrStUvWxYz012345&export=download", "a Google Drive film: its download address");
+  ok((await f.find("https://rumble.com/v4abcd-a-title.html")).embed === "https://rumble.com/embed/v2abcd/", "a Rumble page: its player");
+  ok((await f.find("https://cdn.example.com/live/stream", { sniff: true })).stream && (await f.find("https://example.com/page", { sniff: true })).url === "" && !(await f.find("https://example.com/x")).url, "a link with no file ending is checked only when asked: a live stream, a page (no)");
   const n = asked.length; await f.find("https://www.redgifs.com/watch/tiredicyjunebug");
   ok(asked.length === n, "...and it remembers, without asking again");
 }

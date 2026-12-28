@@ -70,7 +70,7 @@ app.whenReady().then(async () => {
   const chatStore = createChat(dataDir);
   chatFlush = () => chatStore.flush();
   const CHAT_DEFAULTS = { log: true, keepDays: 30, dock: false, dockW: 380, follow: true, font: 14, times: true, words: [], channels: [], farm: [260239], withRoom: false, hideGame: true,
-    hidden: [], colors: {}, people: {}, muted: [], nameColors: true, enter: true, badges: false, clock: "24", compact: false, media: "trusted" };
+    hidden: [], colors: {}, people: {}, muted: [], nameColors: true, enter: true, badges: false, clock: "24", compact: false, media: "trusted", farWhisper: true };
   const CHAT_CHANS = ["room", "emote", "whisper", "beep", "ooc", "farm", "system"], CHAT_COLORS = ["bg", "text", "emote", "action", "whisper", "beep", "ooc", "farm", "system", "mention"];
   function chatClean(p) {
     const d = CHAT_DEFAULTS, o = p && typeof p === "object" ? p : {};
@@ -82,6 +82,8 @@ app.whenReady().then(async () => {
       font: num(o.font, 11, 22, d.font), times: o.times !== false, hideGame: o.hideGame !== false,
       // (v0.11) pictures and films from links on chat servers: from sites people share on at once, from any site, or only on a click
       media: ["trusted", "all", "click"].includes(o.media) ? o.media : d.media,
+      // (v0.12) whispers across a map room, with others on the BC Client who have it on too
+      farWhisper: o.farWhisper !== false,
       // (v0.9.1) the look: channels left out, colours, a colour of your own for some names, people whose lines are hidden here
       hidden: (Array.isArray(o.hidden) ? o.hidden : []).filter((c) => CHAT_CHANS.includes(c)),
       colors: Object.fromEntries(CHAT_COLORS.filter((k) => o.colors && /^#[0-9a-f]{6}$/i.test(String(o.colors[k]))).map((k) => [k, String(o.colors[k]).toLowerCase()])),
@@ -358,6 +360,7 @@ app.whenReady().then(async () => {
     onNotify: (w, n) => alert(w, n),
     onChat: (w, b) => chatIn(w, b),
     chatFill: (id) => chatFillWanted(id),
+    chatFar: () => settings.chat.farWhisper !== false,
   });
 
   // (v0.10) player-hosted chat servers (servers.js, hub.js), with their direct connections in a hidden window (src/net)
@@ -734,15 +737,21 @@ app.whenReady().then(async () => {
   });
   // (v0.11) a film's own file from a RedGIFs, Pixeldrain or archive.org link, asked of that site (no cookies, nothing about who)
   const mediaSes = session.fromPartition("bcc-media");
-  const finder = require("./mediafind").createFinder(async (url) => {
+  async function mediaGet(url, opt, read) {
     const ac = new AbortController(), t = setTimeout(() => ac.abort(), 10000);
     try {
-      const r = await mediaSes.fetch(url, { signal: ac.signal, credentials: "omit", cache: "no-store", headers: { Accept: "application/json" } });
-      if (!r.ok) { const e = new Error("not ok"); e.status = r.status; throw e; }
-      return await r.json();
+      const r = await mediaSes.fetch(url, Object.assign({ signal: ac.signal, credentials: "omit", cache: "no-store", redirect: "follow" }, opt));
+      if (!r.ok && r.status !== 206) { try { r.body && r.body.cancel(); } catch (e) { /* fine */ } const e = new Error("not ok"); e.status = r.status; throw e; }
+      return await read(r);
     } finally { clearTimeout(t); }
+  }
+  const finder = require("./mediafind").createFinder({
+    getJson: (url) => mediaGet(url, { headers: { Accept: "application/json" } }, (r) => r.json()),
+    getText: (url) => mediaGet(url, {}, async (r) => (await r.text()).slice(0, 2000000)),
+    // (what kind of file a link is: two bytes asked for, the rest left)
+    sniff: (url) => mediaGet(url, { headers: { Range: "bytes=0-1" } }, async (r) => { const out = { type: r.headers.get("content-type") || "", url: r.url }; try { r.body && r.body.cancel(); } catch (e) { /* fine */ } return out; }),
   });
-  L("media-find", (url) => finder.find(String(url || "").slice(0, 600)));
+  L("media-find", (url, opt) => finder.find(String(url || "").slice(0, 600), { sniff: !!(opt && opt.sniff) }));
   // (v0.10) player-hosted chat servers
   L("srv-list", (acct) => ({ list: servers.list(String(acct || "")), hosting: servers.hosting(String(acct || "")) }));
   L("srv-get", (acct, hostMn) => servers.get(String(acct || ""), Number(hostMn)));

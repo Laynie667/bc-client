@@ -34,7 +34,8 @@ function createHub(data, { now = () => Date.now(), save = () => {}, banned = () 
   const d = data;
   const online = new Set();
   const rate = new Map();   // member -> times of recent posts
-  // (v0.11) films watched together, one a channel, never kept: { url, kind: "sync"|"embed", by, byName, playing, pos, at }
+  // (v0.11) films watched together, one a channel, never kept: { url, kind, by, byName, playing, pos, at }; kind (v0.12) is
+  // how it's kept in step: "video" (its own file), "yt" / "vimeo" (their players, steered from the page), "embed" (only shared)
   const watches = new Map(), wrate = new Map();
   const posNow = (w) => Math.max(0, w.pos + (w.playing ? (now() - w.at) / 1000 : 0));
   const watchOut = (w) => (w ? { url: w.url, kind: w.kind, by: w.by, byName: w.byName, playing: w.playing, pos: Math.round(posNow(w) * 10) / 10, started: w.started } : null);
@@ -230,9 +231,9 @@ function createHub(data, { now = () => Date.now(), save = () => {}, banned = () 
           if (!canPost(mn, c)) { to(mn, { t: "err", why: "only moderators post in #" + c.name }); break; }
           if (w && !canSteer(mn, w)) { to(mn, { t: "err", why: (w.byName || "someone") + " has a film on in #" + c.name + " (a moderator can stop it)" }); break; }
           const url = str(m.url, 600);
-          const kind = Media.syncable(url) ? "sync" : Media.embedSite(url) ? "embed" : "";
+          const kind = Media.syncKind(url);
           if (!kind) { to(mn, { t: "err", why: "that isn't a film that can be watched together" }); break; }
-          const nw = { url, kind, by: mn, byName: me.name, playing: false, pos: 0, at: now(), started: now() };
+          const nw = { url, kind, by: mn, byName: me.name, playing: false, pos, at: now(), started: now() };
           watches.set(c.id, nw);
           const line = { seq: ++d.seq, ch: c.id, from: mn, name: me.name, text: url, t: now(), film: 1 };
           d.lines.push(line); trim(); save();

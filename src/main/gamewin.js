@@ -329,6 +329,8 @@ function createGameWindows(ctx) {
     if (s.pip && typeof s.pip === "object" && ctx.tabs.inPip(w.id)) ctx.tabs.pipShape(w.id, String(s.pip.mode || ""));
     // (v0.9.1) the client's chat showing this game: the page hides its own (said again if the page came back without it)
     if (ctx.chatFill) { const want = !!ctx.chatFill(w.id); if (!!s.fill !== want) { w.fill = want; send(w, "chat-fill", { on: want }); } }
+    // (v0.12) whispers across the map: the page told whether it may send and hear them (again if it came back without it)
+    if (ctx.chatFar) { const far = !!ctx.chatFar(); if (!!s.far !== far) send(w, "chat-far", { on: far }); }
     signIn(w).catch(() => { /* fine */ });
     ctx.onChange();
   }
