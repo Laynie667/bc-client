@@ -365,6 +365,10 @@ app.whenReady().then(async () => {
 
   // (v0.10) player-hosted chat servers (servers.js, hub.js), with their direct connections in a hidden window (src/net)
   let netWin = null;
+  // (0.12.3) the chat panel's own window, declared here, before the servers boot: a server this client hosts tells the
+  // chat pages the moment it starts, and while this sat further down, anyone hosting one got a client that never opened
+  // its window after a restart (Laynie, Dec 28)
+  let chatWin = null;
   function makeNetWin() {
     const me = netWin = new BrowserWindow({ show: false, width: 240, height: 120, title: "BC Client connections",
       webPreferences: { preload: path.join(__dirname, "../net/net-preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false, backgroundThrottling: false } });
@@ -386,7 +390,8 @@ app.whenReady().then(async () => {
     emit: (d) => { for (const wc of chatPages()) wc.send("L:srv", d); },
     log: (k, s) => { try { logbook.event(null, k, s); } catch (e) { /* fine */ } } });
   serversFlush = () => servers.flush();
-  servers.boot(accounts.all().map((a) => a.id));
+  // (0.12.3) a server that won't start is said in the logbook, and the client opens anyway
+  try { servers.boot(accounts.all().map((a) => a.id)); } catch (e) { try { logbook.event(null, "error", "Couldn't start the chat servers: " + ((e && e.message) || e)); } catch (e2) { /* fine */ } }
   ipcMain.on("bcc:net", (e, b) => { const w = games.fromSender(e.sender); if (w) servers.fromGame(w.id, b); });
 
   // (v0.9.1) which account each chat panel is showing (the one beside the game, the one in its own window): that game hides
@@ -507,8 +512,7 @@ app.whenReady().then(async () => {
     };
   }
 
-  // ── (v0.9) the chat panel: lines in from the games, out to the pages; its own window ──
-  let chatWin = null;
+  // ── (v0.9) the chat panel: lines in from the games, out to the pages; its own window (chatWin: up by netWin) ──
   function chatPages() { const out = []; if (home && !home.isDestroyed()) out.push(home.webContents); if (chatWin && !chatWin.isDestroyed() && !chatWin.webContents.isLoading()) out.push(chatWin.webContents); return out; }
   function chatIn(w, b) {
     const fresh = chatStore.add(w.id, b, { log: settings.chat.log });
@@ -882,7 +886,17 @@ app.whenReady().then(async () => {
   }
 
   app.on("second-instance", () => { makeHome(); const h = home; if (h.isMinimized()) h.restore(); h.show(); h.focus(); });
-});
+}).catch(startFailed);
+
+// (0.12.3) a start that fails before the window is up says why and quits. It used to stay running with no window, and
+// starting it again only knocked on that stuck copy, so nothing ever opened.
+function startFailed(e) {
+  const why = String((e && (e.stack || e.message)) || e);
+  console.error("BC Client couldn't start: " + why);
+  if (home && !home.isDestroyed()) return;
+  if (!THROWAWAY) { try { dialog.showErrorBox("BC Client couldn't start", "Something went wrong while it was starting:\n\n" + why.slice(0, 1500) + "\n\nStarting it again may help. If it keeps happening, a screenshot of this helps whoever looks after your client fix it."); } catch (e2) { /* fine */ } }
+  app.exit(1);
+}
 
 app.on("window-all-closed", () => { flushAll(); try { if (chatFlush) chatFlush(); } catch (e) { /* fine */ } app.quit(); });
 app.on("before-quit", () => { flushAll(); try { if (chatFlush) chatFlush(); } catch (e) { /* fine */ } try { if (serversFlush) serversFlush(); } catch (e) { /* fine */ } try { if (fitsFlush) fitsFlush(); } catch (e) { /* fine */ } try { if (toolsQuit) toolsQuit(); } catch (e) { /* fine */ } });

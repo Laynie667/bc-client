@@ -554,5 +554,34 @@ fs.rmSync(tmp, { recursive: true, force: true });
   ok(asked.length === n, "...and it remembers, without asking again");
 }
 
+// ── (0.12.3) the client restarting while it hosts a chat server (Laynie's client never opened its window after the update) ──
+{
+  const { createServers } = require("../src/main/servers.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-srv-"));
+  const fakeNet = () => ({ isDestroyed: () => false, destroy() {}, webContents: { send() {}, isLoading: () => false } });
+  const mk = (emit, log) => createServers({ dir, games: { all: () => [], get: () => null }, me: () => ({ member: 4242, name: "Pip" }), emit, log, netWindow: fakeNet });
+  const s1 = mk(() => {});
+  const h1 = s1.host("a1", "The Barn");
+  ok(h1.ok, "hosting a server", h1);
+  s1.flush(); s1.stop();
+  // the next start: booting it tells the panels at once, while the client is still starting (so whatever that touches
+  // has to be ready before the boot)
+  let told = 0; const s2 = mk(() => { told++; });
+  s2.boot(["a1"]);
+  ok(told > 0 && s2.hosting("a1") && s2.hosting("a1").name === "The Barn", "after a restart, the hosted server starts again (and tells the panels straight away)", { told, h: s2.hosting("a1") });
+  s2.stop();
+  // a server whose start throws is said in the logbook, and the boot (and the client) go on
+  const logged = []; const s3 = mk(() => { throw new ReferenceError("Cannot access 'chatWin' before initialization"); }, (k, t) => logged.push(k + ": " + t));
+  let threw = null; try { s3.boot(["a1", "a2"]); } catch (e) { threw = e; }
+  ok(!threw && logged.some((x) => /couldn't start the server account a1 hosts: Cannot access/.test(x)), "a server that won't start doesn't stop the client starting", { threw: threw && threw.message, logged });
+  s3.stop();
+  fs.rmSync(dir, { recursive: true, force: true });
+  // main.js: the chat window is declared before the servers boot, and a failed start says so instead of staying hidden
+  const mainSrc = fs.readFileSync(new URL("../src/main/main.js", import.meta.url), "utf8");
+  const declAt = mainSrc.indexOf("let chatWin"), bootAt = mainSrc.indexOf("servers.boot(");
+  ok(declAt > 0 && bootAt > declAt && mainSrc.split("let chatWin").length === 2, "the chat window is declared once, before the servers boot", { declAt, bootAt });
+  ok(/\}\)\.catch\(startFailed\);/.test(mainSrc) && /function startFailed\(e\)[\s\S]{0,400}showErrorBox[\s\S]{0,400}app\.exit\(1\)/.test(mainSrc), "a start that fails says why and quits (not a client running with no window)");
+}
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

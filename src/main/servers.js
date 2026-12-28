@@ -341,7 +341,11 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
       // (the lock for private messages, made the first time: sent to every server this account is in once it's ready)
       keyFor(a).then((k) => { for (const l of links.values()) if (l.acct === a && l.status === "in") sendTo(l, { t: "key", key: k.pub }); }).catch(() => {});
     }
-    for (const a of accts) { const d = readJson(file("host", a)); if (d && !d.stopped) loadHost(a); }
+    // (0.12.3) one server that won't start is said in the logbook; the others (and the client) carry on
+    for (const a of accts) {
+      const d = readJson(file("host", a));
+      if (d && !d.stopped) { try { loadHost(a); } catch (e) { log("servers", "couldn't start the server account " + a + " hosts: " + ((e && e.message) || e)); } }
+    }
   }
   function flush() {
     for (const [acct, h] of hosted) { clearTimeout(h.saveT); writeJson(file("host", acct), h.hub.data()); }
