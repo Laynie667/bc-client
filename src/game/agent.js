@@ -703,6 +703,10 @@ html[data-bcc-pip-mode] { cursor: none; }`;
       if (parsed && parsed.metadata && parsed.metadata.messageType === "Reaction") continue;
       const text = parsed && typeof parsed.text === "string" ? parsed.text : raw.split("\uf124")[0];
       const P = W.Player, mine = !!b.Sent;
+      // (0.12.5) a "beep" from your own number that you didn't send is an add-on's notice dressed as one (an
+      // auto-reconnect's "Reconnected!" from "VOID" in "VOID"): it opened a person tab whose box beeped yourself. It's
+      // left out; the game's own line for it ("show beeps in chat") still lands in System.
+      if (!mine && P && b.MemberNumber === P.MemberNumber) continue;
       chatPush({ t: b.Time instanceof Date ? b.Time.getTime() : Date.now(), k: "beep", from: mine ? (P && P.MemberNumber) || 0 : b.MemberNumber, to: mine ? b.MemberNumber : (P && P.MemberNumber) || 0,
         name: mine ? nick(P) : String(b.MemberName || ""), toName: mine ? String(b.MemberName || "") : nick(P), text: String(text || "").trim(), mine, old: first,
         room: String(b.ChatRoomName || ""), b: badgesFor(b.MemberNumber) });

@@ -402,6 +402,21 @@ fs.rmSync(tmp, { recursive: true, force: true });
   const ui = fs.readFileSync(new URL("../src/launcher/chatui.js", import.meta.url), "utf8");
   ok(/function switchAcct\(a\) \{\s*if \(st\.acct\) st\.toBy\.set\(st\.acct, st\.to\);\s*st\.acct = a;\s*st\.to = st\.toBy\.get\(a\) \|\| null;/.test(ui) && !/st\.acct = [^;]+; st\.to = null/.test(ui) && (ui.match(/switchAcct\(/g) || []).length === 3,
     "switching to another account's chat keeps who you were writing to, for when you come back");
+  // (0.12.5) an add-on's notice dressed as a beep from your own number (an auto-reconnect's "Reconnected!" from "VOID"
+  // in "VOID") opened a person tab whose box beeped yourself: the helper leaves it out; real beeps, yours too, still come
+  {
+    const agentSrc = fs.readFileSync(new URL("../src/game/agent.js", import.meta.url), "utf8");
+    const body = (agentSrc.match(/function beepWatch\(\) \{[\s\S]*?\r?\n  \}\r?\n/) || [""])[0];
+    const pushed = [], W = { Player: { MemberNumber: 1, Nickname: "Me" }, FriendListBeepParseMessage: (raw) => ({ text: raw }), FriendListBeepLog: [] };
+    const watch = body && new Function("W", "chat", "safe", "chatPush", "nick", "badgesFor", body + "; return beepWatch;")(
+      W, { beeps: new WeakSet(), beepsAt: null }, (f) => f(), (m) => pushed.push(m), (c) => c.Nickname, () => []);
+    W.FriendListBeepLog.push({ MemberNumber: 1, MemberName: "VOID", ChatRoomName: "VOID", Message: "Reconnected!", Sent: false, Time: new Date() },
+      { MemberNumber: 700, MemberName: "Moo", ChatRoomName: "Barn", Message: "hi there", Sent: false, Time: new Date() },
+      { MemberNumber: 700, MemberName: "Moo", Message: "hi back", Sent: true, Time: new Date() });
+    if (watch) watch();
+    ok(!!watch && pushed.length === 2 && !pushed.some((m) => m.name === "VOID" || (m.from === 1 && !m.mine)) && pushed.some((m) => m.from === 700 && m.text === "hi there") && pushed.some((m) => m.mine && m.to === 700),
+      "a \"beep\" from your own number that you didn't send (an add-on's notice) opens no tab; real beeps both ways still come", pushed.map((m) => m.name + ">" + m.toName));
+  }
   // (0.12.4) the game's own "(Beep from ...)" line beside a beep: shown and found once
   const echo = (o) => L({ k: "local", from: 700, name: "", to: 1, text: "(Beep from Moo (700) in room \"Barn\": love that idea)", ...o });
   const real = (o) => L({ k: "beep", from: 700, name: "Moo", to: 1, text: "love that idea", ...o });
