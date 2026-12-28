@@ -147,6 +147,9 @@ function createHub(data, { now = () => Date.now(), save = () => {}, banned = () 
         // a private message, locked by the sender for the one it's to: passed on (or held for them), never read
         const t = Number(m.to), box = str(m.box, 12000);
         if (!d.members[t] || !box) { to(mn, { t: "err", why: "they're not on this server" }); break; }
+        const dts = (rate.get("dm" + mn) || []).filter((x) => now() - x < 10000);
+        if (dts.length >= 10 && mn !== d.host) { to(mn, { t: "err", why: "slow down a little" }); break; }
+        dts.push(now()); rate.set("dm" + mn, dts);
         const item = { from: mn, name: me.name, box, t: now(), id: str(m.id, 24) };
         if (online.has(t)) to(t, { t: "dm", ...item });
         else { const q = d.dmq[t] = d.dmq[t] || []; q.push(item); if (q.length > DM_HOLD) q.shift(); save(); }

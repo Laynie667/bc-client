@@ -504,6 +504,8 @@ fs.rmSync(tmp, { recursive: true, force: true });
   ok(!hub.watches().general && st(o, H) && st(o, H).w === null, "stopped: everyone's player goes");
   o = hub.msg(B, { t: "watch", ch: "general", op: "start", url: "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ" });
   ok(hub.watches().general && hub.watches().general.kind === "embed", "a tube site's video can be put on too (only which one is shared)");
+  for (let i = 0; i < 12; i++) o = hub.msg(B, { t: "dm", to: A, box: "x" + i, id: "q" + i });
+  ok(o[0][1].t === "err" && hub.data().dmq[A].length === 10, "private messages slow down too (ten in ten seconds), so nobody's held messages get flooded", hub.data().dmq[A] && hub.data().dmq[A].length);
 }
 {
   const { createFinder } = require("../src/main/mediafind.js");
