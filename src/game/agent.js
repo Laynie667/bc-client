@@ -625,6 +625,10 @@ html[data-bcc-pip-mode] { cursor: none; }`;
   function chatRead(div, old) {
     if (!div || div.nodeType !== 1 || !div.classList || !div.classList.contains("ChatMessage") || chat.seen.has(div)) return;
     chat.seen.add(div);
+    // (v0.9.4, Laynie: "when i send a emote with *, it double sends") WCE's "pending messages" shows what you sent at once
+    // as a stand-in ("Name: *what you sent*", with loading dots) and takes it away when the server's own copy comes
+    // back; the room only ever gets the one. The stand-in is never read, so the panel keeps just the real line.
+    if (div.classList.contains("bce-pending") || div.hasAttribute("data-nonce")) return;
     const cls = div.classList, P = W.Player, me = P && P.MemberNumber;
     const type = ["Chat", "Whisper", "Emote", "Action", "Activity", "ServerMessage", "LocalMessage"].find((t) => cls.contains("ChatMessage" + t)) || "";
     const from = Number(div.getAttribute("data-sender")) || 0, to = Number(div.getAttribute("data-target")) || 0;

@@ -315,6 +315,9 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       // (v0.9.1) a line shown twice, as Laynie saw: first without a reply id (the game's hidden time-and-sender tag on it), then the server's copy
       setTimeout(() => add("ChatMessageChat", { "data-sender": "4242", "data-time": "21:43" }, '<div class="chat-room-metadata"><time class="chat-room-time">21:43</time><span class="chat-room-sender">4242</span></div><button class="ChatMessageName" style="--label-color:#123456">Pip</button>: a twin line'), 600);
       setTimeout(() => add("ChatMessageChat", { "data-sender": "4242", "data-time": "21:43" }, '<button class="ChatMessageName" style="--label-color:#123456">Pip</button>: <span class="chat-room-message-content" msgid="t2">a twin line</span><div class="chat-room-message-popup"><div class="chat-room-metadata"><time>21:43</time><span>4242</span></div></div>'), 700);
+      // (v0.9.4) WCE's stand-in for an emote you just sent (taken away when the server's copy comes), then the real one
+      setTimeout(() => add("ChatMessageEmote bce-pending", { "data-sender": "4242", "data-time": "21:44", "data-nonce": "7" }, '*Pip: *Pip twirls a pending ribbon*<div class="lds-ellipsis"><div></div></div>'), 750);
+      setTimeout(() => add("ChatMessageEmote", { "data-sender": "4242", "data-time": "21:44", style: "--label-color:#123456" }, '<span class="chat-room-message-content" msgid="t3">*Pip twirls a pending ribbon*</span>'), 800);
       if (Array.isArray(window.FriendListBeepLog)) window.FriendListBeepLog.push({ MemberNumber: 4243, MemberName: "Moo", Sent: false, Time: new Date(), Message: "a smoke beep" });
       return 0; })()`);
     const lines = await waitFor(() => { const m = chat.get(a.id).msgs; return m.length >= 4 && m.some((x) => x.k === "local") ? m : null; }, 15000);
@@ -325,6 +328,8 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     await sleep(1200);
     const twins = chat.get(a.id).msgs.filter((x) => /twin line/.test(x.text));
     ok(twins.length === 1 && twins[0].text === "a twin line", "...a line the game shows twice is kept once, without the game's hidden time-and-sender tag", twins.map((x) => x.text));
+    const pend = chat.get(a.id).msgs.filter((x) => /pending ribbon/.test(x.text));
+    ok(pend.length === 1 && pend[0].text === "*Pip twirls a pending ribbon*", "...and an emote WCE shows at once while it's on its way (its stand-in) is kept once, as the room got it (v0.9.4)", pend.map((x) => x.text));
     const beeped = await waitFor(() => chat.get(a.id).msgs.find((x) => x.k === "beep"), 5000);
     ok(beeped && beeped.from === 4243 && beeped.name === "Moo" && beeped.text === "a smoke beep" && !beeped.mine, "...and a beep, from the game's own beep log", beeped);
     const noRoom = await games.ask(w, "chat-say", { kind: "room", text: "should not go" }), noBeep = await games.ask(w, "chat-say", { kind: "beep", to: 4243, text: "should not go" });
