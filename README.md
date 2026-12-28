@@ -53,6 +53,14 @@ client: channels, private messages, and the lines kept for whoever was away (30 
   up while that account's game is open in the client, and members' clients reconnect by themselves when it's back.
 - **Private messages are locked on your computer** for the one person they're to: the host's client passes them on
   but can't read them.
+- **Pictures and films from links** show under the line: from sites people share on (Imgur, Giphy, Tenor, RedGIFs,
+  Discord, catbox and the like) at once, from anywhere else on a click (showing one tells its site someone's looking;
+  the chat's ⚙ → 🏠 Servers sets it). Giphy and Imgur page links are made into the picture itself; RedGIFs, Pixeldrain
+  and archive.org links into their film; YouTube, Vimeo and the big tube sites play in their own player.
+- **📺 Watch together:** put a film on in a channel and everyone there watches it in step with you: play, pause and
+  skipping follow whoever put it on (or a moderator; anyone, once they've gone). It sits at the top of the chat, and
+  whoever comes in late starts where everyone's up to. A tube site's video is shared too, in its own player (everyone
+  presses play themselves).
 - The host and moderators can take lines down, kick, ban, add channels (and ones only moderators post in). A few
   networks won't let two computers connect straight to each other; those members can't reach that host yet.
 
@@ -258,6 +266,8 @@ npm start
 | `src/main/hub.js` | a player-hosted chat server's rules: who's in, asks to join, channels, lines, bans, moderators |
 | `src/main/servers.js` | the servers this client hosts or is in: the handshake through the game, the direct connections, locked private messages, what's kept |
 | `src/net/` | the hidden window the direct connections live in (WebRTC) |
+| `src/main/mediafind.js` | a film's own file from a RedGIFs, Pixeldrain or archive.org link |
+| `src/launcher/media.js` | what a link is (picture, film, a tube site's player), and which sites show at once |
 | `src/game/preload.js` | the bridge in each game page: runs first, puts the helper and the add-ons in at the right moment |
 | `src/game/agent.js` | the helper inside the game page: watches (never changes) the game, keeps frames coming when it's hidden, measures add-on costs, carries menus and web requests, signs in and rejoins when asked, the quick bar's doors, add-ons' pages for the Farm page |
 | `src/launcher/` | the client's window: the tab strip, the quick bar, Home (accounts, Farm, add-ons, quick bar, studio, health, update check, bug report, settings), and the bar over a popped-out game |

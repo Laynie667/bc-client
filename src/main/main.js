@@ -70,7 +70,7 @@ app.whenReady().then(async () => {
   const chatStore = createChat(dataDir);
   chatFlush = () => chatStore.flush();
   const CHAT_DEFAULTS = { log: true, keepDays: 30, dock: false, dockW: 380, follow: true, font: 14, times: true, words: [], channels: [], farm: [260239], withRoom: false, hideGame: true,
-    hidden: [], colors: {}, people: {}, muted: [], nameColors: true, enter: true, badges: false, clock: "24", compact: false };
+    hidden: [], colors: {}, people: {}, muted: [], nameColors: true, enter: true, badges: false, clock: "24", compact: false, media: "trusted" };
   const CHAT_CHANS = ["room", "emote", "whisper", "beep", "ooc", "farm", "system"], CHAT_COLORS = ["bg", "text", "emote", "action", "whisper", "beep", "ooc", "farm", "system", "mention"];
   function chatClean(p) {
     const d = CHAT_DEFAULTS, o = p && typeof p === "object" ? p : {};
@@ -80,6 +80,8 @@ app.whenReady().then(async () => {
     return {
       log: o.log !== false, keepDays: num(o.keepDays, 1, 365, d.keepDays), dock: !!o.dock, dockW: num(o.dockW, 260, 900, d.dockW), follow: o.follow !== false,
       font: num(o.font, 11, 22, d.font), times: o.times !== false, hideGame: o.hideGame !== false,
+      // (v0.11) pictures and films from links on chat servers: from sites people share on at once, from any site, or only on a click
+      media: ["trusted", "all", "click"].includes(o.media) ? o.media : d.media,
       // (v0.9.1) the look: channels left out, colours, a colour of your own for some names, people whose lines are hidden here
       hidden: (Array.isArray(o.hidden) ? o.hidden : []).filter((c) => CHAT_CHANS.includes(c)),
       colors: Object.fromEntries(CHAT_COLORS.filter((k) => o.colors && /^#[0-9a-f]{6}$/i.test(String(o.colors[k]))).map((k) => [k, String(o.colors[k]).toLowerCase()])),
@@ -588,7 +590,7 @@ app.whenReady().then(async () => {
   // ── the home window's asks ──────────────────────────────────────
   // the home window may ask anything below; a popped-out game's own bar only a few things, and only about its own game
   const BAR_ASKS = new Set(["state", "stage", "tab-menu", "pop-in", "quick", "show-home", "close", "reload", "tab"]);
-  const CHAT_ASKS = new Set(["state", "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-dock", "chat-folder", "tab", "srv-list", "srv-get", "srv-host", "srv-stop", "srv-join", "srv-do", "srv-dm"]);
+  const CHAT_ASKS = new Set(["state", "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-dock", "chat-folder", "tab", "srv-list", "srv-get", "srv-host", "srv-stop", "srv-join", "srv-do", "srv-dm", "media-find"]);
   const L = (name, fn) => ipcMain.handle("L:" + name, async (e, ...a) => {
     if (home && !home.isDestroyed() && e.sender === home.webContents) return fn(...a);
     if (chatWin && !chatWin.isDestroyed() && e.sender === chatWin.webContents) { if (CHAT_ASKS.has(name)) return fn(...a); throw new Error("the chat window can't ask that"); }
@@ -724,6 +726,23 @@ app.whenReady().then(async () => {
     return r && typeof r === "object" ? { ok: !!r.ok, why: String(r.why || "").slice(0, 200) } : { ok: false, why: "the game didn't answer" };
   });
   L("chat-search", (acct, q) => chatStore.search(String(acct || ""), String(q || "").slice(0, 100), { days: settings.chat.keepDays }));
+  // (v0.11) YouTube's player won't play in a page with no web address of its own (the client's pages are files) unless the
+  // app says who it is, the way YouTube asks apps to: its app id as the Referer. Only for YouTube's player, only from here.
+  session.defaultSession.webRequest.onBeforeSendHeaders({ urls: ["https://www.youtube-nocookie.com/*"] }, (d, cb) => {
+    if (!d.requestHeaders.Referer && !d.requestHeaders.referer) d.requestHeaders.Referer = "https://club.bcclient.app/";
+    cb({ requestHeaders: d.requestHeaders });
+  });
+  // (v0.11) a film's own file from a RedGIFs, Pixeldrain or archive.org link, asked of that site (no cookies, nothing about who)
+  const mediaSes = session.fromPartition("bcc-media");
+  const finder = require("./mediafind").createFinder(async (url) => {
+    const ac = new AbortController(), t = setTimeout(() => ac.abort(), 10000);
+    try {
+      const r = await mediaSes.fetch(url, { signal: ac.signal, credentials: "omit", cache: "no-store", headers: { Accept: "application/json" } });
+      if (!r.ok) { const e = new Error("not ok"); e.status = r.status; throw e; }
+      return await r.json();
+    } finally { clearTimeout(t); }
+  });
+  L("media-find", (url) => finder.find(String(url || "").slice(0, 600)));
   // (v0.10) player-hosted chat servers
   L("srv-list", (acct) => ({ list: servers.list(String(acct || "")), hosting: servers.hosting(String(acct || "")) }));
   L("srv-get", (acct, hostMn) => servers.get(String(acct || ""), Number(hostMn)));

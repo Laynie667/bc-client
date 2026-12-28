@@ -249,3 +249,15 @@ body.chat-page #chat { flex: 1; display: flex; flex-direction: column; min-heigh
 .srv-dot.on { background: #6fd08c; }
 .srv-del { opacity: 0.6; }
 .srv-more { align-self: center; margin: 4px 0; }
+
+/* (v0.11) pictures, films, and watching together */
+.srv-media { margin: 3px 0 2px 2px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.srv-pic { max-width: min(100%, 320px); max-height: 220px; border-radius: 6px; cursor: zoom-in; display: block; }
+.srv-film { max-width: min(100%, 360px); max-height: 240px; border-radius: 6px; background: #000; display: block; }
+.srv-frame { width: min(100%, 400px); aspect-ratio: 16 / 9; border: 0; border-radius: 6px; background: #000; }
+.srv-embed { flex-direction: column; align-items: flex-start; }
+.srv-big { position: fixed; inset: 0; z-index: 50; background: #000c; display: flex; align-items: center; justify-content: center; cursor: zoom-out; }
+.srv-big img { max-width: 96vw; max-height: 96vh; }
+.chat-watch { flex: none; display: flex; flex-direction: column; gap: 3px; padding: 4px 6px 6px; border-bottom: 1px solid var(--line); background: #120e15; }
+.srv-watch-head { display: flex; align-items: center; gap: 4px; font-size: 12px; color: var(--dim); }
+.srv-watch-film, .srv-watch-frame { width: 100%; max-height: 40vh; aspect-ratio: 16 / 9; border: 0; border-radius: 6px; background: #000; }

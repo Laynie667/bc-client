@@ -33,6 +33,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     chans: h("div", { class: "chat-chans" }),
     gear: h("div", { class: "chat-gear", hidden: true }),
     search: h("div", { class: "chat-search", hidden: true }),
+    watch: h("div", { class: "chat-watch", hidden: true }),   // (v0.11) a film watched together, over the lines
     list: h("div", { class: "chat-list" }),
     foot: h("div", { class: "chat-foot" }),
   };
@@ -45,7 +46,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   const srv = createSrvView({ st, el, input, prefs: () => prefs(), popup: (...a) => popup(...a), item: (...a) => item(...a), closeMenu: () => closeMenu(),
     hhmm: (t, twelve) => C.hhmm(t, twelve), linkify: (t) => text(t), redraw: () => { drawList(); drawFoot(); drawChans(); }, drawChans: () => drawChans(), pick: (id) => pickChan(id) });
   root.classList.add("chat-panel", "chat-" + mode);
-  put(root, el.head, el.chans, el.gear, el.search, el.list, el.foot);
+  put(root, el.head, el.chans, el.gear, el.search, el.watch, el.list, el.foot);
   el.list.addEventListener("click", (e) => {
     const a = e.target.closest && e.target.closest("a[data-link]");
     if (a) { e.preventDefault(); window.open(a.getAttribute("data-link"), "_blank"); }
@@ -412,6 +413,12 @@ function createChatPanel(root, { mode = "dock" } = {}) {
         mode === "dock" ? tick(p.follow, "Show the chat of the tab I'm on", (v) => ({ follow: v })) : null,
         tick(p.withRoom, "Beeps I send from here say which room I'm in", (v) => ({ withRoom: v })),
       ]),
+      part("srv", "🏠 Servers", [
+        h("label", null, "Pictures and films from links on chat servers", h("select", { onchange: (e) => set({ media: e.target.value }) },
+          [["trusted", "Show them from sites people share on (Imgur, Giphy, Tenor, RedGIFs, Discord…); the rest on a click"], ["all", "Show them from any site"], ["click", "Only when I click"]]
+            .map(([v, t]) => h("option", { value: v, selected: (p.media || "trusted") === v }, t)))),
+        h("div", { class: "muted small" }, "Showing a picture tells the site it's on that someone's looking (like opening it in a browser would)."),
+      ]),
       part("log", "📜 Chat log", [
         tick(p.log, "Keep a chat log on this computer (a file a day, for search; never sent anywhere)", (v) => ({ log: v })),
         h("div", { class: "row" }, "Keep it ", h("select", { onchange: (e) => set({ keepDays: Number(e.target.value) }) }, [7, 30, 90, 365].map((n) => h("option", { value: String(n), selected: p.keepDays === n }, n + " days"))),
@@ -464,7 +471,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     told = showing;
     bcc.ask("chat-showing", showing).catch(() => { told = null; });
   }
-  function drawAll() { drawHead(); drawChans(); drawList(); drawFoot(); drawGear(); drawSearch(); }
+  function drawAll() { drawHead(); drawChans(); drawList(); drawFoot(); drawGear(); drawSearch(); srv.drawWatch(); }
   bcc.onChat((acct, d) => {
     const x = st.data.get(acct); if (!x) return;
     const fresh = Array.isArray(d.msgs) ? d.msgs : [];
@@ -483,7 +490,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     root.style.setProperty("--chat-font", (p.font || 14) + "px");
     applyLook(p);
     // (a change to how lines look, or which show, draws them again)
-    const look = JSON.stringify([p.hidden, p.colors, p.people, p.muted, p.nameColors, p.enter, p.badges, p.clock, p.times, p.words, p.farm, p.channels]);
+    const look = JSON.stringify([p.hidden, p.colors, p.people, p.muted, p.nameColors, p.enter, p.badges, p.clock, p.times, p.words, p.farm, p.channels, p.media]);
     const relook = look !== st.look; st.look = look;
     const open = openAccts().map((a) => a.id), active = S.tabs && S.tabs.active;
     if (active !== st.lastTab) { st.lastTab = active; st.pinned = false; }

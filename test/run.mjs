@@ -464,5 +464,64 @@ fs.rmSync(tmp, { recursive: true, force: true });
   ok(!hub.isMember(A) && kinds(o, A)[0] === "no", "a member leaves");
 }
 
+// ── (v0.11) pictures and films from links, and watching together ──
+{
+  const M = require("../src/launcher/media.js");
+  ok(M.mediaOf("https://i.imgur.com/abc123.png").kind === "pic" && M.mediaOf("https://i.imgur.com/abc123.png").auto, "a picture from a site people share on shows at once");
+  ok(M.mediaOf("https://example.com/cat.jpg").kind === "pic" && !M.mediaOf("https://example.com/cat.jpg").auto, "...one from anywhere else waits for a click");
+  ok(M.mediaOf("https://i.imgur.com/abc123.gifv").url === "https://i.imgur.com/abc123.mp4" && M.mediaOf("https://i.imgur.com/abc123.gifv").kind === "film", "Imgur's .gifv made into its film");
+  ok(M.mediaOf("https://giphy.com/gifs/happy-cat-xT9IgG50Fb7Mi0prBC").url === "https://media.giphy.com/media/xT9IgG50Fb7Mi0prBC/giphy.gif", "a Giphy page made into its GIF");
+  ok(M.mediaOf("https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=3").url === "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ" && M.mediaOf("https://youtu.be/dQw4w9WgXcQ").kind === "embed", "a YouTube link: its own player (no cookies kind)");
+  ok(M.mediaOf("https://www.redgifs.com/watch/tiredicyjunebug").kind === "lookup" && M.mediaOf("https://pixeldrain.com/u/abcd1234").kind === "lookup", "RedGIFs and Pixeldrain pages need looking up");
+  ok(M.mediaOf("https://example.com/page.html").kind === "" && M.mediaOf("javascript:alert(1)").kind === "" && M.mediaOf("https://x.com/a\"onerror=\".png").kind === "", "pages, scripts and odd links aren't shown");
+  ok(M.syncable("https://files.catbox.moe/x.webm") && !M.syncable("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ") && M.watchable("https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ"), "a film's own file is kept in step; a tube player is only shared");
+  ok(JSON.stringify(M.linksIn("look https://i.imgur.com/a.png, and (https://x.y/b.mp4).")) === JSON.stringify(["https://i.imgur.com/a.png", "https://x.y/b.mp4"]), "links found in a line, without the punctuation after them");
+
+  const { createHub, blank } = require("../src/main/hub.js");
+  let t = 5e12;
+  const H = 300, A = 301, B = 302;
+  const hub = createHub(blank({ id: "s2", name: "Cinema", host: H, hostName: "Host", now: t }), { now: () => t });
+  hub.come(H, "Host", {}); hub.come(A, "Pip", {}); hub.msg(H, { t: "let", member: A, yes: true }); hub.come(B, "Moo", {}); hub.msg(H, { t: "let", member: B, yes: true });
+  const film = "https://files.catbox.moe/barn.mp4";
+  let o = hub.msg(A, { t: "watch", ch: "general", op: "start", url: film });
+  const st = (out, mn) => (out.find(([m, x]) => m === mn && x.t === "watch") || [])[1];
+  ok(st(o, B) && st(o, B).w.url === film && st(o, B).w.kind === "sync" && !st(o, B).w.playing && o.some(([m, x]) => m === B && x.t === "line" && x.line.film), "a member puts a film on: everyone's told, with a line in the channel");
+  o = hub.msg(A, { t: "watch", ch: "general", op: "play", pos: 0 });
+  t += 10000;
+  o = hub.come(B, "Moo", { since: hub.data().seq });
+  const wl = o.find(([, x]) => x.t === "welcome")[1];
+  ok(wl.watch.general && wl.watch.general.playing && Math.abs(wl.watch.general.pos - 10) < 0.2, "somebody arriving mid-film is told where it's up to now", wl.watch);
+  o = hub.msg(B, { t: "watch", ch: "general", op: "pause", pos: 3 });
+  ok(o[0] && o[0][1].t === "err" && hub.watches().general.playing, "only whoever started it steers it (not another member)");
+  o = hub.msg(H, { t: "watch", ch: "general", op: "seek", pos: 42 });
+  ok(Math.abs(hub.watches().general.pos - 42) < 0.1 && st(o, A) && st(o, B), "...or a moderator (the host here), and everyone moves with it");
+  hub.gone(A);
+  o = hub.msg(B, { t: "watch", ch: "general", op: "pause", pos: 50 });
+  ok(!hub.watches().general.playing && hub.watches().general.by === B, "once its starter's gone, anyone can steer it");
+  o = hub.msg(B, { t: "watch", ch: "general", op: "start", url: "https://example.com/page.html" });
+  ok(o[0][1].t === "err", "a page isn't a film to watch together");
+  o = hub.msg(B, { t: "watch", ch: "general", op: "stop" });
+  ok(!hub.watches().general && st(o, H) && st(o, H).w === null, "stopped: everyone's player goes");
+  o = hub.msg(B, { t: "watch", ch: "general", op: "start", url: "https://www.youtube-nocookie.com/embed/dQw4w9WgXcQ" });
+  ok(hub.watches().general && hub.watches().general.kind === "embed", "a tube site's video can be put on too (only which one is shared)");
+}
+{
+  const { createFinder } = require("../src/main/mediafind.js");
+  const asked = [];
+  const f = createFinder(async (url) => {
+    asked.push(url);
+    if (/redgifs/.test(url)) return { thumbnail_url: "https://media.redgifs.com/TiredIcyJunebug-poster.jpg" };
+    if (/pixeldrain.*info/.test(url)) return { mime_type: "video/mp4" };
+    if (/archive\.org\/metadata/.test(url)) return { files: [{ name: "a.ogv" }, { name: "film.mp4", source: "derivative", format: "h.264", height: 480 }, { name: "big film.mp4", source: "original", height: 1080 }] };
+    const e = new Error("no"); e.status = 404; throw e;
+  });
+  ok((await f.find("https://www.redgifs.com/watch/tiredicyjunebug")).url === "https://media.redgifs.com/TiredIcyJunebug.mp4", "a RedGIFs clip: its film, from the picture's name");
+  ok((await f.find("https://pixeldrain.com/u/abcd1234")).url === "https://pixeldrain.com/api/file/abcd1234", "a Pixeldrain file: its film");
+  const ar = await f.find("https://archive.org/details/barn_film");
+  ok(ar.url === "https://archive.org/download/barn_film/film.mp4", "an archive.org item: its best film a browser plays", ar);
+  const n = asked.length; await f.find("https://www.redgifs.com/watch/tiredicyjunebug");
+  ok(asked.length === n, "...and it remembers, without asking again");
+}
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

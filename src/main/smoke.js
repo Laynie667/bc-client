@@ -453,6 +453,14 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       const dm = await servers.sendDm("smkHost", 4242, 4243, "a locked hello");
       const got = await waitFor(() => (servers.get("smkPip", 4242) || { dms: [] }).dms.find((m) => !m.mine && m.text === "a locked hello"), 10000);
       ok(dm.ok && got && got.from === 4242, "...and a private message, locked for them alone, opens on their side", { dm, got });
+      // (v0.11) a film watched together, put on by the member: the host's side has it, and it plays when they press play
+      servers.act("smkPip", 4242, { t: "watch", ch: "general", op: "start", url: "https://files.catbox.moe/barn.mp4" });
+      const seen = await waitFor(() => { const g = servers.get("smkHost", 4242); return g && g.watch && g.watch.general ? g.watch.general : null; }, 10000);
+      servers.act("smkPip", 4242, { t: "watch", ch: "general", op: "play", pos: 5 });
+      const playing = await waitFor(() => { const g = servers.get("smkHost", 4242); return g && g.watch && g.watch.general && g.watch.general.playing ? g.watch.general : null; }, 10000);
+      ok(seen && seen.by === 4243 && playing && playing.pos >= 5, "...a film put on to watch together: the host's side has it, and plays it when they press play (v0.11)", playing || seen);
+      const page = await home().webContents.executeJavaScript("typeof BccMedia === 'object' && typeof createSrvView === 'function' && (!document.querySelector('.chat-panel') || !!document.querySelector('.chat-panel .chat-watch'))").catch((e) => e.message);
+      ok(page === true, "...and the chat panel has the pictures-and-films rules and the shared player's place", page);
       servers.stopHosting("smkHost", true);
       const off = await waitFor(() => { const g = servers.get("smkPip", 4242); return g && g.status === "off" ? g : null; }, 40000);
       ok(off, "...the host stops: the member's side knows it's off", (servers.get("smkPip", 4242) || {}).status);

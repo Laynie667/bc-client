@@ -43,7 +43,9 @@ join with the host's OK, talk in channels and private messages, share pictures a
 ### Order
 
 1. **Text:** host a server, join with the host's OK, channels, history, away messages, moderators, private messages.
-2. **Links:** pictures and films by link, watch together.
+   (Done in 0.10.0.)
+2. **Links:** pictures and films by link, watch together. (Done in 0.11.0: the trusted-site list and link rules are
+   the visor's; YouTube's player needs the app's id as its Referer to play in a file page, as YouTube asks of apps.)
 3. **Own files:** sharing from your computer, the host's keep-or-not setting, each sharer's own.
 4. **The second way in** (port or tunnel), and phones: the server list on the phone, an outbox that sends when the
    server's back, Android staying connected in the background, iPhone only while on screen.

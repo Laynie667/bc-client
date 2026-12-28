@@ -65,7 +65,7 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
       if (type === "error") log("servers", d.key + ": " + str(d.why, 200));
       if (type === "error" && /not connected/.test(d.why || "")) return;
       if (side === "h") { pend.delete(d.key); const h = hosted.get(acct); if (h) route(acct, h.hub.gone(mn)); }
-      else { const l = links.get(acct + "|" + mn); if (l && l.status !== "no") { l.status = "off"; l.why = type === "error" ? str(d.why, 200) : ""; l.nextAt = now() + backoff(l); changed(l); } }
+      else { const l = links.get(acct + "|" + mn); if (l && l.status !== "no") { l.watch = {}; l.status = "off"; l.why = type === "error" ? str(d.why, 200) : ""; l.nextAt = now() + backoff(l); changed(l); } }
     }
   }
   const backoff = (l) => Math.min(RETRY_MAX, RETRY_MIN * Math.pow(2, Math.min(4, l.tries || 0)));
@@ -212,7 +212,9 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
     switch (m.t) {
       case "welcome":
         l.status = "in"; l.why = ""; l.view = m.view; l.name = str(m.view && m.view.name, 40);
-        merge(l, m.lines || []); l.seq = Math.max(l.seq, Number(m.seq) || 0); l.more = !!m.more; break;
+        merge(l, m.lines || []); l.seq = Math.max(l.seq, Number(m.seq) || 0); l.more = !!m.more;
+        l.watch = {}; for (const [ch, w] of Object.entries(m.watch && typeof m.watch === "object" ? m.watch : {})) { const x = watchIn(w); if (x) l.watch[str(ch, 24)] = x; }
+        break;
       case "wait": l.status = "waiting"; l.name = l.name || str(m.name, 40); break;
       case "no": l.status = "no"; l.why = { banned: "banned", kicked: "kicked", left: "you left", "not let in": "not let in" }[m.why] || str(m.why, 80); netDo("close", { key: "m|" + l.acct + "|" + l.host }); break;
       case "line": merge(l, [m.line]); l.seq = Math.max(l.seq, Number(m.line && m.line.seq) || 0); break;
@@ -224,14 +226,27 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
       case "dm": openDm(l, m); return;
       case "dms": for (const x of (m.list || []).slice(0, 300)) openDm(l, x, true); break;
       case "dmok": break;
+      case "watch": {   // (v0.11) a film watched together started, moved, or stopped: straight to the panels, nothing kept
+        const ch = str(m.ch, 24), x = watchIn(m.w);
+        l.watch = l.watch || {};
+        if (x) l.watch[ch] = x; else delete l.watch[ch];
+        emit({ acct: l.acct, host: l.host, watch: { ch, w: x, from: Number(m.from) || 0 } });
+        return;
+      }
       case "err": emit({ acct: l.acct, host: l.host, err: str(m.why, 200) }); return;
       default: return;
     }
     changed(l);
   }
+  // a film's state as the server sent it, checked; got = when it came, so a panel can tell where a playing film is now
+  function watchIn(w) {
+    if (!w || typeof w !== "object") return null;
+    const url = str(w.url, 600); if (!/^https:\/\//.test(url)) return null;
+    return { url, kind: w.kind === "embed" ? "embed" : "sync", by: Number(w.by) || 0, byName: str(w.byName, 80), playing: !!w.playing, pos: Math.max(0, Number(w.pos) || 0), started: Number(w.started) || 0, got: now() };
+  }
   function merge(l, lines) {
     const by = new Map(l.lines.map((x) => [x.seq, x]));
-    for (const x of lines) if (x && Number.isInteger(x.seq)) by.set(x.seq, { seq: x.seq, ch: str(x.ch, 24), from: Number(x.from) || 0, name: str(x.name, 80), text: str(x.text, 2000), t: Number(x.t) || 0, del: x.del ? 1 : 0, reply: Number(x.reply) || 0 });
+    for (const x of lines) if (x && Number.isInteger(x.seq)) by.set(x.seq, { seq: x.seq, ch: str(x.ch, 24), from: Number(x.from) || 0, name: str(x.name, 80), text: str(x.text, 2000), t: Number(x.t) || 0, del: x.del ? 1 : 0, reply: Number(x.reply) || 0, film: x.film ? 1 : 0 });
     l.lines = [...by.values()].sort((a, b) => a.seq - b.seq).slice(-KEEP_LINES * 2);
   }
   function changed(l) { saveLinks(l.acct); emit({ acct: l.acct, host: l.host }); }
@@ -291,7 +306,7 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
   }
   function get(acct, hostMn) {
     const l = links.get(acct + "|" + Number(hostMn)); if (!l) return null;
-    return { acct: l.acct, host: l.host, name: l.name || ("#" + l.host), status: l.status, why: l.why, local: !!l.local, view: l.view, lines: l.lines.slice(-KEEP_LINES), dms: l.dms.slice(-KEEP_DMS), more: l.more };
+    return { acct: l.acct, host: l.host, name: l.name || ("#" + l.host), status: l.status, why: l.why, local: !!l.local, view: l.view, lines: l.lines.slice(-KEEP_LINES), dms: l.dms.slice(-KEEP_DMS), more: l.more, watch: l.watch || {} };
   }
   function act(acct, hostMn, m) {
     const l = links.get(acct + "|" + Number(hostMn)); if (!l) return { ok: false, why: "no such server" };

@@ -8,7 +8,10 @@
 //   msg(mn, m)             anything a member sent (the host's own panel too, as the host's member number)
 //
 // Messages a member may send (m.t): say · del · more · dm · key · let · kick · ban · unban · role · chan · leave · name
+// · watch (v0.11: a film watched together in a channel: start, play, pause, seek, stop)
 "use strict";
+
+const Media = require("../launcher/media.js");
 
 const MAX_TEXT = 2000, MAX_NAME = 40, MAX_CHANNELS = 30, HISTORY_SEND = 150, PAGE = 100;
 const MAX_LINES = 20000, DM_HOLD = 200, ASKS_MAX = 50;
@@ -31,6 +34,12 @@ function createHub(data, { now = () => Date.now(), save = () => {}, banned = () 
   const d = data;
   const online = new Set();
   const rate = new Map();   // member -> times of recent posts
+  // (v0.11) films watched together, one a channel, never kept: { url, kind: "sync"|"embed", by, byName, playing, pos, at }
+  const watches = new Map(), wrate = new Map();
+  const posNow = (w) => Math.max(0, w.pos + (w.playing ? (now() - w.at) / 1000 : 0));
+  const watchOut = (w) => (w ? { url: w.url, kind: w.kind, by: w.by, byName: w.byName, playing: w.playing, pos: Math.round(posNow(w) * 10) / 10, started: w.started } : null);
+  const watchAll = () => { const o = {}; for (const [ch, w] of watches) o[ch] = watchOut(w); return o; };
+  const canSteer = (mn, w) => w.by === mn || isMod(mn) || !online.has(w.by);
   const role = (mn) => (d.members[mn] ? d.members[mn].role : "");
   const isMod = (mn) => role(mn) === "host" || role(mn) === "mod";
   const chan = (id) => d.channels.find((c) => c.id === id) || null;
@@ -61,7 +70,7 @@ function createHub(data, { now = () => Date.now(), save = () => {}, banned = () 
     const s = Number(since) || 0;
     let lines = d.lines.filter((l) => l.seq > s);
     if (lines.length > HISTORY_SEND) lines = lines.slice(-HISTORY_SEND);
-    to(mn, { t: "welcome", view: view(mn), lines, seq: d.seq, more: d.lines.length > lines.length && (!lines.length || lines[0].seq > (d.lines[0] || {}).seq) });
+    to(mn, { t: "welcome", view: view(mn), lines, seq: d.seq, more: d.lines.length > lines.length && (!lines.length || lines[0].seq > (d.lines[0] || {}).seq), watch: watchAll() });
     const held = d.dmq[mn];
     if (held && held.length) { to(mn, { t: "dms", list: held }); delete d.dmq[mn]; save(); }
   }
@@ -196,6 +205,7 @@ function createHub(data, { now = () => Date.now(), save = () => {}, banned = () 
           if (m.post === "mods" || m.post === "all") c.post = m.post;
         } else if (m.op === "del" && c && d.channels.length > 1) {
           d.channels = d.channels.filter((x) => x !== c);
+          if (watches.delete(c.id)) toAll({ t: "watch", ch: c.id, w: null });
         } else break;
         save(); viewChanged();
         break;
@@ -205,6 +215,37 @@ function createHub(data, { now = () => Date.now(), save = () => {}, banned = () 
         if (typeof m.name === "string" && str(m.name, MAX_NAME).trim()) d.name = str(m.name, MAX_NAME).trim();
         if ([1, 7, 30, 90, 365].includes(m.keepDays)) { d.keepDays = m.keepDays; trim(); }
         save(); viewChanged();
+        break;
+      }
+      case "watch": {   // (v0.11) a film watched together
+        const c = chan(str(m.ch, 24)); if (!c) break;
+        const ts = (wrate.get(mn) || []).filter((x) => now() - x < 10000);
+        if (ts.length >= 20) break;
+        ts.push(now()); wrate.set(mn, ts);
+        const w = watches.get(c.id), pos = Math.min(864000, Math.max(0, Number(m.pos) || 0));
+        if (m.op === "start") {
+          if (!canPost(mn, c)) { to(mn, { t: "err", why: "only moderators post in #" + c.name }); break; }
+          if (w && !canSteer(mn, w)) { to(mn, { t: "err", why: (w.byName || "someone") + " has a film on in #" + c.name + " (a moderator can stop it)" }); break; }
+          const url = str(m.url, 600);
+          const kind = Media.syncable(url) ? "sync" : Media.embedSite(url) ? "embed" : "";
+          if (!kind) { to(mn, { t: "err", why: "that isn't a film that can be watched together" }); break; }
+          const nw = { url, kind, by: mn, byName: me.name, playing: false, pos: 0, at: now(), started: now() };
+          watches.set(c.id, nw);
+          const line = { seq: ++d.seq, ch: c.id, from: mn, name: me.name, text: url, t: now(), film: 1 };
+          d.lines.push(line); trim(); save();
+          for (const o of online) if (d.members[o]) { to(o, { t: "line", line }); to(o, { t: "watch", ch: c.id, w: watchOut(nw) }); }
+          break;
+        }
+        if (!w) break;
+        if (!canSteer(mn, w)) { to(mn, { t: "err", why: "only " + (w.byName || "whoever started it") + " (or a moderator) steers this film" }); break; }
+        if (m.op === "stop") { watches.delete(c.id); toAll({ t: "watch", ch: c.id, w: null }); break; }
+        if (m.op === "play") { w.pos = m.pos == null ? posNow(w) : pos; w.playing = true; }
+        else if (m.op === "pause") { w.pos = m.pos == null ? posNow(w) : pos; w.playing = false; }
+        else if (m.op === "seek") { w.pos = pos; }
+        else break;
+        w.at = now();
+        if (w.by !== mn && !online.has(w.by)) { w.by = mn; w.byName = me.name; }   // (whoever steers once its starter's gone has it now)
+        toAll({ t: "watch", ch: c.id, w: watchOut(w), from: mn });
         break;
       }
       case "leave": {
@@ -218,7 +259,7 @@ function createHub(data, { now = () => Date.now(), save = () => {}, banned = () 
     return take();
   }
 
-  return { come, gone, msg, view, data: () => d, online: () => [...online], isMember: (mn) => !!d.members[mn], isBanned: (mn) => !!d.bans[mn] };
+  return { come, gone, msg, view, data: () => d, online: () => [...online], isMember: (mn) => !!d.members[mn], isBanned: (mn) => !!d.bans[mn], watches: watchAll };
 }
 
 module.exports = { createHub, blank, chanId, LIMITS: { MAX_TEXT, MAX_CHANNELS, HISTORY_SEND } };
