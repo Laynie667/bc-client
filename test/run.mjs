@@ -398,6 +398,17 @@ fs.rmSync(tmp, { recursive: true, force: true });
   ok(ch.search("acct1", "first").length >= 1 && ch.search("acct1", "line 1599").length === 1 && ch.search("acct1", "x").length === 0, "search finds lines (two letters or more)");
   const ch2 = createChat(tmpC, { now: () => t });
   ok(ch2.search("acct1", "first").length === 1 && ch2.search("acct1", "Moo").length === 1 && ch2.get("acct1").msgs.length === 0, "...in the log too, after a restart (the same line at the same moment, once)");
+  // (0.12.4) the game's own "(Beep from ...)" line beside a beep: shown and found once
+  const echo = (o) => L({ k: "local", from: 700, name: "", to: 1, text: "(Beep from Moo (700) in room \"Barn\": love that idea)", ...o });
+  const real = (o) => L({ k: "beep", from: 700, name: "Moo", to: 1, text: "love that idea", ...o });
+  const two = ch2.add("acct1", { msgs: [echo({ t }), real({ t: t - 7 })] }, { log: true });
+  ok(two.length === 1 && two[0].k === "beep", "a beep comes in once, without the game's own line repeating it", two.map((m) => m.k));
+  ok(ch2.add("acct1", { msgs: [echo({ t: t + 1000 })] }).length === 0, "...also when the game's line comes a moment later");
+  ok(ch2.add("acct1", { msgs: [echo({ t: t + 60000 })] }).length === 1 && ch2.add("acct1", { msgs: [echo({ t, text: "(Beep from Moo (700): something else)" })] }).length === 1, "a line like it with no beep beside it (or other words) still shows");
+  ch2.flush();
+  fs.appendFileSync(path.join(tmpC, "chat", "acct1", "2026-12-27.jsonl"), [echo({ t: t + 5 }), real({ t: t + 9 })].map((m) => JSON.stringify(m)).join("\n") + "\n");
+  const found = createChat(tmpC, { now: () => t }).search("acct1", "love that idea");
+  ok(found.filter((m) => m.k === "beep").length >= 1 && found.filter((m) => m.k === "local" && Math.abs(m.t - t) < 5000).length === 0, "search finds a beep once, not again as the game's own line, whichever came first in the log", found.map((m) => m.k + "@" + (m.t - t)));
   ch2.add("acct2", { msgs: [L({ t, text: "kept" })] }, { log: true }); ch2.flush();
   t += 40 * 864e5;
   ok(createChat(tmpC, { now: () => t }).prune(30) === 2 && !fs.existsSync(path.join(tmpC, "chat", "acct1")), "logs older than the days kept are cleared away");

@@ -27,6 +27,17 @@ function clean(m, now) {
     b: Array.isArray(m.b) ? m.b.filter((x) => BADGES.has(x)).slice(0, 4) : [],
   };
 }
+// (0.12.4) the game's own line for a beep, "(Beep from Moo (700) in room "Barn": hi)", beside the beep itself: the
+// panel showed every beep twice, and the search found it twice. A beep with no words, or a line with no beep beside it,
+// stays.
+const BEEP_ECHO = /^\(Beep (?:from|to) [\s\S]*?\((\d+)\)(?: in room "[^"]*")?: ([\s\S]*)\)$/;
+function beepEcho(m, list) {
+  if (!m || m.k !== "local") return false;
+  const r = BEEP_ECHO.exec(m.text);
+  if (!r) return false;
+  const mn = Number(r[1]), said = r[2].trim();
+  return list.some((x) => x !== m && x.k === "beep" && (x.from === mn || x.to === mn) && Math.abs(x.t - m.t) < 5000 && String(x.text).trim() === said);
+}
 const sameLine = (a, b) => a.k === b.k && a.from === b.from && a.to === b.to && a.text === b.text && Math.abs(a.t - b.t) < 6e5;
 
 function createChat(dir, { now = () => Date.now() } = {}) {
@@ -59,8 +70,10 @@ function createChat(dir, { now = () => Date.now() } = {}) {
     if (Array.isArray(batch.people)) c.people = batch.people.slice(0, 120).map((p) => p && typeof p === "object" ? { member: num(p.member), name: str(p.name, 80), color: color(p.color), b: Array.isArray(p.b) ? p.b.filter((x) => BADGES.has(x)).slice(0, 4) : [] } : null).filter((p) => p && p.member);
     if (batch.me && typeof batch.me === "object") c.me = { member: num(batch.me.member), name: str(batch.me.name, 80) };
     if (typeof batch.room === "string") c.room = str(batch.room, 80);
-    for (const raw of Array.isArray(batch.msgs) ? batch.msgs.slice(0, 300) : []) {
-      const m = clean(raw, t); if (!m) continue;
+    const ms = (Array.isArray(batch.msgs) ? batch.msgs.slice(0, 300) : []).map((raw) => clean(raw, t)).filter(Boolean);
+    const near = c.msgs.slice(-40).concat(ms);
+    for (const m of ms) {
+      if (beepEcho(m, near)) continue;
       // (lines the game already had when the helper came to it: only if they're not here yet)
       if (m.old && c.msgs.slice(-300).some((x) => sameLine(x, m))) continue;
       m.id = acct + ":" + (++c.seq);
@@ -94,7 +107,7 @@ function createChat(dir, { now = () => Date.now() } = {}) {
         seen.add(m.t + "|" + m.text); out.push({ ...m, id: "log:" + f + ":" + i });
       }
     }
-    return out.slice(0, max);
+    return out.filter((m) => !beepEcho(m, out)).slice(0, max);
   }
   // log files older than `days` go (and an account's folder when it's empty)
   function prune(days = 30) {
