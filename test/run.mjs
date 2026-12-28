@@ -398,6 +398,10 @@ fs.rmSync(tmp, { recursive: true, force: true });
   ok(ch.search("acct1", "first").length >= 1 && ch.search("acct1", "line 1599").length === 1 && ch.search("acct1", "x").length === 0, "search finds lines (two letters or more)");
   const ch2 = createChat(tmpC, { now: () => t });
   ok(ch2.search("acct1", "first").length === 1 && ch2.search("acct1", "Moo").length === 1 && ch2.get("acct1").msgs.length === 0, "...in the log too, after a restart (the same line at the same moment, once)");
+  // (0.12.4) another tab's chat and back: who you were writing to comes back with it
+  const ui = fs.readFileSync(new URL("../src/launcher/chatui.js", import.meta.url), "utf8");
+  ok(/function switchAcct\(a\) \{\s*if \(st\.acct\) st\.toBy\.set\(st\.acct, st\.to\);\s*st\.acct = a;\s*st\.to = st\.toBy\.get\(a\) \|\| null;/.test(ui) && !/st\.acct = [^;]+; st\.to = null/.test(ui) && (ui.match(/switchAcct\(/g) || []).length === 3,
+    "switching to another account's chat keeps who you were writing to, for when you come back");
   // (0.12.4) the game's own "(Beep from ...)" line beside a beep: shown and found once
   const echo = (o) => L({ k: "local", from: 700, name: "", to: 1, text: "(Beep from Moo (700) in room \"Barn\": love that idea)", ...o });
   const real = (o) => L({ k: "beep", from: 700, name: "Moo", to: 1, text: "love that idea", ...o });

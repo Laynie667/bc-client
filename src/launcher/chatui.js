@@ -16,6 +16,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     shut: new Map(),     // account -> Set of person tabs closed by hand
     seen: new Map(),     // account|channel -> the last line number seen there
     to: null,            // { kind: "whisper"|"beep", member, name }, or null for the room
+    toBy: new Map(),     // (0.12.4) account -> who you were writing to there, put back when you come back to it
     stuck: true,         // (0.12.2) following the newest line: changed only by your own scrolling, not by the panel changing size
     searching: false, q: "", found: null, history: [], hi: -1, menu: null, gear: false,
     parts: new Set(["look"]), look: "",   // (the settings parts left open; what the lines were last drawn with)
@@ -452,7 +453,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     // open list was swapped out from under the pick (it then never took)
     const fa = document.activeElement; if (fa && fa.classList && fa.classList.contains("chat-acct") && el.head.contains(fa)) return;
     const accts = openAccts();
-    const sel = h("select", { class: "chat-acct", title: "Whose chat", onchange: (e) => { e.target.blur(); st.acct = e.target.value; st.pinned = true; st.to = null; loadAndDraw(); } },
+    const sel = h("select", { class: "chat-acct", title: "Whose chat", onchange: (e) => { e.target.blur(); switchAcct(e.target.value); st.pinned = true; loadAndDraw(); } },
       accts.length ? accts.map((a) => h("option", { value: a.id, selected: a.id === st.acct }, a.label + (a.live.room ? " · " + a.live.room : ""))) : h("option", { value: "" }, "No game open"));
     put(el.head, sel, h("span", { class: "grow" }),
       h("button", { class: "icon" + (st.searching ? " on" : ""), title: "Search this account's chat (and its log)", onclick: () => { st.searching = !st.searching; drawSearch(); drawHead(); if (st.searching) findBox.focus(); } }, "🔍"),
@@ -497,6 +498,13 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   });
 
   // the client's state moved: which games are open, which tab is up, the chat settings
+  // (0.12.4) to another account's chat: who you were whisperin' to here is kept for when you come back (it went back to the
+  // room every time you looked at another tab)
+  function switchAcct(a) {
+    if (st.acct) st.toBy.set(st.acct, st.to);
+    st.acct = a;
+    st.to = st.toBy.get(a) || null;
+  }
   function refresh() {
     if (!S) return;
     const p = prefs();
@@ -513,7 +521,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     if (!want && st.first) { want = st.first; st.first = ""; }
     if (mode === "dock" && p.follow && !st.pinned && open.includes(active)) want = active;
     if (!open.includes(want)) want = open.includes(active) ? active : open[0] || "";
-    if (want !== st.acct) { st.acct = want; st.to = null; loadAndDraw(); return; }
+    if (want !== st.acct) { switchAcct(want); loadAndDraw(); return; }
     if (relook) { if (!channels().some((c) => c.id === st.ch)) st.ch = "all"; drawList(); }
     // (the settings drawn again too, unless you're typing in one of its boxes)
     const a = document.activeElement, typing = el.gear.contains(a) && a.matches && a.matches("textarea, select, input:not([type=checkbox]):not([type=color])");
