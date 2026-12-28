@@ -461,6 +461,37 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       ok(seen && seen.by === 4243 && playing && playing.pos >= 5, "...a film put on to watch together: the host's side has it, and plays it when they press play (v0.11)", playing || seen);
       const page = await home().webContents.executeJavaScript("typeof BccMedia === 'object' && typeof createSrvView === 'function' && (!document.querySelector('.chat-panel') || !!document.querySelector('.chat-panel .chat-watch'))").catch((e) => e.message);
       ok(page === true, "...and the chat panel has the pictures-and-films rules and the shared player's place", page);
+      // (0.12.1) a film's own player tells its own moves from the person's: two quick jumps of ours (the browser folds
+      // them into one "seeked") stay quiet, and the person's jump right after is still passed on (it was swallowed)
+      {
+        const { BrowserWindow } = require("electron"), os = require("node:os");
+        const tmp = path.join(os.tmpdir(), "bcc-smoke-film.html");
+        fs.writeFileSync(tmp, "<!doctype html><meta charset=utf-8><body>");
+        const pw = new BrowserWindow({ show: false, webPreferences: { sandbox: true, contextIsolation: true, backgroundThrottling: false } });
+        let moves = null;
+        try {
+          await pw.loadFile(tmp);
+          await pw.webContents.executeJavaScript(fs.readFileSync(path.join(__dirname, "../launcher/players.js"), "utf8"));
+          moves = await pw.webContents.executeJavaScript(`(async () => {
+            const rate = 8000, n = rate * 20, buf = new ArrayBuffer(44 + n), d = new DataView(buf);
+            const s = (o, t) => { for (let i = 0; i < t.length; i++) d.setUint8(o + i, t.charCodeAt(i)); };
+            s(0, "RIFF"); d.setUint32(4, 36 + n, true); s(8, "WAVE"); s(12, "fmt "); d.setUint32(16, 16, true); d.setUint16(20, 1, true); d.setUint16(22, 1, true);
+            d.setUint32(24, rate, true); d.setUint32(28, rate, true); d.setUint16(32, 1, true); d.setUint16(34, 8, true); s(36, "data"); d.setUint32(40, n, true);
+            new Uint8Array(buf, 44).fill(128);
+            const url = URL.createObjectURL(new Blob([buf], { type: "audio/wav" })), got = [], sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+            const p = BccPlayers.player("video", url, { onMove: (k) => got.push(k) });
+            document.body.appendChild(p.el);
+            for (let i = 0; i < 60 && !p.ready(); i++) await sleep(100);
+            if (!p.ready()) { p.destroy(); return { err: "never ready" }; }
+            p.seek(4); p.seek(8); await sleep(800); const ours = got.splice(0);
+            p.video.currentTime = 15; await sleep(800); const theirs = got.splice(0);
+            p.destroy();
+            return { ours, theirs };
+          })()`);
+        } catch (e) { moves = { err: String(e && e.message || e) }; }
+        try { pw.destroy(); fs.unlinkSync(tmp); } catch (e) { /* fine */ }
+        ok(moves && !moves.err && moves.ours.length === 0 && moves.theirs.join() === "seek", "...a film's own player: quick jumps of ours stay quiet, and the person's own jump right after is still passed on (v0.12.1)", moves);
+      }
       servers.stopHosting("smkHost", true);
       const off = await waitFor(() => { const g = servers.get("smkPip", 4242); return g && g.status === "off" ? g : null; }, 40000);
       ok(off, "...the host stops: the member's side knows it's off", (servers.get("smkPip", 4242) || {}).status);

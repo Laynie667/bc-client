@@ -85,6 +85,10 @@ function createSrvView(x) {
 
   // ── the list area ──
   function draw(list) {
+    // (0.12.1) not while someone's typing or choosing in it (a new channel's name, a note to a host, how long lines keep):
+    // a busy room redraws often, and that wiped what was half typed
+    const fa = document.activeElement;
+    if (fa && list.contains(fa) && fa.matches && fa.matches("select, textarea, input:not([type=checkbox]):not([type=color])")) return;
     if (st.ch === "s:+") return put(list, page());
     const host = hostOf(st.ch), d = data(host);
     if (!d) return put(list, h("div", { class: "chat-empty" }, "…"));
@@ -112,7 +116,7 @@ function createSrvView(x) {
     const asks = v && v.asks ? v.asks.length : 0;
     const film = h("input", { placeholder: "a film's link: .mp4, .mkv, a live stream, YouTube, Vimeo, archive.org, Dropbox…" });
     const startFilm = () => startFrom(host, film.value, chOf(host).startsWith("dm:") ? "general" : chOf(host));
-    film.addEventListener("keydown", (e) => { if (e.key === "Enter") startFilm(); });
+    film.addEventListener("keydown", (e) => { if (e.key === "Enter") { film.blur(); startFilm(); } });
     const w = d.watch && d.watch[ch];
     return h("div", { class: "srv-bar" },
       h("div", { class: "row" }, h("b", { class: "grow" }, (STATUS[d.status] || "") + " " + d.name), d.local ? h("span", { class: "muted small" }, "your server") : h("span", { class: "muted small" }, "#" + host),
@@ -222,7 +226,7 @@ function createSrvView(x) {
 
   // ── (v0.11) watching together: one film at a time, docked at the top of the panel, in step with whoever steers it ──
   // (v0.12) through BccPlayers: a film's own file, YouTube's and Vimeo's players steered, other sites' players only shown
-  const W = { key: "", acct: "", host: 0, ch: "", url: "", p: null, beat: 0, warned: false, big: false };
+  const W = { key: "", acct: "", host: 0, ch: "", url: "", p: null, beat: 0, warned: false, big: false, fold: false, autoFold: false };
   function joinWatch(host, ch) {
     leaveWatch(true);
     Object.assign(W, { key: st.acct + "|" + host + "|" + ch, acct: st.acct, host, ch, url: "", warned: false });
@@ -245,11 +249,17 @@ function createSrvView(x) {
     if (W.acct !== st.acct) { box.hidden = true; if (W.p && W.p.playing()) W.p.pause(); return; }
     box.hidden = false;
     box.classList.toggle("big", !!W.big);
+    // (0.12.1) folded to a strip by hand, or by itself once the film ended; it opens again when someone plays it
+    if (W.autoFold && w.playing && !W.wasPlaying) W.fold = W.autoFold = false;
+    W.wasPlaying = !!w.playing;
+    box.classList.toggle("fold", !!W.fold);
     if (W.url !== w.url) {
       dropPlayer();
       W.url = w.url;
       W.p = BccPlayers.player(w.kind, w.url, { start: w.pos, onMove: moved, onError: () => toast("📺 That film won't play here (its kind of file, or its site doesn't let other pages play it)", 6000) });
       W.p.onReady(() => apply(watchNow()));
+      W.fold = W.autoFold = false; box.classList.remove("fold");
+      if (W.p.video) W.p.video.addEventListener("ended", () => { if (!W.fold) { W.fold = W.autoFold = true; drawWatch(); } });
       // (whoever steers tells the others where it's up to now and then, so nobody drifts)
       if (W.p.steer) W.beat = setInterval(() => { const ww = watchNow(); if (W.p && W.p.playing() && ww && steering(ww)) send("play", W.p.time()); }, 15000);
       put(box, h("div", { class: "srv-watch-head" }), W.p.el);
@@ -257,6 +267,7 @@ function createSrvView(x) {
     const head = box.querySelector(".srv-watch-head"), can = steering(w), steer = W.p && W.p.steer;
     put(head, h("span", { class: "grow" }, "📺 " + (w.byName || "Someone") + "'s film · #" + W.ch + " on " + d.name + (!steer ? " (its own player: press play yourself)" : can ? " · you steer it" : "")),
       steer ? h("button", { class: "icon", title: "Back to where everyone's up to", onclick: () => apply(watchNow(), true) }, "⟲") : null,
+      h("button", { class: "icon" + (W.fold ? " on" : ""), title: W.fold ? "Show the film again" : "Fold it to a strip (it carries on)", onclick: () => { W.fold = !W.fold; W.autoFold = false; drawWatch(); } }, W.fold ? "▾" : "▴"),
       h("button", { class: "icon" + (W.big ? " on" : ""), title: W.big ? "Smaller" : "Bigger", onclick: () => { W.big = !W.big; box.classList.toggle("big", W.big); } }, "⤢"),
       W.p && W.p.video && document.pictureInPictureEnabled ? h("button", { class: "icon", title: "Pop it out into a little window that stays on top", onclick: () => { const v = W.p && W.p.video; if (!v) return; (document.pictureInPictureElement === v ? document.exitPictureInPicture() : v.requestPictureInPicture()).catch(() => toast("It won't pop out yet: let it load first")); } }, "⧉") : null,
       can ? h("button", { class: "icon", title: "Stop the film for everyone", onclick: () => doIt(W.host, { t: "watch", ch: W.ch, op: "stop" }) }, "⏹") : null,

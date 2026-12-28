@@ -7,7 +7,8 @@
 function createChatPanel(root, { mode = "dock" } = {}) {
   const C = ChatCore, KEEP = 1500;
   const st = {
-    acct: "", pinned: false, lastTab: "",
+    // (0.12.1) a chat window popped out opens on the account the panel beside the game was showing
+    acct: (mode !== "dock" && new URLSearchParams(window.location.search).get("acct")) || "", pinned: false, lastTab: "", lastWin: false,
     data: new Map(),     // account -> { msgs, people, me, room }
     loading: new Set(),
     ch: "all",
@@ -439,13 +440,16 @@ function createChatPanel(root, { mode = "dock" } = {}) {
 
   // ── the header ──
   function drawHead() {
+    // (0.12.1) not while its list is open or being chosen from: a busy room redraws this several times a second, and the
+    // open list was swapped out from under the pick (it then never took)
+    const fa = document.activeElement; if (fa && fa.classList && fa.classList.contains("chat-acct") && el.head.contains(fa)) return;
     const accts = openAccts();
-    const sel = h("select", { class: "chat-acct", title: "Whose chat", onchange: (e) => { st.acct = e.target.value; st.pinned = true; st.to = null; loadAndDraw(); } },
+    const sel = h("select", { class: "chat-acct", title: "Whose chat", onchange: (e) => { e.target.blur(); st.acct = e.target.value; st.pinned = true; st.to = null; loadAndDraw(); } },
       accts.length ? accts.map((a) => h("option", { value: a.id, selected: a.id === st.acct }, a.label + (a.live.room ? " · " + a.live.room : ""))) : h("option", { value: "" }, "No game open"));
     put(el.head, sel, h("span", { class: "grow" }),
       h("button", { class: "icon" + (st.searching ? " on" : ""), title: "Search this account's chat (and its log)", onclick: () => { st.searching = !st.searching; drawSearch(); drawHead(); if (st.searching) findBox.focus(); } }, "🔍"),
       h("button", { class: "icon" + (st.gear ? " on" : ""), title: "Chat settings", onclick: () => { st.gear = !st.gear; drawGear(); drawHead(); } }, "⚙"),
-      mode === "dock" ? h("button", { class: "icon", title: "Into a window of its own", onclick: () => act(bcc.ask("chat-pop")) }, "⇱")
+      mode === "dock" ? h("button", { class: "icon", title: "Into a window of its own", onclick: () => act(bcc.ask("chat-pop", st.acct)) }, "⇱")
         : h("button", { class: "icon", title: "Back beside the game, in the client's window", onclick: () => act(bcc.ask("chat-dock")) }, "⇲"),
       mode === "dock" ? h("button", { class: "icon", title: "Hide the chat", onclick: () => act(bcc.ask("chat-prefs", { dock: false })) }, "×") : null);
   }
@@ -495,13 +499,15 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     const relook = look !== st.look; st.look = look;
     const open = openAccts().map((a) => a.id), active = S.tabs && S.tabs.active;
     if (active !== st.lastTab) { st.lastTab = active; st.pinned = false; }
+    // (0.12.1) back beside the game after a window of its own: follow the tab again, not a pick from before it popped out
+    if (mode === "dock") { const win = !!S.chatWin; if (st.lastWin && !win) st.pinned = false; st.lastWin = win; }
     let want = st.acct;
     if (mode === "dock" && p.follow && !st.pinned && open.includes(active)) want = active;
     if (!open.includes(want)) want = open.includes(active) ? active : open[0] || "";
     if (want !== st.acct) { st.acct = want; st.to = null; loadAndDraw(); return; }
     if (relook) { if (!channels().some((c) => c.id === st.ch)) st.ch = "all"; drawList(); }
     // (the settings drawn again too, unless you're typing in one of its boxes)
-    const a = document.activeElement, typing = el.gear.contains(a) && a.matches && a.matches("textarea, input:not([type=checkbox]):not([type=color])");
+    const a = document.activeElement, typing = el.gear.contains(a) && a.matches && a.matches("textarea, select, input:not([type=checkbox]):not([type=color])");
     drawHead(); drawChans(); drawFoot(); if (st.gear && !typing) drawGear();
     tell();
   }

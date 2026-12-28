@@ -517,13 +517,14 @@ app.whenReady().then(async () => {
     const d = { msgs: fresh, ...chatStore.meta(w.id) };
     for (const wc of chatPages()) wc.send("L:chat", w.id, d);
   }
-  function openChatWin() {
+  function openChatWin(acct) {
     if (chatWin && !chatWin.isDestroyed()) { if (chatWin.isMinimized()) chatWin.restore(); chatWin.show(); chatWin.focus(); return true; }
     const b = settings.chatBounds && typeof settings.chatBounds === "object" ? settings.chatBounds : {};
     const me = chatWin = new BrowserWindow({ width: b.width || 460, height: b.height || 720, x: b.x, y: b.y, minWidth: 300, minHeight: 320, title: "BC Client chat", backgroundColor: "#17131a",
       autoHideMenuBar: true, icon: ICON, webPreferences: { preload: path.join(__dirname, "../launcher/preload.js"), contextIsolation: true, sandbox: true, nodeIntegration: false } });
     me.setMenu(null);
-    me.loadFile(path.join(__dirname, "../launcher/chat.html"));
+    const pick = typeof acct === "string" && acct.length <= 80 && accounts.raw(acct) ? acct : "";
+    me.loadFile(path.join(__dirname, "../launcher/chat.html"), pick ? { query: { acct: pick } } : undefined);
     me.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//i.test(url)) shell.openExternal(url); return { action: "deny" }; });
     me.webContents.on("will-navigate", (e) => e.preventDefault());
     const keep = () => { try { if (!me.isDestroyed() && !me.isMinimized()) { settings.chatBounds = me.getNormalBounds(); saveSettings(); } } catch (e) { /* fine */ } };
@@ -769,7 +770,7 @@ app.whenReady().then(async () => {
     chatFillSync();
     return true;
   });
-  L("chat-pop", () => openChatWin());
+  L("chat-pop", (acct) => openChatWin(acct));
   L("chat-dock", () => { settings.chat = chatClean({ ...settings.chat, dock: true }); saveSettings(); if (chatWin && !chatWin.isDestroyed()) chatWin.close(); changed(); const hw = makeHome(); if (hw.isMinimized()) hw.restore(); hw.show(); hw.focus(); return true; });
   L("chat-folder", (acct) => { const f = chatStore.folder(acct ? String(acct) : ""); fs.mkdirSync(f, { recursive: true }); shell.openPath(f); return true; });
   L("compat-run", (o) => runCompat(o || {}));

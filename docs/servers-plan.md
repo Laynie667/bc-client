@@ -48,6 +48,9 @@ join with the host's OK, talk in channels and private messages, share pictures a
    the visor's; YouTube's player needs the app's id as its Referer to play in a file page, as YouTube asks of apps.)
    0.12.0 widened it: more film sites and kinds, archive.org and Pixeldrain lists to pick from, link start times, and
    YouTube and Vimeo kept in step through their players' own messages (src/launcher/players.js).
+   0.12.1, from a live test: a steerer's own play and jumps are no longer swallowed (the film's own player matched its
+   moves by count, and quick seeks fold into one), the film box folds to a strip (and by itself when a film ends), and
+   a busy room no longer swaps out an open list or half-typed text in the panel.
 3. **Own files:** sharing from your computer, the host's keep-or-not setting, each sharer's own.
 4. **The second way in** (port or tunnel), and phones: the server list on the phone, an outbox that sends when the
    server's back, Android staying connected in the background, iPhone only while on screen.

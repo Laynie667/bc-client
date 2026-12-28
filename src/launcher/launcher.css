@@ -264,3 +264,5 @@ body.chat-page #chat { flex: 1; display: flex; flex-direction: column; min-heigh
 .srv-picks { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
 .srv-live { font-size: 11px; }
 .chat-watch.big .srv-watch-film, .chat-watch.big .srv-watch-frame { max-height: 78vh; }
+.chat-watch.fold { position: relative; padding-bottom: 4px; }
+.chat-watch.fold .srv-watch-film, .chat-watch.fold .srv-watch-frame { position: absolute; left: 0; top: 0; width: 2px; height: 2px; opacity: 0; pointer-events: none; }
