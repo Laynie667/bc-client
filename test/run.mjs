@@ -421,6 +421,17 @@ fs.rmSync(tmp, { recursive: true, force: true });
     ok(!!watch && pushed.length === 2 && !pushed.some((m) => m.name === "VOID" || (m.from === 1 && !m.mine)) && pushed.some((m) => m.from === 700 && m.text === "hi there") && pushed.some((m) => m.mine && m.to === 700),
       "a \"beep\" from your own number that you didn't send (an add-on's notice) opens no tab; real beeps both ways still come", pushed.map((m) => m.name + ">" + m.toName));
   }
+  // (0.13.1) the browser's harmless "ResizeObserver loop" notice never reaches an add-on's crash screen or the logbook
+  {
+    const agentSrc = fs.readFileSync(new URL("../src/game/agent.js", import.meta.url), "utf8");
+    const fn = (agentSrc.match(/function harmlessError\(msg\) \{[^\n]*\}/) || [""])[0];
+    const harmless = fn && new Function(fn + "; return harmlessError;")();
+    ok(!!harmless && harmless("ResizeObserver loop completed with undelivered notifications.") && harmless("ResizeObserver loop limit exceeded")
+       && !harmless("Cannot read properties of undefined (reading 'states')") && !harmless("") && !harmless("x ResizeObserver loop limit exceeded"),
+      "the browser's ResizeObserver notice is let go quietly; real errors still count");
+    ok(/if \(harmlessError\(e\.message\)\) \{ safe\(\(\) => \{ e\.stopImmediatePropagation\(\);/.test(agentSrc) && /\}, true\);/.test(agentSrc),
+      "...stopped in the first listener (capture), before any add-on's own crash handler hears it");
+  }
   // (0.12.4) the game's own "(Beep from ...)" line beside a beep: shown and found once
   const echo = (o) => L({ k: "local", from: 700, name: "", to: 1, text: "(Beep from Moo (700) in room \"Barn\": love that idea)", ...o });
   const real = (o) => L({ k: "beep", from: 700, name: "Moo", to: 1, text: "love that idea", ...o });

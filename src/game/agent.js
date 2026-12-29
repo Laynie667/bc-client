@@ -94,7 +94,14 @@
 
   // ── errors: where they came from, so a report can say which add-on ──
   function report(kind, msg, stack, src) { safe(() => bridge.log({ kind, msg: String(msg || "").slice(0, 2000), stack: String(stack || "").slice(0, 4000), src: String(src || "") })); }
-  W.addEventListener("error", (e) => report("error", e.message, e.error && e.error.stack, e.filename), true);
+  // (0.13.1) the browser's own "ResizeObserver loop" notice is no crash: a page's layout took two goes in one frame, and
+  // nothing broke. But an add-on's crash handler takes any uncaught error for one and covers the game with its report
+  // (seen live, Dec 29). This listener runs first, so the notice stops here: not in the logbook, not on the screen.
+  function harmlessError(msg) { return /^ResizeObserver loop (completed with undelivered notifications|limit exceeded)/.test(String(msg || "")); }
+  W.addEventListener("error", (e) => {
+    if (harmlessError(e.message)) { safe(() => { e.stopImmediatePropagation(); e.preventDefault(); }); return; }
+    report("error", e.message, e.error && e.error.stack, e.filename);
+  }, true);
   W.addEventListener("unhandledrejection", (e) => { const r = e.reason; report("rejection", r && r.message || r, r && r.stack, ""); });
 
   // ── what each add-on costs: the mod SDK calls these around every hook it runs ──
