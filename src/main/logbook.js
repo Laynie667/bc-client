@@ -58,8 +58,18 @@ function createLogbook(dir) {
 
 // Which add-on a console line came from: its kept copy's name (bc-client/addons/<id>.user.js), the address it was
 // loaded from, or a name in the stack. "" when it can't be told; "the game" for the game's own files.
+// Read from where it was thrown, frame by frame: the first add-on found is the one it came from. Every add-on's hooks
+// sit in the same chain when the game draws somebody, so an add-on further down the stack was only passin' it along
+// (seen: LSCG failin' over and over, put down to the farm's Deed, whose hook happened to be in the chain).
 function attribute({ src = "", stack = "", msg = "" }, addons, gameHosts) {
-  const hay = src + "\n" + stack;
+  const places = [src].concat(String(stack || "").split("\n").filter((l) => /^\s*at\s|@/.test(l))).filter(Boolean);
+  for (const p of places) { const who = addonAt(p, addons); if (who) return who; }
+  if (/ModSDK: /.test(msg)) return "the mod SDK";
+  try { const h = new URL(src).hostname; if (gameHosts(src)) return "the game"; if (h) return h; } catch (e) { /* not a URL */ }
+  return "";
+}
+// the add-on one place (a file, or a line of the stack) belongs to, or ""
+function addonAt(hay, addons) {
   const m = /bc-client\/addons\/([a-z0-9-]+)\.user\.js/.exec(hay);
   if (m) { const a = addons.find((x) => x.id === m[1]); return a ? a.name : m[1]; }
   for (const a of addons) {
@@ -72,8 +82,6 @@ function attribute({ src = "", stack = "", msg = "" }, addons, gameHosts) {
     [/bananarama92\.github\.io\/MBS/i, "MBS"], [/HypnosisAddon/i, "ECHS"], [/Littlish-Club/i, "Littlish Club"], [/ULTRAbc/i, "ULTRAbc"], [/protokink\.github\.io\/Themed/i, "Themed"],
     [/protokink\.github\.io\/Responsive/i, "Responsive"], [/sidiousious\.gitlab\.io\/bc-addon-loader/i, "FUSAM"], [/BnBfarms|farmhand/i, "the farm's add-ons"]];
   for (const [re, name] of KNOWN) if (re.test(hay)) return name;
-  if (/ModSDK: /.test(msg)) return "the mod SDK";
-  try { const h = new URL(src).hostname; if (gameHosts(src)) return "the game"; if (h) return h; } catch (e) { /* not a URL */ }
   return "";
 }
 

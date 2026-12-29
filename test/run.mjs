@@ -111,6 +111,10 @@ ok(attribute({ src: "bc-client/addons/farm.user.js" }, ads, H.isGameHost) === "F
 ok(attribute({ src: "https://littlesera.github.io/LSCG/bundle.js?v=1" }, ads, H.isGameHost) === "LSCG", "an error from a loaded script");
 ok(attribute({ src: game + "Scripts/Drawing.js", stack: "at x (https://jomshir98.github.io/bondage-club-extended/bcx.js:1:2)" }, ads, H.isGameHost) === "BCX", "an add-on in the stack beats the game's file");
 ok(attribute({ src: game + "Scripts/Drawing.js" }, ads, H.isGameHost) === "the game", "the game's own");
+{ const chain = "TypeError: Cannot read properties of undefined (reading 'states')\n    at https://littlesera.github.io/LSCG/bundle.js:39:17608\n    at i (" + game + "Scripts/lib/bcmodsdk.min.js:27:1419)\n" +
+    "    at https://jomshir98.github.io/bondage-club-extended/bcx.js:3:822\n    at bc-client/addons/farm.user.js:16150:123\n    at CharacterRefresh (" + game + "Scripts/Character.js:1754:2)";
+  ok(attribute({ src: "", stack: chain, msg: "Unhandled promise: x" }, ads, H.isGameHost) === "LSCG", "a stack through several add-ons' hooks: the one it was thrown in, not one further down the chain");
+  ok(attribute({ src: "", stack: "Error: x\n    at y (" + game + "Scripts/Character.js:1:1)\n    at bc-client/addons/farm.user.js:9:9" }, ads, H.isGameHost) === "Farm", "...thrown in the game's own code: the add-on that called it"); }
 
 // ── accounts and the add-on manager, on disk ─────────────────────
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-"));
