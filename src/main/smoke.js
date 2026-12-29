@@ -72,7 +72,8 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       await hx(`(() => { const dt = new DataTransfer(); dt.setData("text/uri-list", "https://github.com/Laynie667/BnBfarms/blob/main/dist/farmhand-dispensary.user.js"); document.querySelector("#tab-addons").dispatchEvent(new DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true })); return 0; })()`);
       const dropped = await waitFor(() => hx(modalText), 30000);
       ok(dropped && /GitHub's page for the file/.test(dropped) && /raw\.githubusercontent\.com/.test(dropped) && /Dispensary/.test(dropped), "a link dropped on the window: a look at it (a GitHub page, so its raw file)", dropped && dropped.slice(0, 160));
-      await hx("[...document.querySelectorAll('#modal-box button')].find((b) => b.textContent === 'Cancel').click(); 0");
+      // (a look that didn't come, GitHub being slow, is said above; the rest of the test still goes on)
+      await hx("(() => { const b = [...document.querySelectorAll('#modal-box button')].find((x) => x.textContent === 'Cancel'); if (b) b.click(); return 0; })()");
       ok(!addons.all().some((x) => /Dispensary/.test(x.name)), "Cancel: nothing put in");
       if (pasted) addons.remove(pasted.id);
       await hx("show('accounts'); 0");
@@ -212,37 +213,42 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
     accounts.update(a.id, { addons: ["fusam", ad.id, "themed"] });
     await games.reload(w, {});
     await waitFor(() => w.status.screen === "Login", 120000);
-    ok(await waitFor(() => exec("!!(window.FUSAM && window.FUSAM.present)"), 30000), "FUSAM starts in the client");
+    const fusamUp = await waitFor(() => exec("!!(window.FUSAM && window.FUSAM.present)"), 30000);
+    ok(fusamUp, "FUSAM starts in the client");
     ok(await waitFor(() => exec("!!document.getElementById('fusam-show-button')"), 20000), "its Addon Manager button is on the sign-in screen");
-    // (FUSAM fetches its list of add-ons from its own site as it starts. Pressed before that arrives, as a test can on a slow
-    // machine, it can open empty, and a person would close it and press again: so does this, and says so)
-    const listUp = () => waitFor(() => exec("!!document.getElementById('fusam-addon-manager-container') && document.querySelectorAll('#fusam-addons > *').length > 10"), 30000);
-    const listSeen = () => exec("(() => { const d = document.getElementById('fusam-addon-manager-container'); return { n: document.querySelectorAll('#fusam-addons > *').length, said: d ? String(d.innerText || '').replace(/\\s+/g, ' ').slice(0, 200) : 'no box' }; })()").catch(() => null);
-    await exec("document.getElementById('fusam-show-button').click(); 0");
-    let listed = await listUp(), firstPress = null;
-    if (!listed) {
-      firstPress = await listSeen();
-      await exec("(() => { const d = document.getElementById('fusam-addon-manager-container'); if (d) { if (typeof d.close === 'function') d.close(); else d.remove(); } })(); 0").catch(() => {});
-      await sleep(1500);
-      await exec("(() => { const b = document.getElementById('fusam-show-button'); if (b) b.click(); })(); 0").catch(() => {});
-      listed = await listUp();
+    // (FUSAM comes from its own site: on a slow day it doesn't start in time. That's said, its checks are skipped, and
+    // the rest of the test goes on)
+    if (fusamUp) {
+      // (FUSAM fetches its list of add-ons from its own site as it starts. Pressed before that arrives, as a test can on a slow
+      // machine, it can open empty, and a person would close it and press again: so does this, and says so)
+      const listUp = () => waitFor(() => exec("!!document.getElementById('fusam-addon-manager-container') && document.querySelectorAll('#fusam-addons > *').length > 10"), 30000);
+      const listSeen = () => exec("(() => { const d = document.getElementById('fusam-addon-manager-container'); return { n: document.querySelectorAll('#fusam-addons > *').length, said: d ? String(d.innerText || '').replace(/\\s+/g, ' ').slice(0, 200) : 'no box' }; })()").catch(() => null);
+      await exec("document.getElementById('fusam-show-button').click(); 0");
+      let listed = await listUp(), firstPress = null;
+      if (!listed) {
+        firstPress = await listSeen();
+        await exec("(() => { const d = document.getElementById('fusam-addon-manager-container'); if (d) { if (typeof d.close === 'function') d.close(); else d.remove(); } })(); 0").catch(() => {});
+        await sleep(1500);
+        await exec("(() => { const b = document.getElementById('fusam-show-button'); if (b) b.click(); })(); 0").catch(() => {});
+        listed = await listUp();
+      }
+      ok(listed, "pressing it opens FUSAM's list of add-ons" + (listed && firstPress ? " (on the second press: the first opened before its list had come)" : ""), { ...(await listSeen()), firstPress });
+      if (process.env.BCC_SHOTS) { await sleep(1500); fs.writeFileSync(path.join(process.env.BCC_SHOTS, "fusam-manager.png"), (await w.wc.capturePage()).toPNG()); }
+      ok(w.injected.some((x) => x.id === "themed"), "with nothing picked in FUSAM yet, the client loads its own Themed");
+      // (a pick made in FUSAM after the game opened, while the client loads it too: said once)
+      await exec("window.FUSAM.addons.Themed = { distribution: 'stable', status: 'loaded' }; 0");
+      ok(await waitFor(() => logbook.events(a.id, 20).some((e) => /Themed( BC)? is switched on in FUSAM and in the client/.test(e.text || e.msg || "")), 10000), "picked in both: the client says so");
+      await exec("delete window.FUSAM.addons.Themed; localStorage.setItem('fusam.settings', JSON.stringify({ enabledDistributions: { Themed: 'stable' } })); 0");
+      await games.reload(w, {});
+      await waitFor(() => w.status.screen === "Login", 120000);
+      // (FUSAM leaves a good load at "loading": it only writes "loaded" over an empty status. So: is FUSAM's copy in the
+      // page, and did Themed register with the mod SDK?)
+      const fz = await waitFor(() => w.fusam && w.fusam.loaded && /^(loaded|loading)$/.test(w.fusam.loaded.Themed || "") ? w.fusam : null, 30000);
+      const fzIn = await waitFor(() => exec("document.querySelectorAll('script[src*=\"protokink.github.io/Themed/themed.js\"]').length === 1 && bcModSdk.getModsInfo().some((m) => /themed/i.test(m.name))"), 30000);
+      ok(fz && fzIn, "a pick made in FUSAM is loaded by FUSAM (its copy is in the page and registered with the mod SDK)", { fusam: w.fusam, inPage: !!fzIn });
+      ok(w.skipped.some((s) => s.id === "themed" && s.fusam) && !w.injected.some((x) => x.id === "themed") && await exec("document.querySelectorAll('script[data-bcc-addon=themed]').length") === 0,
+        "...and the client's own copy of it stays off", { skipped: w.skipped, injected: w.injected.map((x) => x.id) });
     }
-    ok(listed, "pressing it opens FUSAM's list of add-ons" + (listed && firstPress ? " (on the second press: the first opened before its list had come)" : ""), { ...(await listSeen()), firstPress });
-    if (process.env.BCC_SHOTS) { await sleep(1500); fs.writeFileSync(path.join(process.env.BCC_SHOTS, "fusam-manager.png"), (await w.wc.capturePage()).toPNG()); }
-    ok(w.injected.some((x) => x.id === "themed"), "with nothing picked in FUSAM yet, the client loads its own Themed");
-    // (a pick made in FUSAM after the game opened, while the client loads it too: said once)
-    await exec("window.FUSAM.addons.Themed = { distribution: 'stable', status: 'loaded' }; 0");
-    ok(await waitFor(() => logbook.events(a.id, 20).some((e) => /Themed( BC)? is switched on in FUSAM and in the client/.test(e.text || e.msg || "")), 10000), "picked in both: the client says so");
-    await exec("delete window.FUSAM.addons.Themed; localStorage.setItem('fusam.settings', JSON.stringify({ enabledDistributions: { Themed: 'stable' } })); 0");
-    await games.reload(w, {});
-    await waitFor(() => w.status.screen === "Login", 120000);
-    // (FUSAM leaves a good load at "loading": it only writes "loaded" over an empty status. So: is FUSAM's copy in the
-    // page, and did Themed register with the mod SDK?)
-    const fz = await waitFor(() => w.fusam && w.fusam.loaded && /^(loaded|loading)$/.test(w.fusam.loaded.Themed || "") ? w.fusam : null, 30000);
-    const fzIn = await waitFor(() => exec("document.querySelectorAll('script[src*=\"protokink.github.io/Themed/themed.js\"]').length === 1 && bcModSdk.getModsInfo().some((m) => /themed/i.test(m.name))"), 30000);
-    ok(fz && fzIn, "a pick made in FUSAM is loaded by FUSAM (its copy is in the page and registered with the mod SDK)", { fusam: w.fusam, inPage: !!fzIn });
-    ok(w.skipped.some((s) => s.id === "themed" && s.fusam) && !w.injected.some((x) => x.id === "themed") && await exec("document.querySelectorAll('script[data-bcc-addon=themed]').length") === 0,
-      "...and the client's own copy of it stays off", { skipped: w.skipped, injected: w.injected.map((x) => x.id) });
     ok(w.injected.some((x) => x.id === "fusam") && w.injected.some((x) => x.id === ad.id), "the rest still load as before");
 
     // 12. the quick bar: every add-on page the game lists gets a button; FUSAM opens from it and ✕ Close shuts it; the
@@ -469,6 +475,35 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       const dm = await servers.sendDm("smkHost", 4242, 4243, "a locked hello");
       const got = await waitFor(() => (servers.get("smkPip", 4242) || { dms: [] }).dms.find((m) => !m.mine && m.text === "a locked hello"), 10000);
       ok(dm.ok && got && got.from === 4242, "...and a private message, locked for them alone, opens on their side", { dm, got });
+      // (v0.13) a file from Pip's own computer, over the connection's own file channel: the host turns files on, Pip
+      // shares a picture, and the host's side fetches it piece by piece (every byte); and the panel's page can make a
+      // little picture of a file (blob:) and show a fetched one (file:)
+      {
+        const os = require("node:os"), crypto = require("node:crypto"), { pathToFileURL, fileURLToPath } = require("node:url");
+        servers.act("smkHost", 4242, { t: "files", mode: "live" });
+        const on = await waitFor(() => { const g = servers.get("smkPip", 4242); return g && g.view && g.view.files && g.view.files.mode === "live" ? g : null; }, 10000);
+        const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), crypto.randomBytes(700000)]);
+        const fp = path.join(os.tmpdir(), "bcc-smoke-share.png"); fs.writeFileSync(fp, png);
+        const sh = servers.share("smkPip", 4242, { path: fp });
+        servers.act("smkPip", 4242, { t: "file", ch: "general", id: sh.id, thumb: "" });
+        const line = await waitFor(() => (servers.get("smkHost", 4242) || { lines: [] }).lines.find((l) => l.file && l.file.id === sh.id), 10000);
+        const t1 = Date.now(), first = servers.fetchFile("smkHost", 4242, sh.id);
+        const done = await waitFor(() => { const r = servers.fetchFile("smkHost", 4242, sh.id); return r.ready ? r : null; }, 40000, 200);
+        let same = false; try { same = !!done && fs.readFileSync(fileURLToPath(done.url)).equals(png); } catch (e) { /* no */ }
+        ok(on && sh.ok && line && first.ok && same, "...a picture from Pip's own computer: the host's side fetches it over the connection, every byte (v0.13)", { on: !!on, sh: sh.ok ? sh.kind : sh, line: !!line, first, ms: Date.now() - t1 });
+        const tiny = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+        const tp = path.join(os.tmpdir(), "bcc smoke tiny.png"); fs.writeFileSync(tp, Buffer.from(tiny, "base64"));
+        const pg = await home().webContents.executeJavaScript(`(async () => {
+          const load = (src) => new Promise((r) => { const i = new Image(); i.onload = () => r(i); i.onerror = () => r(null); i.src = src; setTimeout(() => r(null), 5000); });
+          const b = new Blob([Uint8Array.from(atob(${JSON.stringify(tiny)}), (c) => c.charCodeAt(0))], { type: "image/png" });
+          const bi = await load(URL.createObjectURL(b)); let thumb = "";
+          if (bi) { const c = document.createElement("canvas"); c.width = 4; c.height = 4; c.getContext("2d").drawImage(bi, 0, 0, 4, 4); try { thumb = c.toDataURL("image/jpeg", 0.7); } catch (e) { thumb = "tainted"; } }
+          const fi = await load(${JSON.stringify(pathToFileURL(tp).href)});
+          return { blob: !!bi, thumb: thumb.startsWith("data:image/jpeg"), file: !!fi, ticket: typeof bcc.fileTicket };
+        })()`).catch((e) => ({ err: e.message }));
+        ok(pg && pg.blob && pg.thumb && pg.file && pg.ticket === "function", "...and the chat panel's page makes a little picture of a file, and shows a fetched one (v0.13)", pg);
+        try { fs.unlinkSync(fp); fs.unlinkSync(tp); } catch (e) { /* fine */ }
+      }
       // (v0.11) a film watched together, put on by the member: the host's side has it, and it plays when they press play
       servers.act("smkPip", 4242, { t: "watch", ch: "general", op: "start", url: "https://files.catbox.moe/barn.mp4" });
       const seen = await waitFor(() => { const g = servers.get("smkHost", 4242); return g && g.watch && g.watch.general ? g.watch.general : null; }, 10000);

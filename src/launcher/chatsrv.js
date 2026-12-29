@@ -1,6 +1,8 @@
 // (v0.10) Player-hosted chat servers in the chat panel: a 🏠 button for each server this account is in (its channels,
 // its people, private messages), and the 🏠 Servers page (host one, ask to join one). The client does the talking
 // (servers.js); this only draws and asks.
+// (v0.13) Files from your own computer: 📎, dropped on the lines, or a picture pasted in the box. A little picture of it
+// goes with its line; the file itself only when someone opens it.
 /* global h, put, bcc, toast, act, BccMedia, BccPlayers, document */
 "use strict";
 
@@ -17,6 +19,8 @@ function createSrvView(x) {
   st.picked = new Map();  // page link -> the film picked from several (an archive.org item, a Pixeldrain list)
   st.boxPick = null;      // the 📺 box's link turned out to hold several films: { ch, note, choices }
   st.watchBox = false;    // the "watch a film together" box open in the server's bar
+  st.files = new Map();   // (v0.13) "acct|host|id" -> a shared file opened here: { got, size, busy, ready, url, failed, tried }
+  st.fdraft = null;       // (v0.13) a file about to be shared: { acct, host, ch, id, name, size, kind, url, keepOk, keep, thumb, w, h, dur, busy }
 
   const isSrv = (id) => typeof id === "string" && id.startsWith("s:");
   const hostOf = (id) => Number(String(id).slice(2)) || 0;
@@ -47,6 +51,7 @@ function createSrvView(x) {
   }
   bcc.onSrv(async (d) => {
     if (!d || !d.acct) return;
+    if (d.file) { fileNews(d); return; }   // (v0.13) a file coming in, piece by piece
     if (d.ask && d.acct === st.acct) toast("🏠 " + (d.ask.name || "Someone") + " #" + d.ask.member + " asks to join your server", 6000);
     if (d.dm && d.acct === st.acct && !(st.ch === "s:" + d.host && chOf(d.host) === "dm:" + d.dm.from)) toast("✉️ A private message from " + (d.dm.name || "#" + d.dm.from), 5000);
     if (d.err && d.acct === st.acct) toast("🏠 " + d.err, 5000);
@@ -122,8 +127,10 @@ function createSrvView(x) {
       h("div", { class: "row" }, h("b", { class: "grow" }, (STATUS[d.status] || "") + " " + d.name), d.local ? h("span", { class: "muted small" }, "your server") : h("span", { class: "muted small" }, "#" + host),
         d.status === "in" && !ch.startsWith("dm:") ? h("button", { class: "icon" + (st.watchBox ? " on" : ""), title: w ? "A film's on in #" + ch + (W.key === st.acct + "|" + host + "|" + ch ? "" : ": join in") : "Watch a film together in #" + ch,
           onclick: () => { if (w && W.key !== st.acct + "|" + host + "|" + ch) joinWatch(host, ch); else { st.watchBox = !st.watchBox; x.redraw(); } } }, w ? "📺•" : "📺") : null,
+        d.status === "in" && !ch.startsWith("dm:") && filesOn(d) && canPost(host, d, ch) ? h("button", { class: "icon", title: "Share a picture, film or sound from this computer (or drop one on the lines, or paste a picture in the box)", onclick: () => pickFile(host) }, "📎") : null,
         h("button", { class: "icon" + (st.smembers ? " on" : ""), title: "People" + (isMod(host) ? ", asks and settings" : ""), onclick: () => { st.smembers = !st.smembers; x.redraw(); } }, "👥" + (asks ? " " + asks : ""))),
       h("div", { class: "srv-chans" }, chans, dms),
+      st.fdraft && st.fdraft.acct === st.acct && st.fdraft.host === host && d.status === "in" ? draftStrip(host, d) : null,
       st.watchBox && d.status === "in" ? [h("div", { class: "row" }, film, h("button", { class: "btn sm main", onclick: startFilm }, "Watch together")),
         st.boxPick ? h("div", { class: "srv-picks" }, h("span", { class: "muted small" }, st.boxPick.note + ": "), st.boxPick.choices.map((c) => h("button", { class: "btn sm", onclick: () => { const pk = st.boxPick; st.boxPick = null; st.watchBox = false; doIt(host, { t: "watch", ch: pk.ch, op: "start", url: c.url }); } }, c.name))) : null] : null);
   }
@@ -146,8 +153,8 @@ function createSrvView(x) {
       out.push(h("div", { class: "chat-line k-chat" + (me ? " mine" : "") + (m.del ? " srv-del" : "") },
         p.times ? h("span", { class: "chat-time", title: new Date(m.t).toLocaleString() }, x.hhmm(m.t, p.clock === "12")) : null,
         h("span", { class: "chat-body" }, h("span", { class: "chat-name", style: "color:" + nameColor(m.from), title: "#" + m.from, onclick: (e) => personMenu(host, d, m.from, m.name, e.currentTarget, m) }, m.name || "#" + m.from), ": ",
-          m.del ? h("i", null, "(taken down)") : m.film ? ["📺 put on a film to watch together: ", x.linkify(m.text), " ", watchJoinBtn(host, d, m)] : x.linkify(m.text)),
-        m.del || m.film ? null : mediaOf(host, d, m)));
+          m.del ? h("i", null, "(taken down)") : m.film ? ["📺 put on a film to watch together: ", filmName(d, m), " ", watchJoinBtn(host, d, m)] : m.file ? fileHead(m) : x.linkify(m.text)),
+        m.del || m.film ? null : m.file ? fileBox(host, d, m) : mediaOf(host, d, m)));
     }
     return out;
   }
@@ -224,9 +231,191 @@ function createSrvView(x) {
     st.watchBox = false; doIt(host, { t: "watch", ch, op: "start", url: mo.url, pos: start });
   }
 
+  // ── (v0.13) files from members' own computers ──
+  const MB = 1048576, AUTO_PIC = 8 * MB;
+  const sizeText = (n) => (n < MB ? Math.max(1, Math.round(n / 1024)) + " KB" : (n / MB).toFixed(n < 10 * MB ? 1 : 0) + " MB");
+  const mbText = (n) => (n >= 1000 ? n / 1000 + " GB" : n + " MB");
+  const mmss = (s) => { s = Math.round(s); return (s >= 3600 ? Math.floor(s / 3600) + ":" + String(Math.floor(s / 60) % 60).padStart(2, "0") : Math.floor(s / 60)) + ":" + String(s % 60).padStart(2, "0"); };
+  const filesOn = (d) => !!(d.view && d.view.files && d.view.files.mode && d.view.files.mode !== "off");
+  const canPost = (host, d, ch) => { const c = d.view && (d.view.channels || []).find((q) => q.id === ch); return !!c && (c.post !== "mods" || isMod(host)); };
+  const progText = (s) => "Loading… " + (s.size ? Math.floor((100 * (s.got || 0)) / s.size) + "% of " + sizeText(s.size) : "");
+  const KIND_ICON = { image: "🖼", video: "🎬", audio: "🔊" };
+  function fileHead(m) {
+    const f = m.file;
+    return ["📎 ", h("b", null, f.name || "a file"), h("span", { class: "muted small" }, " · " + sizeText(f.size) + (f.dur ? " · " + mmss(f.dur) : "") + (f.stored ? " · kept on the server" : f.keep ? "" : ""))];
+  }
+  function filmName(d, m) {
+    const fm = /^bccfile:([a-z0-9]{8,24})$/.exec(m.text || "");
+    if (!fm) return x.linkify(m.text);
+    const fl = d.lines.find((l) => l.file && l.file.id === fm[1]);
+    return h("b", null, fl ? fl.file.name : "a shared film");
+  }
+  function fileBox(host, d, m) {
+    const f = m.file, k = key(host) + "|" + f.id, s = st.files.get(k) || {}, out = [];
+    const me = d.view && d.view.me && m.from === d.view.me.member;
+    // (your own open straight from your computer; small pictures by themselves, unless pictures wait for a click)
+    if (!s.ready && !s.busy && !s.failed && !s.tried && (me || (f.kind === "image" && f.size <= AUTO_PIC && (x.prefs().media || "trusted") !== "click"))) {
+      s.tried = true; st.files.set(k, s); setTimeout(() => loadFile(host, f.id), 0);
+    }
+    if (s.ready && s.url) {
+      if (f.kind === "image") out.push(h("img", { class: "srv-pic", src: s.url, alt: "", title: "Click to see it bigger", onclick: () => big(s.url) }));
+      else if (f.kind === "video") out.push(h("video", { class: "srv-film", src: s.url, controls: "", preload: "metadata", playsinline: "", poster: f.thumb || null }));
+      else out.push(h("audio", { class: "srv-sound", src: s.url, controls: "", preload: "metadata" }));
+    } else {
+      if (f.thumb) out.push(h("img", { class: "srv-thumb", src: f.thumb, alt: "", title: "A little picture of it: click to load it all", onclick: () => loadFile(host, f.id) }));
+      out.push(h("span", { class: "srv-fstate", "data-fid": f.id },
+        s.failed ? h("span", { class: "muted small" }, "⚠ " + s.failed + " ") : null,
+        s.busy ? h("span", { class: "srv-fprog muted small" }, progText(s))
+          : h("button", { class: "btn sm", onclick: () => loadFile(host, f.id) }, s.failed ? "Try again" : (KIND_ICON[f.kind] || "📎") + " Load it (" + sizeText(f.size) + ")")));
+    }
+    if (f.kind !== "image" && canPost(host, d, m.ch)) out.push(h("button", { class: "btn sm", title: "Everyone here watches it with you: play, pause and skipping follow you (each of them loads it first)",
+      onclick: () => doIt(host, { t: "watch", ch: m.ch, op: "start", url: "bccfile:" + f.id }) }, "📺 Watch together"));
+    return h("div", { class: "srv-media srv-file" }, out);
+  }
+  async function loadFile(host, id, acct) {
+    acct = acct || st.acct;
+    const k = acct + "|" + host + "|" + id, s = st.files.get(k) || {};
+    if (s.busy) return;
+    Object.assign(s, { busy: true, failed: "", tried: true }); st.files.set(k, s);
+    if (acct === st.acct) x.redraw();
+    const r = await bcc.ask("srv-fetch", acct, host, id).catch(() => null);
+    if (!r || !r.ok) Object.assign(s, { busy: false, failed: (r && r.why) || "it didn't answer" });
+    else if (r.ready) Object.assign(s, { busy: false, ready: true, url: r.url });
+    else if (!s.ready && !s.failed) Object.assign(s, { got: r.got || 0, size: r.size || 0 });
+    if (W.fid === id && W.acct === acct && W.host === host) drawWatch();
+    if (acct === st.acct) x.redraw();
+  }
+  function fileNews(d) {
+    const k = d.acct + "|" + d.host + "|" + d.file.id, s = st.files.get(k) || {};
+    if (d.file.ready) Object.assign(s, { busy: false, ready: true, url: d.file.url, failed: "" });
+    else if (d.file.failed) Object.assign(s, { busy: false, failed: d.file.failed });
+    else Object.assign(s, { busy: true, got: d.file.got || 0, size: d.file.size || s.size || 0 });
+    st.files.set(k, s);
+    if (W.fid === d.file.id && W.acct === d.acct && W.host === d.host) drawWatch();
+    if (d.acct !== st.acct || st.ch !== "s:" + d.host) return;
+    if (d.file.ready || d.file.failed) { x.redraw(); return; }
+    const el = x.el.list.querySelector('[data-fid="' + d.file.id + '"] .srv-fprog');   // (just the number: no redraw every moment)
+    if (el) el.textContent = progText(s);
+  }
+  // sharing: picked, dropped or pasted -> the client checks it -> a little picture -> Share
+  function pickFile(host) {
+    const inp = h("input", { type: "file", accept: "image/*,video/*,audio/*", style: "display:none" });
+    inp.addEventListener("change", () => { const f = inp.files && inp.files[0]; inp.remove(); if (f) startShare(host, f); });
+    inp.addEventListener("cancel", () => inp.remove());
+    document.body.append(inp); inp.click();
+  }
+  async function startShare(host, file) {
+    const d = data(host), F = (d && d.view && d.view.files) || {}, ch = chOf(host);
+    if (!d || d.status !== "in") return;
+    if (!filesOn(d)) { toast("🏠 This server doesn't take files (its host can turn them on, under 👥)", 5000); return; }
+    if (ch.startsWith("dm:")) { toast("🏠 Files go in a channel (not private messages)"); return; }
+    if (!canPost(host, d, ch)) { toast("🏠 Only moderators post in #" + ch); return; }
+    if (!/^(image|video|audio)\//.test(file.type || "") && !/\.(png|jpe?g|gif|webp|mp4|m4v|webm|mov|mp3|ogg|oga|opus|wav|m4a|weba)$/i.test(file.name || "")) { toast("🏠 Only pictures, films and sound can be shared"); return; }
+    if (file.size > (F.liveMB || 0) * MB) { toast("🏠 Files on this server can be up to " + mbText(F.liveMB)); return; }
+    let src = null;
+    const t = await bcc.fileTicket(file).catch(() => null);
+    if (t && t.ticket) src = { ticket: t.ticket };
+    else if (file.size <= 25 * MB) src = { data: new Uint8Array(await file.arrayBuffer()), name: file.name || "" };   // (pasted: it isn't anywhere on the computer)
+    else { toast("🏠 The client couldn't tell where that file is"); return; }
+    const r = await bcc.ask("srv-share", st.acct, host, src).catch(() => null);
+    if (!r || !r.ok) { toast("🏠 " + ((r && r.why) || "couldn't share that")); return; }
+    if (st.fdraft && st.fdraft.blob) URL.revokeObjectURL(st.fdraft.blob);
+    const blob = URL.createObjectURL(file);
+    st.fdraft = { acct: st.acct, host, ch, id: r.id, name: r.name, size: r.size, kind: r.kind, url: r.url, keepOk: !!r.keepOk, keep: !!r.keepOk, busy: true, blob };
+    st.watchBox = false; x.redraw();
+    const th = await thumbOf(r.kind, blob).catch(() => ({}));
+    if (st.fdraft && st.fdraft.id === r.id) { Object.assign(st.fdraft, th, { busy: false }); x.redraw(); }
+  }
+  function draftStrip(host, d) {
+    const f = st.fdraft, F = (d.view && d.view.files) || {};
+    return h("div", { class: "srv-draft" },
+      f.thumb ? h("img", { class: "srv-thumb", src: f.thumb, alt: "" }) : h("span", { class: "srv-ficon" }, KIND_ICON[f.kind] || "📎"),
+      h("div", { class: "grow" },
+        h("div", null, h("b", null, f.name), h("span", { class: "muted small" }, " · " + sizeText(f.size) + (f.dur ? " · " + mmss(f.dur) : ""))),
+        h("div", { class: "muted small" }, f.busy ? "Making its little picture…" : "To #" + f.ch + ". It goes from this computer when someone opens it" + (F.mode === "keep" && f.keepOk ? "." : ", while you're online.")),
+        F.mode === "keep" ? (f.keepOk ? h("label", { class: "tick" }, h("input", { type: "checkbox", checked: f.keep, onchange: (e) => { f.keep = e.target.checked; } }), " the server keeps a copy (it opens while you're away, for " + F.keepDays + (F.keepDays === 1 ? " day)" : " days)"))
+          : h("div", { class: "muted small" }, "Too big for the server to keep a copy (up to " + mbText(F.keepMB) + ")")) : null),
+      h("button", { class: "btn sm main", disabled: !!f.busy, onclick: () => sendDraft(host) }, "Share"),
+      h("button", { class: "btn sm", onclick: () => { if (f.blob) URL.revokeObjectURL(f.blob); st.fdraft = null; x.redraw(); } }, "Cancel"));
+  }
+  async function sendDraft(host) {
+    const f = st.fdraft; if (!f || f.busy) return;
+    st.fdraft = null;
+    if (f.blob) URL.revokeObjectURL(f.blob);
+    st.files.set(key(host) + "|" + f.id, { ready: true, url: f.url });
+    await doIt(host, { t: "file", ch: f.ch, id: f.id, thumb: f.thumb || "", keep: !!(f.keepOk && f.keep), w: f.w || 0, h: f.h || 0, dur: f.dur || 0 });
+  }
+  // a little picture of it (a JPEG small enough to go with its line), and how big and long it is
+  function thumbOf(kind, url) {
+    return new Promise((resolve) => {
+      const out = {};
+      let tm = 0;
+      const done = () => { clearTimeout(tm); resolve(out); };
+      tm = setTimeout(done, 8000);
+      const draw = (src, w, ht) => {
+        out.w = w; out.h = ht;
+        for (const [side, q] of [[320, 0.72], [240, 0.6], [160, 0.5]]) {
+          const sc = Math.min(1, side / Math.max(w, ht)), c = document.createElement("canvas");
+          c.width = Math.max(1, Math.round(w * sc)); c.height = Math.max(1, Math.round(ht * sc));
+          const g = c.getContext("2d"); g.fillStyle = "#1b1620"; g.fillRect(0, 0, c.width, c.height); g.drawImage(src, 0, 0, c.width, c.height);
+          const u = c.toDataURL("image/jpeg", q);
+          if (u.length <= 60000) { out.thumb = u; break; }
+        }
+      };
+      if (kind === "image") {
+        const im = new Image();
+        im.onload = () => { try { draw(im, im.naturalWidth, im.naturalHeight); } catch (e) { /* no little picture */ } done(); };
+        im.onerror = done; im.src = url;
+        return;
+      }
+      const v = document.createElement(kind === "audio" ? "audio" : "video");
+      v.muted = true; v.preload = "metadata";
+      v.onloadedmetadata = () => { if (isFinite(v.duration)) out.dur = Math.round(v.duration); if (kind === "audio") { done(); return; } v.currentTime = Math.min(1, (v.duration || 0) / 4); };
+      v.onseeked = () => { try { if (v.videoWidth) draw(v, v.videoWidth, v.videoHeight); } catch (e) { /* none */ } done(); };
+      v.onerror = done; v.src = url;
+    });
+  }
+  // dropped on the lines (or the box), or a picture pasted in the box, while a server's channel is open
+  const dropOk = (e) => isSrv(st.ch) && st.ch !== "s:+" && e.dataTransfer && [...(e.dataTransfer.types || [])].includes("Files");
+  for (const t of [x.el.list, x.input]) {
+    t.addEventListener("dragover", (e) => { if (!dropOk(e)) return; e.preventDefault(); e.stopPropagation(); e.dataTransfer.dropEffect = "copy"; });
+    t.addEventListener("drop", (e) => { if (!dropOk(e)) return; e.preventDefault(); e.stopPropagation(); const f = [...(e.dataTransfer.files || [])][0]; if (f) startShare(hostOf(st.ch), f); });
+  }
+  x.input.addEventListener("paste", (e) => {
+    if (!isSrv(st.ch) || st.ch === "s:+") return;
+    const f = [...((e.clipboardData && e.clipboardData.files) || [])].find((q) => /^(image|video|audio)\//.test(q.type));
+    if (!f) return;
+    e.preventDefault(); startShare(hostOf(st.ch), f);
+  });
+  function filesPart(host, v) {
+    const F = v.files || {};
+    const sel = (k, opts, fmt) => h("select", { onchange: (e) => doIt(host, { t: "files", [k]: k === "mode" ? e.target.value : Number(e.target.value) }) },
+      opts.map((o) => h("option", { value: String(o), selected: F[k] === o }, fmt(o))));
+    return [h("div", { class: "chat-menu-head" }, "Files from members' computers"),
+      h("div", { class: "row" }, sel("mode", ["off", "live", "keep"], (o) => ({ off: "Off", live: "On: sent from the sharer's computer", keep: "On, and your client keeps copies" })[o])),
+      F.mode && F.mode !== "off" ? h("div", { class: "row" }, "Biggest file ", sel("liveMB", [25, 100, 250, 500, 1000, 2000], mbText)) : null,
+      F.mode === "keep" ? [h("div", { class: "row" }, "Keep copies of files up to ", sel("keepMB", [5, 10, 25, 50, 100, 250], mbText)),
+        h("div", { class: "row" }, "Keep each copy for ", sel("keepDays", [1, 3, 7, 30], (n) => n + (n === 1 ? " day" : " days"))),
+        h("div", { class: "row" }, "Room for copies (the oldest go first) ", sel("totalMB", [250, 500, 1000, 2000, 5000], mbText))] : null,
+      h("div", { class: "muted small" }, !F.mode || F.mode === "off" ? "Off: nobody shares files here. Turned on, members can share pictures, films and sound from their own computers." :
+        "Pictures, films and sound only (checked by what's in them, not their names). A member's file goes through your client to whoever opens it" +
+        (F.mode === "keep" ? "; copies are kept on this computer (if the sharer says yes), so they open while the sharer's away." : ", while the sharer's online."))];
+  }
+
   // ── (v0.11) watching together: one film at a time, docked at the top of the panel, in step with whoever steers it ──
   // (v0.12) through BccPlayers: a film's own file, YouTube's and Vimeo's players steered, other sites' players only shown
-  const W = { key: "", acct: "", host: 0, ch: "", url: "", p: null, beat: 0, warned: false, big: false, fold: false, autoFold: false };
+  const W = { key: "", acct: "", host: 0, ch: "", url: "", fid: "", p: null, beat: 0, warned: false, big: false, fold: false, autoFold: false };
+  // (v0.13) what to play: a shared file is loaded here first (everyone loads their own copy), then played like any film
+  function watchSrc(w) {
+    W.fid = "";
+    if (w.kind !== "file") return { kind: w.kind, url: w.url };
+    const id = String(w.url).slice(8), s = st.files.get(W.acct + "|" + W.host + "|" + id) || {};
+    W.fid = id;
+    if (s.ready && s.url) return { kind: "video", url: s.url };
+    if (s.failed) return { wait: "⚠ " + s.failed };
+    if (!s.busy) setTimeout(() => loadFile(W.host, id, W.acct), 0);
+    return { wait: "Loading the film first… " + (s.size ? Math.floor((100 * (s.got || 0)) / s.size) + "%" : "") };
+  }
   function joinWatch(host, ch) {
     leaveWatch(true);
     Object.assign(W, { key: st.acct + "|" + host + "|" + ch, acct: st.acct, host, ch, url: "", warned: false });
@@ -253,10 +442,14 @@ function createSrvView(x) {
     if (W.autoFold && w.playing && !W.wasPlaying) W.fold = W.autoFold = false;
     W.wasPlaying = !!w.playing;
     box.classList.toggle("fold", !!W.fold);
-    if (W.url !== w.url) {
+    const src = watchSrc(w);
+    if (src.wait) {
+      if (W.url !== "wait:" + w.url) { dropPlayer(); W.url = "wait:" + w.url; put(box, h("div", { class: "srv-watch-head" }), h("div", { class: "muted small srv-watch-wait" })); }
+      const wt = box.querySelector(".srv-watch-wait"); if (wt) wt.textContent = src.wait;
+    } else if (W.url !== w.url) {
       dropPlayer();
       W.url = w.url;
-      W.p = BccPlayers.player(w.kind, w.url, { start: w.pos, onMove: moved, onError: () => toast("📺 That film won't play here (its kind of file, or its site doesn't let other pages play it)", 6000) });
+      W.p = BccPlayers.player(src.kind, src.url, { start: w.pos, onMove: moved, onError: () => toast("📺 That film won't play here (its kind of file, or its site doesn't let other pages play it)", 6000) });
       W.p.onReady(() => apply(watchNow()));
       W.fold = W.autoFold = false; box.classList.remove("fold");
       if (W.p.video) W.p.video.addEventListener("ended", () => { if (!W.fold) { W.fold = W.autoFold = true; drawWatch(); } });
@@ -324,6 +517,7 @@ function createSrvView(x) {
           v.channels.length > 1 ? h("button", { class: "btn sm", onclick: () => doIt(host, { t: "chan", op: "del", id: c.id }) }, "Remove") : null)),
         h("div", { class: "row" }, newCh, h("label", { class: "tick", title: "Only moderators post in it (rules, news)" }, modsOnly, " mods post"),
           h("button", { class: "btn sm", onclick: () => { if (newCh.value.trim()) doIt(host, { t: "chan", op: "add", name: newCh.value.trim(), post: modsOnly.checked ? "mods" : "all" }); } }, "Add"))] : null,
+      me.role === "host" ? filesPart(host, v) : null,
       me.role === "host" ? [h("div", { class: "chat-menu-head" }, "Your server"),
         h("div", { class: "row" }, rename, h("button", { class: "btn sm", onclick: () => doIt(host, { t: "name", name: rename.value }) }, "Rename")),
         h("div", { class: "row" }, "Keep lines for ", h("select", { onchange: (e) => doIt(host, { t: "name", keepDays: Number(e.target.value) }) }, [1, 7, 30, 90, 365].map((n) => h("option", { value: String(n), selected: v.keepDays === n }, n + (n === 1 ? " day" : " days"))))),

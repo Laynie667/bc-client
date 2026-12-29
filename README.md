@@ -70,6 +70,13 @@ client: channels, private messages, and the lines kept for whoever was away (30 
   whoever comes in late starts where everyone's up to. YouTube and Vimeo keep in step too (Vimeo's copy-locked films
   can't play outside its site); other tube players are shared, and everyone presses play themselves. ⤢ makes it
   bigger, ⧉ floats a film in its own little window.
+- **Your own pictures, films and sound** (📎, or drop a file on the chat, or paste a picture in the box): the file
+  stays on your computer. Its line carries a little picture of it, and the file itself only goes to whoever opens it,
+  a piece at a time, through the host's client. Small pictures open by themselves; films and sound on a click, and a
+  shared film or sound can be 📺 watched together like any other. Files are off until the host turns them on (👥 →
+  Files): sent from the sharer's computer while they're online, or the host's client also keeps copies (if the sharer
+  says yes) so they open while the sharer's away, up to a size, for a number of days, in room the host sets. Only
+  pictures, films and sound go, checked by what's in them, not their names.
 - The host and moderators can take lines down, kick, ban, add channels (and ones only moderators post in). A few
   networks won't let two computers connect straight to each other; those members can't reach that host yet.
 

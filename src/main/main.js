@@ -598,7 +598,8 @@ app.whenReady().then(async () => {
   // ── the home window's asks ──────────────────────────────────────
   // the home window may ask anything below; a popped-out game's own bar only a few things, and only about its own game
   const BAR_ASKS = new Set(["state", "stage", "tab-menu", "pop-in", "quick", "show-home", "close", "reload", "tab"]);
-  const CHAT_ASKS = new Set(["state", "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-dock", "chat-folder", "tab", "srv-list", "srv-get", "srv-host", "srv-stop", "srv-join", "srv-do", "srv-dm", "media-find"]);
+  const CHAT_ASKS = new Set(["state", "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-dock", "chat-folder", "tab", "srv-list", "srv-get", "srv-host", "srv-stop", "srv-join", "srv-do", "srv-dm", "media-find",
+    "srv-ticket", "srv-share", "srv-fetch"]);
   const L = (name, fn) => ipcMain.handle("L:" + name, async (e, ...a) => {
     if (home && !home.isDestroyed() && e.sender === home.webContents) return fn(...a);
     if (chatWin && !chatWin.isDestroyed() && e.sender === chatWin.webContents) { if (CHAT_ASKS.has(name)) return fn(...a); throw new Error("the chat window can't ask that"); }
@@ -765,6 +766,28 @@ app.whenReady().then(async () => {
   L("srv-join", (acct, hostMn, note) => servers.join(String(acct || ""), Number(hostMn), String(note || "")));
   L("srv-do", (acct, hostMn, m) => servers.act(String(acct || ""), Number(hostMn), m && typeof m === "object" ? m : null));
   L("srv-dm", (acct, hostMn, to, text) => servers.sendDm(String(acct || ""), Number(hostMn), Number(to), String(text || "")));
+  // (v0.13) sharing your own files. The page never names a file on this computer: it gets a one-time ticket for one the
+  // person picked in the file box or dropped (the preload makes that ticket from the real file, which a page's own
+  // script can't make up), or sends the bytes of a picture they pasted.
+  const picked = new Map();
+  const ticket = (p) => {
+    const t = Date.now(); for (const [k, v] of picked) if (t - v.at > 600000) picked.delete(k);
+    const k = require("node:crypto").randomBytes(9).toString("hex"); picked.set(k, { p, at: t });
+    let size = 0; try { size = fs.statSync(p).size; } catch (e) { /* the share says */ }
+    return { ticket: k, name: path.basename(p), size };
+  };
+  L("srv-ticket", (p) => (typeof p === "string" && p && path.isAbsolute(p) ? ticket(p) : null));
+  L("srv-share", (acct, hostMn, src) => {
+    src = src && typeof src === "object" ? src : {};
+    if (typeof src.ticket === "string") {
+      const t = picked.get(src.ticket); picked.delete(src.ticket);
+      if (!t) return { ok: false, why: "pick the file again" };
+      return servers.share(String(acct || ""), Number(hostMn), { path: t.p });
+    }
+    if (src.data instanceof Uint8Array && src.data.length) return servers.share(String(acct || ""), Number(hostMn), { data: src.data, name: String(src.name || "").slice(0, 120) });
+    return { ok: false, why: "nothing to share" };
+  });
+  L("srv-fetch", (acct, hostMn, id) => servers.fetchFile(String(acct || ""), Number(hostMn), String(id || "")));
   L("chat-prefs", (p) => { settings.chat = chatClean({ ...settings.chat, ...(p && typeof p === "object" ? p : {}) }); saveSettings(); chatFillSync(); changed(); return settings.chat; });
   ipcMain.handle("L:chat-showing", (e, acct) => {
     const id = typeof acct === "string" && accounts.get(acct) ? acct : "";

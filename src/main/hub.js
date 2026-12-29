@@ -8,7 +8,14 @@
 //   msg(mn, m)             anything a member sent (the host's own panel too, as the host's member number)
 //
 // Messages a member may send (m.t): say · del · more · dm · key · let · kick · ban · unban · role · chan · leave · name
-// · watch (v0.11: a film watched together in a channel: start, play, pause, seek, stop)
+// · watch (v0.11: a film watched together in a channel: start, play, pause, seek, stop) · file · files (v0.13: a
+// picture, film or sound shared from a member's own computer, and the host's say on them)
+//
+// FILES (v0.13). A shared file stays on its sharer's computer: the line says what it is (name, size, kind, a small
+// picture of it) and members fetch it from the sharer, through the host's client, while the sharer is online. The
+// host picks: no files at all (to start), live only, or "keep" (the host's client keeps a copy of the small ones the
+// sharer agreed to, for a few days, so they still open when the sharer's away). The bytes themselves never come here:
+// servers.js carries them, and asks fileFor() whether a member may have one.
 "use strict";
 
 const Media = require("../launcher/media.js");
@@ -16,6 +23,15 @@ const Media = require("../launcher/media.js");
 const MAX_TEXT = 2000, MAX_NAME = 40, MAX_CHANNELS = 30, HISTORY_SEND = 150, PAGE = 100;
 const MAX_LINES = 20000, DM_HOLD = 200, ASKS_MAX = 50;
 const ROLES = ["member", "mod"];
+const MB = 1048576;
+const FILE_MIME = { "image/png": "image", "image/jpeg": "image", "image/gif": "image", "image/webp": "image",
+  "video/mp4": "video", "video/webm": "video", "video/quicktime": "video",
+  "audio/mpeg": "audio", "audio/ogg": "audio", "audio/wav": "audio", "audio/mp4": "audio", "audio/webm": "audio" };
+const FILE_OPTS = { mode: ["off", "live", "keep"], liveMB: [25, 100, 250, 500, 1000, 2000], keepMB: [5, 10, 25, 50, 100, 250], keepDays: [1, 3, 7, 30], totalMB: [250, 500, 1000, 2000, 5000] };
+const FILE_DEFAULTS = { mode: "off", liveMB: 250, keepMB: 25, keepDays: 7, totalMB: 1000 };
+const fileIdOk = (s) => typeof s === "string" && /^[a-z0-9]{8,24}$/.test(s);
+const fileName = (s) => str(s, 120).replace(/[\\/:*?"<>|]+/g, "_").replace(/^[.\s]+/, "").trim() || "file";
+const intIn = (v, max) => (Number.isInteger(v) && v > 0 && v <= max ? v : 0);
 const str = (v, n) => (typeof v === "string" ? v : v == null ? "" : String(v)).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, "").slice(0, n);
 const mnOk = (v) => Number.isInteger(v) && v > 0 && v < 1e9;
 const chanId = (s) => str(s, 24).toLowerCase().replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
@@ -27,11 +43,15 @@ function blank(o) {
     members: { [o.host]: { name: str(o.hostName, 80), role: "host", joined: t, seen: t } },
     asks: {}, bans: {}, keys: {}, dmq: {}, seq: 0, lines: [],
     channels: [{ id: "general", name: "general", topic: "", post: "all" }],
+    files: { ...FILE_DEFAULTS },
   };
 }
 
-function createHub(data, { now = () => Date.now(), save = () => {}, banned = () => false } = {}) {
+function createHub(data, { now = () => Date.now(), save = () => {}, banned = () => false, fileEv = () => {} } = {}) {
   const d = data;
+  // (v0.13) what the host allows of files (a server from before has none: off)
+  d.files = { ...FILE_DEFAULTS, ...(d.files && typeof d.files === "object" ? d.files : {}) };
+  for (const k of Object.keys(FILE_OPTS)) if (!FILE_OPTS[k].includes(d.files[k])) d.files[k] = FILE_DEFAULTS[k];
   const online = new Set();
   const rate = new Map();   // member -> times of recent posts
   // (v0.11) films watched together, one a channel, never kept: { url, kind, by, byName, playing, pos, at }; kind (v0.12) is
@@ -54,7 +74,7 @@ function createHub(data, { now = () => Date.now(), save = () => {}, banned = () 
   function trim() {
     const cut = now() - d.keepDays * 864e5;
     let i = 0; while (i < d.lines.length && (d.lines[i].t < cut || d.lines.length - i > MAX_LINES)) i++;
-    if (i) d.lines.splice(0, i);
+    if (i) for (const l of d.lines.splice(0, i)) if (l.file) fileEv({ t: "gone", id: l.file.id });
   }
   trim();
 
@@ -62,7 +82,7 @@ function createHub(data, { now = () => Date.now(), save = () => {}, banned = () 
     return Object.entries(d.members).map(([mn, x]) => ({ member: Number(mn), name: x.name, role: x.role, on: online.has(Number(mn)), key: d.keys[mn] || "" }));
   }
   function view(mn) {
-    return { id: d.id, name: d.name, host: d.host, keepDays: d.keepDays, me: { member: mn, role: role(mn) },
+    return { id: d.id, name: d.name, host: d.host, keepDays: d.keepDays, files: { ...d.files }, me: { member: mn, role: role(mn) },
       channels: d.channels.map((c) => ({ ...c })), members: people(),
       asks: isMod(mn) ? Object.entries(d.asks).map(([m, a]) => ({ member: Number(m), name: a.name, at: a.at, note: a.note || "" })) : [],
       bans: isMod(mn) ? Object.entries(d.bans).map(([m, b]) => ({ member: Number(m), name: b.name || "", at: b.at })) : [] };
@@ -113,6 +133,39 @@ function createHub(data, { now = () => Date.now(), save = () => {}, banned = () 
     return take();
   }
 
+  // (v0.13) files: may this member have it, who has it, and what the host's client keeps
+  function fileFor(mn, id) {
+    if (!d.members[mn] || !fileIdOk(id)) return null;
+    const l = d.lines.find((x) => x.file && x.file.id === id && !x.del);
+    if (!l || !chan(l.ch)) return null;
+    return { from: l.from, file: l.file, online: online.has(l.from), ch: l.ch, seq: l.seq };
+  }
+  function lineChanged(l) { for (const o of online) if (d.members[o]) to(o, { t: "line", line: l }); }
+  function unkeep(l) {
+    if (!l.file || !l.file.keep) return;
+    const was = l.file.stored;
+    l.file.keep = false; delete l.file.stored;
+    fileEv({ t: "unkeep", id: l.file.id });
+    lineChanged(l); save();
+    return was;
+  }
+  // the host's client has the whole of a kept file now (or lost it)
+  function stored(id, yes) {
+    const l = d.lines.find((x) => x.file && x.file.id === id && !x.del);
+    if (!l || !l.file.keep || !!l.file.stored === !!yes) return take();
+    if (yes) l.file.stored = 1; else delete l.file.stored;
+    save(); lineChanged(l);
+    return take();
+  }
+  // kept copies past their days go, and the oldest go first when they come to more than the host allows in all
+  function sweep() {
+    const cut = now() - d.files.keepDays * 864e5;
+    for (const l of d.lines) if (l.file && l.file.keep && l.t < cut) unkeep(l);
+    let total = 0;
+    for (let i = d.lines.length - 1; i >= 0; i--) { const l = d.lines[i]; if (l.file && l.file.keep) { total += l.file.size; if (total > d.files.totalMB * MB) unkeep(l); } }
+    return take();
+  }
+
   function msg(mn, m) {
     if (!m || typeof m !== "object" || typeof m.t !== "string") return [];
     const me = d.members[mn];
@@ -135,7 +188,9 @@ function createHub(data, { now = () => Date.now(), save = () => {}, banned = () 
         const l = d.lines.find((x) => x.seq === m.seq);
         if (!l || l.del) break;
         if (l.from !== mn && !isMod(mn)) { to(mn, { t: "err", why: "only your own lines, or a moderator" }); break; }
-        l.del = mn; l.text = ""; save();
+        l.del = mn; l.text = "";
+        if (l.file) { fileEv({ t: "gone", id: l.file.id }); delete l.file; }
+        save();
         toAll({ t: "del", seq: l.seq });
         break;
       }
@@ -222,6 +277,39 @@ function createHub(data, { now = () => Date.now(), save = () => {}, banned = () 
         save(); viewChanged();
         break;
       }
+      case "file": {   // (v0.13) a picture, film or sound from the sharer's own computer: the line about it (the bytes go by servers.js)
+        const F = d.files, c = chan(str(m.ch, 24));
+        if (F.mode === "off") { to(mn, { t: "err", why: "this server doesn't take files (its host can turn them on)" }); break; }
+        if (!canPost(mn, c)) { to(mn, { t: "err", why: c ? "only moderators post in #" + c.name : "no such channel" }); break; }
+        const ts = (rate.get(mn) || []).filter((x) => now() - x < 10000);
+        if (ts.length >= 10 && !isMod(mn)) { to(mn, { t: "err", why: "slow down a little" }); break; }
+        const id = str(m.id, 24), mime = str(m.mime, 40), kind = FILE_MIME[mime], size = m.size;
+        if (!fileIdOk(id) || d.lines.some((x) => x.file && x.file.id === id)) { to(mn, { t: "err", why: "that file was shared already" }); break; }
+        if (!kind) { to(mn, { t: "err", why: "only pictures, films and sound can be shared here" }); break; }
+        if (!Number.isInteger(size) || size <= 0 || size > F.liveMB * MB) { to(mn, { t: "err", why: "files here can be up to " + F.liveMB + " MB" }); break; }
+        ts.push(now()); rate.set(mn, ts);
+        const thumb = typeof m.thumb === "string" && m.thumb.length <= 80000 && /^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(m.thumb) ? m.thumb : "";
+        const file = { id, name: fileName(m.name), size, mime, kind, thumb, keep: F.mode === "keep" && !!m.keep && size <= F.keepMB * MB };
+        const w = intIn(m.w, 20000), h = intIn(m.h, 20000), dur = Math.min(86400, Math.max(0, Number(m.dur) || 0));
+        if (w && h) { file.w = w; file.h = h; }
+        if (dur) file.dur = Math.round(dur * 10) / 10;
+        const line = { seq: ++d.seq, ch: c.id, from: mn, name: me.name, text: file.name, t: now(), file };
+        d.lines.push(line); trim(); save();
+        for (const o of online) if (d.members[o]) to(o, { t: "line", line });
+        fileEv({ t: "new", line });
+        break;
+      }
+      case "files": {   // (v0.13) the host's say on files: off, live only, or keep copies; and how big and how long
+        if (role(mn) !== "host") break;
+        let any = false;
+        for (const k of Object.keys(FILE_OPTS)) if (m[k] !== undefined && FILE_OPTS[k].includes(m[k]) && d.files[k] !== m[k]) { d.files[k] = m[k]; any = true; }
+        if (!any) break;
+        // copies the server can't keep any more go (the files stay shared live)
+        for (const l of d.lines) if (l.file && l.file.keep && (d.files.mode !== "keep" || l.file.size > d.files.keepMB * MB)) unkeep(l);
+        sweep();
+        save(); viewChanged();
+        break;
+      }
       case "watch": {   // (v0.11) a film watched together
         const c = chan(str(m.ch, 24)); if (!c) break;
         const ts = (wrate.get(mn) || []).filter((x) => now() - x < 10000);
@@ -232,7 +320,9 @@ function createHub(data, { now = () => Date.now(), save = () => {}, banned = () 
           if (!canPost(mn, c)) { to(mn, { t: "err", why: "only moderators post in #" + c.name }); break; }
           if (w && !canSteer(mn, w)) { to(mn, { t: "err", why: (w.byName || "someone") + " has a film on in #" + c.name + " (a moderator can stop it)" }); break; }
           const url = str(m.url, 600);
-          const kind = Media.syncKind(url);
+          // (v0.13) a film or sound shared here from somebody's own computer, by its id: everyone fetches it, then it's kept in step
+          const fm = /^bccfile:([a-z0-9]{8,24})$/.exec(url), ff = fm && fileFor(mn, fm[1]);
+          const kind = fm ? (ff && (ff.file.kind === "video" || ff.file.kind === "audio") ? "file" : "") : Media.syncKind(url);
           if (!kind) { to(mn, { t: "err", why: "that isn't a film that can be watched together" }); break; }
           const nw = { url, kind, by: mn, byName: me.name, playing: false, pos, at: now(), started: now() };
           watches.set(c.id, nw);
@@ -264,7 +354,8 @@ function createHub(data, { now = () => Date.now(), save = () => {}, banned = () 
     return take();
   }
 
-  return { come, gone, msg, view, data: () => d, online: () => [...online], isMember: (mn) => !!d.members[mn], isBanned: (mn) => !!d.bans[mn], watches: watchAll };
+  return { come, gone, msg, view, data: () => d, online: () => [...online], isMember: (mn) => !!d.members[mn], isBanned: (mn) => !!d.bans[mn], watches: watchAll,
+    fileFor, stored, sweep };
 }
 
-module.exports = { createHub, blank, chanId, LIMITS: { MAX_TEXT, MAX_CHANNELS, HISTORY_SEND } };
+module.exports = { createHub, blank, chanId, LIMITS: { MAX_TEXT, MAX_CHANNELS, HISTORY_SEND }, FILE_MIME, FILE_OPTS, fileIdOk };

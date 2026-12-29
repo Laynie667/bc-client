@@ -12,17 +12,50 @@
 //
 // Saved (userData/servers/): host-<account>.json (a hosted server, hub.js's data), joined-<account>.json (servers
 // joined: their last lines and where we got to), keys-<account>.json (that account's private-message key).
+//
+// (v0.13) FILES from members' own computers. The sharer's client says what it shares (shares-<account>.json: where
+// the file is, never sent anywhere); the line goes to the server like any other. A member who wants it asks the host
+// a piece at a time (128 KB, eight on the way at once); the host's client asks the sharer for that piece, and passes it
+// on to whoever asked (a sharer can only send pieces somebody asked for). A host keeping copies takes every piece that
+// comes by, and asks for the rest itself (store/<account>/<id>), so a kept file still opens with its sharer away. What
+// a member fetched waits in cache/<account>/ (two weeks). Every file is checked by its first bytes, both when it's
+// shared and when it's fetched: pictures, films and sound only.
 "use strict";
 const fs = require("node:fs");
 const path = require("node:path");
 const nodeCrypto = require("node:crypto");
-const { createHub, blank } = require("./hub.js");
+const { createHub, blank, FILE_MIME, fileIdOk } = require("./hub.js");
+const { pathToFileURL } = require("node:url");
 const subtle = nodeCrypto.webcrypto.subtle;
 
 const KEEP_LINES = 400, KEEP_DMS = 300, RETRY_MIN = 30000, RETRY_MAX = 300000;
 const str = (v, n) => (typeof v === "string" ? v : v == null ? "" : String(v)).slice(0, n);
 const mnOk = (v) => Number.isInteger(v) && v > 0 && v < 1e9;
 const safeId = (id) => String(id || "").replace(/[^a-z0-9_-]/gi, "_").slice(0, 60) || "_";
+const MB = 1048576, CH = 131072, WIN = 8, STALL = 20000, CACHE_DAYS = 14;
+const EXT = { "image/png": ".png", "image/jpeg": ".jpg", "image/gif": ".gif", "image/webp": ".webp", "video/mp4": ".mp4", "video/webm": ".webm",
+  "video/quicktime": ".mov", "audio/mpeg": ".mp3", "audio/ogg": ".ogg", "audio/wav": ".wav", "audio/mp4": ".m4a", "audio/webm": ".weba" };
+// (v0.13) what a file is, by its first bytes (never by its name)
+function sniff(b) {
+  if (!b || b.length < 12) return "";
+  const at = (i, txt) => b.subarray(i, i + txt.length).toString("latin1") === txt;
+  if (b[0] === 0x89 && at(1, "PNG")) return "image/png";
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return "image/jpeg";
+  if (at(0, "GIF8")) return "image/gif";
+  if (at(0, "RIFF") && at(8, "WEBP")) return "image/webp";
+  if (at(0, "RIFF") && at(8, "WAVE")) return "audio/wav";
+  if (at(4, "ftyp")) { const brand = b.subarray(8, 12).toString("latin1"); return brand === "qt  " ? "video/quicktime" : /^M4A/.test(brand) ? "audio/mp4" : "video/mp4"; }
+  if (b[0] === 0x1a && b[1] === 0x45 && b[2] === 0xdf && b[3] === 0xa3) return "video/webm";
+  if (at(0, "OggS")) return "audio/ogg";
+  if (at(0, "ID3") || (b[0] === 0xff && (b[1] & 0xe0) === 0xe0)) return "audio/mpeg";
+  return "";
+}
+function readAt(p, pos, len) {
+  let fd = null;
+  try { fd = fs.openSync(p, "r"); const b = Buffer.alloc(len); const n = fs.readSync(fd, b, 0, len, pos); return n === len ? b : null; }
+  catch (e) { return null; } finally { if (fd !== null) try { fs.closeSync(fd); } catch (e) { /* fine */ } }
+}
+const pieceLen = (size, i) => Math.min(CH, size - i * CH);
 
 function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow, now = () => Date.now() }) {
   const meSet = new Map();   // (the live test) accounts with a member number of their own, not from a signed-in game
@@ -57,8 +90,26 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
     }
     if (type === "data") {
       let m; try { m = JSON.parse(d.text); } catch (e) { return; }
-      if (side === "h") { const h = hosted.get(acct); if (!h) return; route(acct, m && m.t === "hello" ? h.hub.come(mn, (pend.get(d.key) || {}).name || h.names.get(mn) || "", m) : h.hub.msg(mn, m)); }
+      if (side === "h") {
+        const h = hosted.get(acct); if (!h) return;
+        if (m && m.t === "fget") { hostFget(acct, mn, m); return; }
+        if (m && m.t === "fgone") { hostFgone(acct, mn, str(m.id, 24)); return; }
+        route(acct, m && m.t === "hello" ? h.hub.come(mn, (pend.get(d.key) || {}).name || h.names.get(mn) || "", m) : h.hub.msg(mn, m));
+      }
       else { const l = links.get(acct + "|" + mn); if (l) heard(l, m); }
+      return;
+    }
+    // (v0.13) a piece of a file: from a sharer to this host, or from a host to this member
+    if (type === "fdata") {
+      const bin = d.bin instanceof Uint8Array ? Buffer.from(d.bin.buffer, d.bin.byteOffset, d.bin.byteLength) : null;
+      if (!bin || !d.head || typeof d.head !== "object") return;
+      if (side === "h") hostPart(acct, mn, d.head, bin);
+      else { const l = links.get(acct + "|" + mn); if (l) gotPart(l, d.head, bin); }
+      return;
+    }
+    if (type === "fno") {   // a piece that couldn't go (an old client on the other end, or its queue full)
+      const head = d.head || {}, id = str(head.id, 24);
+      if (side === "h" && head.t === "fpart" && d.why === "old") route(acct, [[mn, { t: "ferr", id, why: "update BC Client to 0.13 or newer to open files" }]]);
       return;
     }
     if (type === "closed" || type === "error") {
@@ -120,7 +171,7 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
   }
   function startHub(acct, data) {
     const h = { member: data.host, saveT: null, names: new Map(), black: new Set() };
-    h.hub = createHub(data, { now, save: () => { clearTimeout(h.saveT); h.saveT = setTimeout(() => { h.saveT = null; writeJson(file("host", acct), h.hub.data()); }, 1500); }, banned: (mn) => h.black.has(mn) });
+    h.hub = createHub(data, { now, fileEv: (e) => onFileEv(acct, e), save: () => { clearTimeout(h.saveT); h.saveT = setTimeout(() => { h.saveT = null; writeJson(file("host", acct), h.hub.data()); }, 1500); }, banned: (mn) => h.black.has(mn) });
     hosted.set(acct, h);
     // the host is a member of their own server, with no connection needed
     const l = linkFor(acct, data.host, { name: data.name, local: true });
@@ -201,7 +252,7 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
     changed(l);
   }
   function sendTo(l, m) {
-    if (l.local) { const h = hosted.get(l.acct); if (h) route(l.acct, h.hub.msg(h.member, m)); return true; }
+    if (l.local) { const h = hosted.get(l.acct); if (h) { if (m.t === "fget") hostFget(l.acct, h.member, m); else route(l.acct, h.hub.msg(h.member, m)); } return true; }
     if (l.status !== "in" && l.status !== "hello" && l.status !== "waiting") return false;
     netDo("send", { key: "m|" + l.acct + "|" + l.host, text: JSON.stringify(m) });
     return true;
@@ -234,6 +285,8 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
         return;
       }
       case "err": emit({ acct: l.acct, host: l.host, err: str(m.why, 200) }); return;
+      case "fget": serveShare(l, m); return;
+      case "ferr": { const F = fetches.get(l.acct + "|" + l.host + "|" + str(m.id, 24)); if (F) failF(F, str(m.why, 200) || "that file can't be had just now"); return; }
       default: return;
     }
     changed(l);
@@ -241,12 +294,12 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
   // a film's state as the server sent it, checked; got = when it came, so a panel can tell where a playing film is now
   function watchIn(w) {
     if (!w || typeof w !== "object") return null;
-    const url = str(w.url, 600); if (!/^https:\/\//.test(url)) return null;
-    return { url, kind: ["video", "yt", "vimeo", "embed"].includes(w.kind) ? w.kind : "embed", by: Number(w.by) || 0, byName: str(w.byName, 80), playing: !!w.playing, pos: Math.max(0, Number(w.pos) || 0), started: Number(w.started) || 0, got: now() };
+    const url = str(w.url, 600); if (!/^https:\/\//.test(url) && !/^bccfile:[a-z0-9]{8,24}$/.test(url)) return null;
+    return { url, kind: /^bccfile:/.test(url) ? "file" : ["video", "yt", "vimeo", "embed"].includes(w.kind) ? w.kind : "embed", by: Number(w.by) || 0, byName: str(w.byName, 80), playing: !!w.playing, pos: Math.max(0, Number(w.pos) || 0), started: Number(w.started) || 0, got: now() };
   }
   function merge(l, lines) {
     const by = new Map(l.lines.map((x) => [x.seq, x]));
-    for (const x of lines) if (x && Number.isInteger(x.seq)) by.set(x.seq, { seq: x.seq, ch: str(x.ch, 24), from: Number(x.from) || 0, name: str(x.name, 80), text: str(x.text, 2000), t: Number(x.t) || 0, del: x.del ? 1 : 0, reply: Number(x.reply) || 0, film: x.film ? 1 : 0 });
+    for (const x of lines) if (x && Number.isInteger(x.seq)) by.set(x.seq, { ...fileOf(x.file), seq: x.seq, ch: str(x.ch, 24), from: Number(x.from) || 0, name: str(x.name, 80), text: str(x.text, 2000), t: Number(x.t) || 0, del: x.del ? 1 : 0, reply: Number(x.reply) || 0, film: x.film ? 1 : 0 });
     l.lines = [...by.values()].sort((a, b) => a.seq - b.seq).slice(-KEEP_LINES * 2);
   }
   function changed(l) { saveLinks(l.acct); emit({ acct: l.acct, host: l.host }); }
@@ -301,6 +354,239 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
     if (!quiet) emit({ acct: l.acct, host: l.host, dm: { from: Number(m.from) || 0, name: str(m.name, 80) } });
   }
 
+  // ── (v0.13) files from members' own computers ──
+  const shareMap = new Map();   // account -> { id: { path, size, mime, name, host, t } }
+  const fetches = new Map();    // "acct|host|id" -> a file this account is fetching
+  const relays = new Map();     // host: "acct|id|piece|for" -> when asked (a sharer only sends what somebody asked for)
+  const stores = new Map();     // host: "acct|id" -> { got: Set, ask: Map } (a kept copy filling up)
+  const sharesOf = (acct) => { let x = shareMap.get(acct); if (!x) { const j = readJson(file("shares", acct)); x = j && typeof j === "object" && !Array.isArray(j) ? j : {}; shareMap.set(acct, x); } return x; };
+  const saveShares = (acct) => writeJson(file("shares", acct), sharesOf(acct));
+  const storePath = (acct, id) => path.join(root, "store", safeId(acct), safeId(id));
+  const cachePath = (l, id, mime) => path.join(root, "cache", safeId(l.acct), safeId((l.view && l.view.id) || l.host) + "-" + safeId(id) + (EXT[mime] || ""));
+  function fileOf(f) {
+    if (!f || typeof f !== "object" || !fileIdOk(f.id) || !FILE_MIME[f.mime]) return {};
+    const o = { id: f.id, name: str(f.name, 120), size: Number(f.size) || 0, mime: f.mime, kind: FILE_MIME[f.mime], keep: !!f.keep };
+    if (typeof f.thumb === "string" && /^data:image\/(jpeg|png|webp);base64,/.test(f.thumb)) o.thumb = str(f.thumb, 80000);
+    if (f.stored) o.stored = 1;
+    for (const k of ["w", "h", "dur"]) if (Number(f[k]) > 0) o[k] = Number(f[k]);
+    return { file: o };
+  }
+  // sharing: the file stays where it is; this client remembers it, and says what it is
+  function share(acct, hostMn, src) {
+    const l = links.get(acct + "|" + Number(hostMn));
+    if (!l || l.status !== "in" || !l.view) return { ok: false, why: "not connected to that server" };
+    const F = l.view.files || {};
+    if (!F.mode || F.mode === "off") return { ok: false, why: "this server doesn't take files (its host can turn them on)" };
+    let p = "", name = "";
+    if (src && typeof src.path === "string" && src.path) { p = path.resolve(src.path); name = path.basename(p); }
+    else if (src && src.data && src.data.length) {
+      // (pasted: kept here, so it can be sent while you're online)
+      const buf = Buffer.from(src.data.buffer ? Buffer.from(src.data.buffer, src.data.byteOffset, src.data.byteLength) : src.data);
+      const mime = sniff(buf.subarray(0, 64));
+      if (!mime) return { ok: false, why: "only pictures, films and sound can be shared" };
+      if (buf.length > (F.liveMB || 0) * MB) return { ok: false, why: "files on this server can be up to " + F.liveMB + " MB" };
+      p = path.join(root, "pasted", safeId(acct), nodeCrypto.randomBytes(6).toString("hex") + (EXT[mime] || ""));
+      try { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, buf); } catch (e) { return { ok: false, why: "couldn't keep the pasted picture" }; }
+      name = str(src.name, 120) || "pasted" + (EXT[mime] || "");
+    } else return { ok: false, why: "nothing to share" };
+    let st; try { st = fs.statSync(p); } catch (e) { return { ok: false, why: "that file can't be read" }; }
+    if (!st.isFile() || !st.size) return { ok: false, why: "that isn't a file" };
+    if (st.size > (F.liveMB || 0) * MB) return { ok: false, why: "files on this server can be up to " + F.liveMB + " MB" };
+    const mime = sniff(readAt(p, 0, Math.min(64, st.size)));
+    if (!mime) return { ok: false, why: "only pictures, films and sound can be shared" };
+    const id = nodeCrypto.randomBytes(6).toString("hex");
+    sharesOf(acct)[id] = { path: p, size: st.size, mime, name: str(name, 120), host: l.host, t: now() };
+    saveShares(acct);
+    return { ok: true, id, name: str(name, 120), size: st.size, mime, kind: FILE_MIME[mime], url: pathToFileURL(p).href, keepOk: F.mode === "keep" && st.size <= F.keepMB * MB };
+  }
+  // this account shared it: a host wants pieces of it
+  function serveShare(l, m) {
+    const id = str(m.id, 24), sh = sharesOf(l.acct)[id];
+    const forWho = m.for === "store" ? "store" : Number(m.for);
+    if (!sh || sh.host !== l.host || (forWho !== "store" && !mnOk(forWho))) return;
+    let st = null; try { st = fs.statSync(sh.path); } catch (e) { /* gone */ }
+    if (!st || st.size !== sh.size) { sendTo(l, { t: "fgone", id }); return; }
+    const n = Math.ceil(sh.size / CH), i0 = Number(m.i), cnt = Math.min(WIN, Math.max(1, Number(m.n) || 1));
+    if (!Number.isInteger(i0) || i0 < 0 || i0 >= n) return;
+    for (let i = i0; i < Math.min(n, i0 + cnt); i++) {
+      const b = readAt(sh.path, i * CH, pieceLen(sh.size, i));
+      if (!b) { sendTo(l, { t: "fgone", id }); return; }
+      netDo("fsend", { key: "m|" + l.acct + "|" + l.host, head: { t: "fpart", id, i, for: forWho }, bin: b });
+    }
+  }
+  // the host: a piece to whoever asked (the host's own panel straight in, members over their connection)
+  function deliver(acct, to, head, bin) {
+    const h = hosted.get(acct); if (!h) return;
+    if (to === h.member) { const l = links.get(acct + "|" + h.member); if (l) gotPart(l, head, bin); return; }
+    netDo("fsend", { key: "h|" + acct + "|" + to, head, bin });
+  }
+  function hostFget(acct, viewer, m) {
+    const h = hosted.get(acct); if (!h) return;
+    const id = str(m.id, 24), f = h.hub.fileFor(viewer, id);
+    const no = (why) => route(acct, [[viewer, { t: "ferr", id, why }]]);
+    if (!f) return no("that file isn't here any more");
+    const size = f.file.size, n = Math.ceil(size / CH), i0 = Number(m.i), cnt = Math.min(WIN, Math.max(1, Number(m.n) || 1));
+    if (!Number.isInteger(i0) || i0 < 0 || i0 >= n) return;
+    const st = stores.get(acct + "|" + id), sp = storePath(acct, id), ask = [];
+    for (let i = i0; i < Math.min(n, i0 + cnt); i++) {
+      // the server's own copy, or the host's own file
+      if (f.file.stored || (st && st.got.has(i))) { const b = readAt(sp, i * CH, pieceLen(size, i)); if (b) { deliver(acct, viewer, { t: "fpart", id, i }, b); continue; } }
+      if (f.from === h.member) {
+        const sh = sharesOf(acct)[id], b = sh && readAt(sh.path, i * CH, pieceLen(size, i));
+        if (b) deliver(acct, viewer, { t: "fpart", id, i }, b); else return no("the host can't find that file any more");
+        continue;
+      }
+      ask.push(i);
+    }
+    if (!ask.length) return;
+    if (!f.online) { const who = (h.hub.data().members[f.from] || {}).name || "Its sharer"; return no(who + " isn't online" + (f.file.keep ? ", and the server's copy isn't finished" : ", and the server doesn't keep a copy")); }
+    let mine = 0; for (const k of relays.keys()) if (k.startsWith(acct + "|") && k.endsWith("|" + viewer)) mine++;
+    if (mine > WIN * 4) return;
+    for (const i of ask) relays.set(acct + "|" + id + "|" + i + "|" + viewer, now());
+    netDo("send", { key: "h|" + acct + "|" + f.from, text: JSON.stringify({ t: "fget", id, i: ask[0], n: ask[ask.length - 1] - ask[0] + 1, for: viewer }) });
+  }
+  // the host: a piece from its sharer, for whoever asked (and the server's copy, if it keeps one)
+  function hostPart(acct, sharer, head, bin) {
+    const h = hosted.get(acct); if (!h || head.t !== "fpart") return;
+    const id = str(head.id, 24), i = Number(head.i), f = h.hub.fileFor(sharer, id);
+    if (!f || f.from !== sharer || !Number.isInteger(i) || i < 0 || i * CH >= f.file.size || bin.length !== pieceLen(f.file.size, i)) return;
+    const forWho = head.for === "store" ? "store" : Number(head.for);
+    const k = acct + "|" + id + "|" + i + "|" + forWho;
+    if (!relays.has(k)) return;
+    relays.delete(k);
+    if (f.file.keep && !f.file.stored) storePart(acct, id, f.file, i, bin);
+    if (forWho !== "store") deliver(acct, forWho, { t: "fpart", id, i }, bin);
+  }
+  // the host: its sharer doesn't have it any more
+  function hostFgone(acct, sharer, id) {
+    const h = hosted.get(acct); if (!h) return;
+    for (const k of [...relays.keys()]) {
+      const [a, fid, , who] = k.split("|");
+      if (a !== acct || fid !== id) continue;
+      relays.delete(k);
+      if (who !== "store") route(acct, [[Number(who), { t: "ferr", id, why: "its sharer doesn't have it any more" }]]);
+    }
+  }
+  // a kept copy, filled piece by piece
+  function storePart(acct, id, file, i, bin) {
+    const k = acct + "|" + id; let st = stores.get(k);
+    if (!st) { st = { got: new Set(), ask: new Map() }; stores.set(k, st); }
+    if (st.got.has(i)) return;
+    const p = storePath(acct, id);
+    try {
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      const fd = fs.openSync(p, fs.existsSync(p) ? "r+" : "w");
+      try { fs.writeSync(fd, bin, 0, bin.length, i * CH); } finally { fs.closeSync(fd); }
+    } catch (e) { log("servers", "couldn't keep a piece of a shared file: " + ((e && e.message) || e)); return; }
+    st.got.add(i); st.ask.delete(i);
+    if (st.got.size === Math.ceil(file.size / CH)) { stores.delete(k); const h = hosted.get(acct); if (h) route(acct, h.hub.stored(id, true)); }
+    else fillStore(acct, id);
+  }
+  function fillStore(acct, id) {
+    const h = hosted.get(acct); if (!h) return;
+    const f = h.hub.fileFor(h.member, id);
+    if (!f || !f.file.keep || f.file.stored) return;
+    if (f.from === h.member) {   // (the host's own: copied straight in)
+      const sh = sharesOf(acct)[id], p = storePath(acct, id);
+      try { fs.mkdirSync(path.dirname(p), { recursive: true }); fs.copyFileSync(sh.path, p); route(acct, h.hub.stored(id, true)); } catch (e) { /* stays live */ }
+      return;
+    }
+    if (!f.online) return;
+    const k = acct + "|" + id; let st = stores.get(k);
+    if (!st) { st = { got: new Set(), ask: new Map() }; stores.set(k, st); }
+    const n = Math.ceil(f.file.size / CH), t = now();
+    for (const [i, at] of st.ask) if (t - at > STALL) st.ask.delete(i);
+    for (let i = 0; i < n && st.ask.size < WIN; i++) {
+      if (st.got.has(i) || st.ask.has(i)) continue;
+      st.ask.set(i, t); relays.set(acct + "|" + id + "|" + i + "|store", t);
+      netDo("send", { key: "h|" + acct + "|" + f.from, text: JSON.stringify({ t: "fget", id, i, n: 1, for: "store" }) });
+    }
+  }
+  // what the hub says of files: a new one to keep, or one that goes
+  function onFileEv(acct, e) {
+    if (!e || typeof e !== "object") return;
+    if (e.t === "new" && e.line && e.line.file && e.line.file.keep) { setTimeout(() => fillStore(acct, e.line.file.id), 0); return; }
+    if (e.t === "gone" || e.t === "unkeep") {
+      stores.delete(acct + "|" + e.id);
+      for (const k of [...relays.keys()]) if (k.startsWith(acct + "|" + e.id + "|") && k.endsWith("|store")) relays.delete(k);
+      try { fs.rmSync(storePath(acct, e.id), { force: true }); } catch (err) { /* fine */ }
+    }
+  }
+  // fetching: a member's own, a finished one from before, or piece by piece from the host
+  function fetchFile(acct, hostMn, id) {
+    const l = links.get(acct + "|" + Number(hostMn)); if (!l) return { ok: false, why: "no such server" };
+    id = str(id, 24);
+    const line = l.lines.find((x) => x.file && x.file.id === id && !x.del);
+    if (!line) return { ok: false, why: "that file isn't here any more" };
+    const f = line.file, sh = sharesOf(acct)[id];
+    if (sh && sh.size === f.size && fs.existsSync(sh.path)) return { ok: true, ready: true, url: pathToFileURL(sh.path).href };
+    const fin = cachePath(l, id, f.mime);
+    try { if (fs.statSync(fin).size === f.size) return { ok: true, ready: true, url: pathToFileURL(fin).href }; } catch (e) { /* not yet */ }
+    const k = acct + "|" + l.host + "|" + id;
+    if (fetches.has(k)) { const F = fetches.get(k); return { ok: true, got: Math.min(f.size, F.got.size * CH), size: f.size }; }
+    if (l.status !== "in") return { ok: false, why: "not connected to that server" };
+    const F = { k, l, id, size: f.size, kind: f.kind, n: Math.ceil(f.size / CH), got: new Set(), ask: new Map(), next: 0, tries: 0, fin, part: fin + ".part", told: 0, fd: null };
+    try { fs.mkdirSync(path.dirname(fin), { recursive: true }); F.fd = fs.openSync(F.part, "w"); } catch (e) { return { ok: false, why: "couldn't make room for it here" }; }
+    fetches.set(k, F);
+    pump(F);
+    return { ok: true, got: 0, size: f.size };
+  }
+  function pump(F) {
+    while (F.ask.size < WIN && F.next < F.n) {
+      const i = F.next++;
+      if (F.got.has(i)) continue;
+      F.ask.set(i, now());
+      sendTo(F.l, { t: "fget", id: F.id, i, n: 1 });
+    }
+  }
+  function gotPart(l, head, bin) {
+    if (!head || head.t !== "fpart") return;
+    const F = fetches.get(l.acct + "|" + l.host + "|" + str(head.id, 24)); if (!F) return;
+    const i = Number(head.i);
+    if (!F.ask.has(i) || bin.length !== pieceLen(F.size, i)) return;
+    try { fs.writeSync(F.fd, bin, 0, bin.length, i * CH); } catch (e) { return failF(F, "couldn't write it here"); }
+    F.ask.delete(i); F.got.add(i); F.tries = 0;
+    if (F.got.size === F.n) return finishF(F);
+    if (now() - F.told > 300) { F.told = now(); emit({ acct: l.acct, host: l.host, file: { id: F.id, got: Math.min(F.size, F.got.size * CH), size: F.size } }); }
+    pump(F);
+  }
+  function endF(F) { fetches.delete(F.k); if (F.fd !== null) { try { fs.closeSync(F.fd); } catch (e) { /* fine */ } F.fd = null; } }
+  function failF(F, why) {
+    endF(F);
+    try { fs.rmSync(F.part, { force: true }); } catch (e) { /* fine */ }
+    emit({ acct: F.l.acct, host: F.l.host, file: { id: F.id, failed: str(why, 200) } });
+  }
+  function finishF(F) {
+    endF(F);
+    const mime = sniff(readAt(F.part, 0, Math.min(64, F.size)));
+    if (!mime || FILE_MIME[mime] !== F.kind) { try { fs.rmSync(F.part, { force: true }); } catch (e) { /* fine */ } return emit({ acct: F.l.acct, host: F.l.host, file: { id: F.id, failed: "that wasn't the picture, film or sound it said it was" } }); }
+    try { fs.renameSync(F.part, F.fin); } catch (e) { return failF(F, "couldn't keep it here"); }
+    emit({ acct: F.l.acct, host: F.l.host, file: { id: F.id, ready: true, url: pathToFileURL(F.fin).href } });
+  }
+  // pieces that never came are asked for again; a file that stops coming is given up on
+  function fileTick() {
+    const t = now();
+    for (const F of [...fetches.values()]) {
+      let late = false;
+      for (const [i, at] of F.ask) if (t - at > STALL) { late = true; F.ask.set(i, t); sendTo(F.l, { t: "fget", id: F.id, i, n: 1 }); }
+      if (late && ++F.tries > 4) failF(F, "it stopped coming (is its sharer still online?)");
+    }
+    for (const [k, at] of relays) if (t - at > STALL * 3) relays.delete(k);
+    for (const [acct, h] of hosted) {
+      route(acct, h.hub.sweep());
+      for (const l of h.hub.data().lines) if (l.file && l.file.keep && !l.file.stored) fillStore(acct, l.file.id);
+    }
+  }
+  // fetched files from more than two weeks back go
+  function cleanCache() {
+    const dir = path.join(root, "cache"), cut = now() - CACHE_DAYS * 864e5;
+    let accts = []; try { accts = fs.readdirSync(dir); } catch (e) { return; }
+    for (const a of accts) {
+      let names = []; try { names = fs.readdirSync(path.join(dir, a)); } catch (e) { continue; }
+      for (const n of names) { const p = path.join(dir, a, n); try { if (fs.statSync(p).mtimeMs < cut || /\.part$/.test(n)) fs.rmSync(p, { force: true }); } catch (e) { /* fine */ } }
+    }
+  }
+
   // ── for the chat panel ──
   function list(acct) {
     return [...links.values()].filter((l) => !acct || l.acct === acct).map((l) => ({ acct: l.acct, host: l.host, name: l.name || ("#" + l.host), status: l.status, why: l.why, local: !!l.local, me: l.view && l.view.me ? l.view.me : null, unread: 0 }));
@@ -321,6 +607,12 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
       return { ok: true };
     }
     if (m.t === "more") { const first = l.lines[0]; return { ok: sendTo(l, { t: "more", before: first ? first.seq : 0, ch: str(m.ch, 24) }) }; }
+    if (m.t === "fget" || m.t === "fgone") return { ok: false, why: "nothing to do" };
+    if (m.t === "file") {   // (v0.13) the line about a shared file: its name, size and kind are the ones checked when it was shared
+      const sh = sharesOf(acct)[str(m.id, 24)];
+      if (!sh || sh.host !== l.host) return { ok: false, why: "share it again" };
+      m = { t: "file", ch: str(m.ch, 24), id: str(m.id, 24), name: sh.name, size: sh.size, mime: sh.mime, thumb: str(m.thumb, 80000), keep: !!m.keep, w: m.w, h: m.h, dur: m.dur };
+    }
     return sendTo(l, m) ? { ok: true } : { ok: false, why: l.status === "waiting" ? "you're still waiting to be let in" : "not connected to that server" };
   }
 
@@ -333,9 +625,11 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
     for (const l of links.values()) if (!l.local && l.status === "off" && l.nextAt && t >= l.nextAt && games.get(l.acct)) dial(l);
   }
   const ticker = setInterval(tick, 10000);
+  const fileTicker = setInterval(fileTick, 5000);
 
   // start: what was hosted and joined, for every account that has files here
   function boot(accts) {
+    cleanCache();
     for (const a of accts) {
       loadLinks(a);
       // (the lock for private messages, made the first time: sent to every server this account is in once it's ready)
@@ -369,7 +663,8 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
   return {
     boot, flush, host, stopHosting, join, act, sendDm, list, get, fromGame, fromNet, blacklist, signedIn,
     hosting: (acct) => { const h = hosted.get(acct); return h ? { member: h.member, name: h.hub.data().name, online: h.hub.online().length } : null; },
-    stop: () => clearInterval(ticker),
+    stop: () => { clearInterval(ticker); clearInterval(fileTicker); },
+    share, fetchFile, sniff,
     // (the live test) handshakes straight between two of this client's accounts, without the game
     __loop(fn) { sendSignal = fn; },
     __me(acct, member, name) { meSet.set(acct, { member, name }); return keyFor(acct); },

@@ -8,7 +8,7 @@ const ASKS = ["state", "acct-add", "acct-update", "acct-password", "acct-remove"
   "report", "save-text", "copy", "open-external", "open-data", "restart", "studio-open", "studio-start", "studio-stop", "studio-restart", "studio-folder", "studio-folder-clear",
   "stage", "tab", "cover", "show-home", "tab-menu", "pop-out", "pop-in", "tab-close", "open-menu", "quick", "quick-config", "quick-kinds",
   "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-pop", "chat-dock", "chat-folder", "chat-showing",
-  "srv-list", "srv-get", "srv-host", "srv-stop", "srv-join", "srv-do", "srv-dm", "media-find"];
+  "srv-list", "srv-get", "srv-host", "srv-stop", "srv-join", "srv-do", "srv-dm", "media-find", "srv-share", "srv-fetch"];
 
 contextBridge.exposeInMainWorld("bcc", {
   ask(name, ...args) { if (!ASKS.includes(name)) return Promise.reject(new Error("no such ask: " + name)); return ipcRenderer.invoke("L:" + name, ...args); },
@@ -21,4 +21,6 @@ contextBridge.exposeInMainWorld("bcc", {
   onSrv(fn) { ipcRenderer.on("L:srv", (_e, d) => fn(d)); },
   // (v0.4) a file dropped on the window: where it is on this computer (a page can't see that by itself any more)
   pathOf(file) { try { return webUtils.getPathForFile(file) || ""; } catch (e) { return ""; } },
+  // (v0.13) a file dropped or picked, to share in a chat server: a one-time ticket for it (never its path, and only for a real file)
+  fileTicket(file) { let p = ""; try { p = webUtils.getPathForFile(file) || ""; } catch (e) { p = ""; } return p ? ipcRenderer.invoke("L:srv-ticket", p) : Promise.resolve(null); },
 });

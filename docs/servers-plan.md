@@ -51,7 +51,15 @@ join with the host's OK, talk in channels and private messages, share pictures a
    0.12.1, from a live test: a steerer's own play and jumps are no longer swallowed (the film's own player matched its
    moves by count, and quick seeks fold into one), the film box folds to a strip (and by itself when a film ends), and
    a busy room no longer swaps out an open list or half-typed text in the panel.
-3. **Own files:** sharing from your computer, the host's keep-or-not setting, each sharer's own.
+3. **Own files:** sharing from your computer, the host's keep-or-not setting, each sharer's own. (Done in 0.13.0.)
+   The file stays where it is; this client remembers what it shared (servers/shares-<account>.json) and only reads
+   it when asked. Its line carries the name, size and kind this client checked (by the file's first bytes, not its
+   name) and a little JPEG picture made by the panel. Pieces of 128 KB go over a second data channel ("bccf",
+   binary, beside the text one), pulled by whoever opens it, 8 at a time: member to host, host to the sharer, the
+   sharer's pieces back the same way (the host only passes on pieces somebody asked for). With "keep copies" on and
+   the sharer's yes, the host's client fills its own copy (servers/store/) and serves from it; copies go after the
+   host's days, oldest first past the host's room. Each opener keeps a cache (servers/cache/, cleared after 14 days)
+   and checks a finished file's first bytes again. An older client on the other end gets "update to 0.13" instead.
 4. **The second way in** (port or tunnel), and phones: the server list on the phone, an outbox that sends when the
    server's back, Android staying connected in the background, iPhone only while on screen.
 

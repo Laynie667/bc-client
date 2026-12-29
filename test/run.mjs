@@ -497,6 +497,69 @@ fs.rmSync(tmp, { recursive: true, force: true });
   ok(!hub.isMember(A) && kinds(o, A)[0] === "no", "a member leaves");
 }
 
+// ── (v0.13) files shared from members' own computers: what the hub decides ──
+{
+  const { createHub, blank } = require("../src/main/hub.js");
+  let t = 1_800_000_000_000; const ev = [];
+  const H = 100, A = 200, B = 300, MB = 1048576;
+  const hub = createHub(blank({ id: "s3", name: "Files", host: H, hostName: "Laynie", now: t }), { now: () => t, fileEv: (e) => ev.push(e) });
+  hub.come(H, "Laynie", {}); hub.come(A, "Pip", {}); hub.msg(H, { t: "let", member: A, yes: true }); hub.come(B, "Bess", {}); hub.msg(H, { t: "let", member: B, yes: true });
+  const pic = { t: "file", ch: "general", id: "abcd1234ef", name: "../moo.png", size: 2 * MB, mime: "image/png", thumb: "data:image/jpeg;base64,AAAA", keep: true, w: 800, h: 600 };
+  const err = (o, mn) => ((o.find(([m, x]) => m === mn && x.t === "err") || [])[1] || {}).why || "";
+  const lineTo = (o, mn) => ((o.find(([m, x]) => m === mn && x.t === "line") || [])[1] || {}).line;
+  let o = hub.msg(A, pic);
+  ok(/doesn't take files/.test(err(o, A)) && !hub.data().lines.length, "files: off until the host turns them on");
+  hub.msg(A, { t: "files", mode: "keep" });
+  ok(hub.data().files.mode === "off", "...and only the host can");
+  o = hub.msg(H, { t: "files", mode: "live" });
+  ok(hub.view(A).files.mode === "live" && o.some(([m, x]) => m === A && x.t === "view"), "the host turns on live sharing, and everyone's told");
+  o = hub.msg(A, pic);
+  let fl = lineTo(o, B);
+  ok(fl && fl.file && fl.file.id === "abcd1234ef" && fl.file.kind === "image" && fl.file.name === "_moo.png" && fl.file.w === 800 && fl.file.thumb === pic.thumb, "a picture shared: the line says what it is, its name made safe, its little picture along (" + (fl && fl.file && fl.file.name) + ")");
+  ok(fl.file.keep === false && ev.some((e) => e.t === "new" && e.line.file.id === "abcd1234ef"), "...live only (the server isn't keeping copies), and servers.js hears of it");
+  ok(/shared already/.test(err(hub.msg(A, pic), A)), "the same file id twice: no");
+  t += 11000;
+  ok(/only pictures, films and sound/.test(err(hub.msg(A, { ...pic, id: "zzzz5678aa", mime: "application/x-msdownload" }), A)), "a program isn't a picture: no");
+  ok(/up to 250 MB/.test(err(hub.msg(A, { ...pic, id: "zzzz5678ab", size: 300 * MB }), A)), "past the host's size: no");
+  o = hub.msg(A, { ...pic, id: "zzzz5678ac", thumb: "javascript:alert(1)" });
+  ok(lineTo(o, A) && lineTo(o, A).file.thumb === "", "a little picture that isn't one is dropped");
+  ok(hub.fileFor(B, "abcd1234ef") && hub.fileFor(B, "abcd1234ef").from === A && hub.fileFor(B, "abcd1234ef").online, "a member may have it: it's Pip's, and Pip's online");
+  ok(hub.fileFor(999, "abcd1234ef") === null && hub.fileFor(B, "nope") === null, "...somebody not on the server may not, nor a file that isn't here");
+  // keepin' copies
+  t += 11000;
+  hub.msg(H, { t: "files", mode: "keep", keepMB: 5 });
+  o = hub.msg(A, { ...pic, id: "keep0001aa" });
+  const kl = lineTo(o, A);
+  ok(kl.file.keep === true && !kl.file.stored, "the server keeps copies now: a small picture the sharer agreed to is kept");
+  o = hub.msg(A, { ...pic, id: "keep0002aa", size: 10 * MB });
+  ok(lineTo(o, A).file.keep === false, "...one past the host's keep size isn't (it's still shared live)");
+  o = hub.msg(B, { ...pic, id: "keep0003aa", keep: false });
+  ok(lineTo(o, B).file.keep === false, "...nor one its sharer wanted live only");
+  o = hub.stored("keep0001aa", true);
+  ok(lineTo(o, B) && lineTo(o, B).file.stored === 1, "the host's client has the whole of it: everyone's told it opens without Pip");
+  t += 8 * 864e5;
+  ev.length = 0; o = hub.sweep();
+  ok(!hub.fileFor(B, "keep0001aa").file.keep && ev.some((e) => e.t === "unkeep" && e.id === "keep0001aa"), "after the host's seven days the copy goes (the line stays, live again)");
+  // deletin'
+  const seq = hub.fileFor(A, "abcd1234ef").seq; ev.length = 0;
+  hub.msg(B, { t: "del", seq });
+  ok(hub.fileFor(A, "abcd1234ef"), "somebody else can't take Pip's file away");
+  hub.msg(A, { t: "del", seq });
+  ok(!hub.fileFor(B, "abcd1234ef") && ev.some((e) => e.t === "gone" && e.id === "abcd1234ef") && !hub.data().lines.find((l) => l.seq === seq).file, "Pip can: it's gone for everyone");
+  // watched together
+  o = hub.msg(A, { ...pic, id: "film0001aa", name: "barn.mp4", mime: "video/mp4", size: 50 * MB, dur: 93.25 });
+  ok(lineTo(o, A).file.kind === "video" && lineTo(o, A).file.dur === 93.3, "a film shared, with how long it runs");
+  o = hub.msg(B, { t: "watch", ch: "general", op: "start", url: "bccfile:film0001aa" });
+  ok(hub.watches().general && hub.watches().general.kind === "file" && hub.watches().general.url === "bccfile:film0001aa", "a shared film can be watched together");
+  hub.msg(B, { t: "watch", ch: "general", op: "stop" });
+  o = hub.msg(B, { t: "watch", ch: "general", op: "start", url: "bccfile:keep0003aa" });
+  ok(/isn't a film/.test(err(o, B)) && !hub.watches().general, "...a picture can't be");
+  hub.msg(H, { t: "files", mode: "off" });
+  ok(/doesn't take files/.test(err(hub.msg(A, { ...pic, id: "late0001aa" }), A)) && hub.fileFor(B, "film0001aa"), "turned off again: nothing new, and what's shared stays (live)");
+  const fresh = createHub({ ...blank({ id: "old", name: "Old", host: H, hostName: "L", now: t }), files: undefined }, { now: () => t });
+  ok(fresh.data().files.mode === "off" && fresh.view(H).files.liveMB === 250, "a server from before files came in: off");
+}
+
 // ── (v0.11) pictures and films from links, and watching together ──
 {
   const M = require("../src/launcher/media.js");
@@ -628,6 +691,82 @@ fs.rmSync(tmp, { recursive: true, force: true });
   const declAt = mainSrc.indexOf("let chatWin"), bootAt = mainSrc.indexOf("servers.boot(");
   ok(declAt > 0 && bootAt > declAt && mainSrc.split("let chatWin").length === 2, "the chat window is declared once, before the servers boot", { declAt, bootAt });
   ok(/\}\)\.catch\(startFailed\);/.test(mainSrc) && /function startFailed\(e\)[\s\S]{0,400}showErrorBox[\s\S]{0,400}app\.exit\(1\)/.test(mainSrc), "a start that fails says why and quits (not a client running with no window)");
+}
+
+// ── (v0.13) files from members' own computers, end to end: a host and a member, wired through a stand-in for the
+// connections window (what it would pass between them, passed straight across) ──
+{
+  const { createServers } = require("../src/main/servers.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-files-"));
+  const S = {}, emits = [];
+  const other = { "m|m1|100": ["A", "h|h1|200"], "h|h1|200": ["B", "m|m1|100"] };
+  const q = []; let busy = false;
+  const later = (f) => { q.push(f); if (!busy) { busy = true; setImmediate(function run() { const g = q.shift(); if (g) { try { g(); } catch (e) { console.log("  (stand-in net) " + e.message); } } if (q.length) setImmediate(run); else busy = false; }); } };
+  const net = (me) => () => { later(() => S[me].fromNet("ready", {})); return { isDestroyed: () => false, destroy() {}, webContents: { isLoading: () => false, send(_ch, type, d) {
+    const o = other[d.key];
+    if (type === "dial") return later(() => S[me].fromNet("open", { key: d.key }));
+    if (!o) return;
+    if (type === "send") later(() => S[o[0]].fromNet("data", { key: o[1], text: d.text }));
+    if (type === "fsend") { const bin = new Uint8Array(d.bin); later(() => S[o[0]].fromNet("fdata", { key: o[1], head: JSON.parse(JSON.stringify(d.head)), bin })); }
+    if (type === "close") later(() => S[o[0]].fromNet("closed", { key: o[1] }));
+  } } }; };
+  const games = { all: () => [], get: () => null };
+  S.A = createServers({ dir: path.join(dir, "a"), games, me: () => ({ member: 100, name: "Hosty" }), emit: (e) => emits.push(e), netWindow: net("A") });
+  S.B = createServers({ dir: path.join(dir, "b"), games, me: () => ({ member: 200, name: "Pip" }), emit: (e) => emits.push(e), netWindow: net("B") });
+  const settle = () => new Promise((r) => { const t = () => (q.length || busy ? setTimeout(t, 5) : r()); setTimeout(t, 5); });
+  const fileEmit = (acct, id, k) => emits.find((e) => e.acct === acct && e.file && e.file.id === id && e.file[k]);
+  // a picture of about 300 KB (three pieces), a film, and a "picture" that's really text
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), require("node:crypto").randomBytes(300000)]);
+  const mp4 = Buffer.concat([Buffer.from([0, 0, 0, 0x18]), Buffer.from("ftypisom"), require("node:crypto").randomBytes(200000)]);
+  const fake = Buffer.from("MZ this is a program, honest, not a picture at all......");
+  const fp = (n, b) => { const p = path.join(dir, n); fs.writeFileSync(p, b); return p; };
+  const pPng = fp("moo.png", png), pMp4 = fp("barn.mp4", mp4), pFake = fp("cow.png", fake), pHost = fp("host.png", png.subarray(0, 50000));
+
+  ok(S.A.host("h1", "The Barn").ok, "files: a host");
+  S.B.join("m1", 100, "hi"); await settle();
+  S.A.act("h1", 100, { t: "let", member: 200, yes: true }); await settle();
+  ok(S.B.get("m1", 100).status === "in", "...and a member, let in over the stand-in connection");
+  ok(!S.B.share("m1", 100, { path: pPng }).ok, "files are off to start: nothing can be shared");
+  S.A.act("h1", 100, { t: "files", mode: "live" }); await settle();
+  ok(/only pictures, films and sound/.test(S.B.share("m1", 100, { path: pFake }).why || ""), "a file named .png that isn't a picture is told no (by its first bytes)");
+  const sh = S.B.share("m1", 100, { path: pPng });
+  ok(sh.ok && sh.kind === "image" && sh.size === png.length && /^file:/.test(sh.url), "a picture shared: what it is, by its bytes, and where it is for the panel's little picture", sh);
+  S.B.act("m1", 100, { t: "file", ch: "general", id: sh.id, thumb: "", keep: true, size: 1, mime: "video/mp4", name: "lies.mp4" }); await settle();
+  const hl = S.A.get("h1", 100).lines.find((l) => l.file && l.file.id === sh.id);
+  ok(hl && hl.file.size === png.length && hl.file.mime === "image/png" && hl.file.name === "moo.png", "the line about it says what this client checked (not what the panel said)", hl && hl.file);
+  // the host's own panel fetches it: from Pip, through the host's client
+  const r1 = S.A.fetchFile("h1", 100, sh.id); await settle();
+  const ready1 = fileEmit("h1", sh.id, "ready");
+  ok(r1.ok && ready1 && fs.readFileSync(require("node:url").fileURLToPath(ready1.file.url)).equals(png), "the host fetches it from Pip, a piece at a time, and has every byte", r1);
+  const again = S.A.fetchFile("h1", 100, sh.id);
+  ok(again.ready, "...fetched once, it's there the next time");
+  ok(S.B.fetchFile("m1", 100, sh.id).ready, "Pip's own file opens straight from Pip's computer");
+  // the host's own file, to Pip
+  const hs = S.A.share("h1", 100, { path: pHost });
+  S.A.act("h1", 100, { t: "file", ch: "general", id: hs.id, thumb: "" }); await settle();
+  S.B.fetchFile("m1", 100, hs.id); await settle();
+  const ready2 = fileEmit("m1", hs.id, "ready");
+  ok(ready2 && fs.readFileSync(require("node:url").fileURLToPath(ready2.file.url)).equals(png.subarray(0, 50000)), "the host's own file reaches Pip");
+  // a film, and keepin' copies
+  S.A.act("h1", 100, { t: "files", mode: "keep", keepMB: 5 }); await settle();
+  const sf = S.B.share("m1", 100, { path: pMp4 });
+  ok(sf.kind === "video" && sf.keepOk, "a film: the server keeps copies now, and this one's small enough");
+  S.B.act("m1", 100, { t: "file", ch: "general", id: sf.id, thumb: "", keep: true }); await settle();
+  await new Promise((r) => setTimeout(r, 30)); await settle();
+  const kept = S.A.get("h1", 100).lines.find((l) => l.file && l.file.id === sf.id);
+  ok(kept && kept.file.stored === 1 && fs.readFileSync(path.join(dir, "a", "servers", "store", "h1", sf.id)).equals(mp4), "the host's client keeps a whole copy of it (and everyone's told)", kept && kept.file);
+  const sl = S.B.share("m1", 100, { path: pPng });
+  S.B.act("m1", 100, { t: "file", ch: "general", id: sl.id, thumb: "", keep: false }); await settle();
+  // Pip goes
+  S.A.fromNet("closed", { key: "h|h1|200" }); await settle();
+  S.A.fetchFile("h1", 100, sf.id); await settle();
+  const ready3 = fileEmit("h1", sf.id, "ready");
+  ok(ready3 && fs.readFileSync(require("node:url").fileURLToPath(ready3.file.url)).equals(mp4), "with Pip away, the kept film still opens (from the server's copy)");
+  S.A.fetchFile("h1", 100, sl.id); await settle();
+  const failed = fileEmit("h1", sl.id, "failed");
+  ok(failed && /isn't online/.test(failed.file.failed), "...a live-only one says its sharer isn't online", failed && failed.file);
+  S.A.stop(); S.B.stop();
+  fs.rmSync(dir, { recursive: true, force: true });
 }
 
 console.log(`${pass} passed, ${fail} failed`);

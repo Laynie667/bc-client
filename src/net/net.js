@@ -7,11 +7,17 @@
 //
 // A handshake (offer, answer) goes squeezed (deflate, base64) so it fits a beep. A message over 60,000 characters goes
 // in pieces and is put back together on the other side; anything over 4 MB put together is dropped.
+//
+// (v0.13) FILES go on a second channel of their own ("bccf"), so a film on its way never holds up a line of chat. Each
+// message there is one piece of a file: a little header (what it is, as JSON) and the bytes, as they are.
+//   client → here:  fsend {key, head, bin}          here → client:  fdata {key, head, bin} · fno {key, head, why}
+// A piece waits here while the channel's own queue is full, so the client can send as fast as members ask.
 "use strict";
 const N = window.bccNet;
 const pcs = new Map();   // key -> { pc, dc, parts }
 let ICE = [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.l.google.com:19302"] }];
 const PIECE = 60000, MAX_WHOLE = 4 * 1048576, MARK = "\u0001";
+const F_HIGH = 8 * 1048576, F_LOW = 1048576, F_HEAD = 2048, F_QUEUE = 64;
 
 async function squeeze(text) {
   const s = new Blob([text]).stream().pipeThrough(new CompressionStream("deflate-raw"));
@@ -39,6 +45,7 @@ function close(key, why) {
   const o = pcs.get(key); if (!o) return;
   pcs.delete(key);
   try { if (o.dc) o.dc.close(); } catch (e) { /* gone */ }
+  try { if (o.fdc) o.fdc.close(); } catch (e) { /* gone */ }
   try { o.pc.close(); } catch (e) { /* gone */ }
   N.tell("closed", { key, why: String(why || "") });
 }
@@ -61,6 +68,42 @@ function wire(key, o, dc) {
     N.tell("data", { key, text });
   };
 }
+// (v0.13) the files channel: one piece a message, [header length (4 bytes)][header JSON][the bytes]
+function wireF(key, o, dc) {
+  o.fdc = dc; o.fq = [];
+  dc.binaryType = "arraybuffer";
+  dc.bufferedAmountLowThreshold = F_LOW;
+  dc.onbufferedamountlow = () => flushF(key, o);
+  dc.onmessage = (e) => {
+    if (!(e.data instanceof ArrayBuffer) || e.data.byteLength < 4) return;
+    const v = new DataView(e.data), hl = v.getUint32(0);
+    if (hl > F_HEAD || 4 + hl > e.data.byteLength) return;
+    let head; try { head = JSON.parse(new TextDecoder().decode(new Uint8Array(e.data, 4, hl))); } catch (err) { return; }
+    if (!head || typeof head !== "object") return;
+    N.tell("fdata", { key, head, bin: new Uint8Array(e.data, 4 + hl) });
+  };
+}
+function frame(head, bin) {
+  const h = new TextEncoder().encode(JSON.stringify(head));
+  const b = bin instanceof Uint8Array ? bin : new Uint8Array(0);
+  const out = new Uint8Array(4 + h.length + b.length);
+  new DataView(out.buffer).setUint32(0, h.length);
+  out.set(h, 4); out.set(b, 4 + h.length);
+  return out.buffer;
+}
+function flushF(key, o) {
+  while (o.fq.length && o.fdc && o.fdc.readyState === "open" && o.fdc.bufferedAmount < F_HIGH) o.fdc.send(o.fq.shift());
+}
+function fsend(key, head, bin) {
+  const o = pcs.get(key);
+  if (!head || typeof head !== "object") return;
+  // (a client from before 0.13 has no files channel)
+  if (!o || !o.fdc || o.fdc.readyState !== "open") { N.tell("fno", { key, head, why: o && o.dc && o.dc.readyState === "open" ? "old" : "not connected" }); return; }
+  if (o.fq.length >= F_QUEUE) { N.tell("fno", { key, head, why: "busy" }); return; }
+  o.fq.push(frame(head, bin));
+  flushF(key, o);
+}
+
 function make(key) {
   close(key, "replaced");
   const pc = new RTCPeerConnection({ iceServers: ICE });
@@ -84,6 +127,7 @@ const DO = {
   async dial(d) {
     const o = make(d.key);
     wire(d.key, o, o.pc.createDataChannel("bcc", { ordered: true }));
+    wireF(d.key, o, o.pc.createDataChannel("bccf", { ordered: true }));
     await o.pc.setLocalDescription(await o.pc.createOffer());
     await gathered(o.pc);
     if (pcs.get(d.key) !== o) return;
@@ -91,7 +135,7 @@ const DO = {
   },
   async offer(d) {
     const o = make(d.key);
-    o.pc.ondatachannel = (e) => wire(d.key, o, e.channel);
+    o.pc.ondatachannel = (e) => (e.channel.label === "bccf" ? wireF(d.key, o, e.channel) : wire(d.key, o, e.channel));
     await o.pc.setRemoteDescription({ type: "offer", sdp: await unsqueeze(d.sdp) });
     await o.pc.setLocalDescription(await o.pc.createAnswer());
     await gathered(o.pc);
@@ -104,10 +148,11 @@ const DO = {
     await o.pc.setRemoteDescription({ type: "answer", sdp: await unsqueeze(d.sdp) });
   },
   send(d) { send(d.key, d.text); },
+  fsend(d) { fsend(d.key, d.head, d.bin); },
   close(d) { close(d.key, "closed here"); },
 };
 N.on((type, d) => {
   const f = DO[type]; if (!f || !d || typeof d !== "object") return;
-  Promise.resolve().then(() => f(d)).catch((e) => { N.tell("error", { key: d.key, why: String(e && e.message || e).slice(0, 200) }); if (d.key && type !== "send") close(d.key, "error"); });
+  Promise.resolve().then(() => f(d)).catch((e) => { N.tell("error", { key: d.key, why: String(e && e.message || e).slice(0, 200) }); if (d.key && type !== "send" && type !== "fsend") close(d.key, "error"); });
 });
 N.tell("ready", {});
