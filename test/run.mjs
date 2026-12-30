@@ -1494,6 +1494,21 @@ createServer((req, res) => { if (req.url.startsWith("/__studio/fits/")) return r
     untar: async (file, into) => { ok(fs.readFileSync(file).equals(prog), "...a Mac's packed one is unpacked only after it's checked"); fs.writeFileSync(path.join(into, "cloudflared"), "#!/bin/sh\n"); } });
   const gm = await TM.get();
   ok(gm.ok && fs.readFileSync(path.join(ddir, "tunnel", "cloudflared"), "utf8") === "#!/bin/sh\n" && !fs.existsSync(path.join(ddir, "tunnel", "cloudflared.part")) && !fs.existsSync(path.join(ddir, "tunnel", "unpack")), "...and kept as the program", gm);
+  // one left running by a client that was ended without stopping it (a crash): ended at the next start, but only if
+  // that process number is still cloudflared
+  const kids2 = [], killed = [];
+  const spawn2 = (exe, args, opts) => { const c = spawnImpl(exe, args, opts); c.pid = 4242; kids2.push(c); return c; };
+  const T2 = createTunnel({ dir: tdir, fetchImpl, spawnImpl: spawn2, platform: "win32", arch: "x64", backoff: [30, 60] });
+  T2.start(4321);
+  ok(JSON.parse(fs.readFileSync(path.join(tdir, "tunnel", "running.json"), "utf8")).pid === 4242, "...it remembers which program it started");
+  const T3 = createTunnel({ dir: tdir, platform: "win32", arch: "x64", procName: async (pid) => (pid === 4242 ? "cloudflared.exe" : ""), killImpl: (pid) => killed.push(pid) });
+  ok((await T3.leftover) === true && killed.join() === "4242", "...the next start ends one left running from before");
+  const T4 = createTunnel({ dir: tdir, platform: "win32", arch: "x64", procName: async () => "notepad.exe", killImpl: (pid) => killed.push(pid) });
+  ok((await T4.leftover) === false && killed.length === 1, "...never a program that's taken that number since");
+  T2.stop();
+  ok(!fs.existsSync(path.join(tdir, "tunnel", "running.json")), "...and forgets it once it's stopped it itself");
+  const T5 = createTunnel({ dir: tdir, platform: "win32", arch: "x64", procName: async () => "cloudflared.exe", killImpl: (pid) => killed.push(pid) });
+  ok((await T5.leftover) === false && killed.length === 1, "...so there's nothing to end next time");
   await TU.remove();
   ok(!TU.info().have && !fs.existsSync(path.join(tdir, "tunnel")), "...taken away: the program's gone");
 

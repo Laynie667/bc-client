@@ -62,10 +62,28 @@ function tunnelEnv(home) {
   return env;
 }
 
-function createTunnel({ dir, fetchImpl = (...a) => globalThis.fetch(...a), spawnImpl = spawn, untar = untarDefault, platform = process.platform, arch = process.arch, log = () => {}, now = () => Date.now(), backoff = BACKOFF } = {}) {
+// (what a running program is called, by its process number: "" when there's none)
+function procNameDefault(pid, platform = process.platform) {
+  return new Promise((res) => {
+    const done = (e, out) => res(e ? "" : String(out || ""));
+    if (platform === "win32") execFile("tasklist", ["/FI", "PID eq " + pid, "/FO", "CSV", "/NH"], { windowsHide: true, timeout: 10000 }, (e, out) => done(e, (/^"([^"]+)"/m.exec(String(out || "")) || [])[1]));
+    else execFile("ps", ["-p", String(pid), "-o", "comm="], { timeout: 10000 }, (e, out) => done(e, path.basename(String(out || "").trim())));
+  });
+}
+
+function createTunnel({ dir, fetchImpl = (...a) => globalThis.fetch(...a), spawnImpl = spawn, untar = untarDefault, platform = process.platform, arch = process.arch, log = () => {}, now = () => Date.now(), backoff = BACKOFF,
+  procName = (pid) => procNameDefault(pid, platform), killImpl = (pid) => process.kill(pid) } = {}) {
   const root = path.join(dir, "tunnel");
   const exe = path.join(root, platform === "win32" ? "cloudflared.exe" : "cloudflared");
   const metaFile = path.join(root, "current.json");
+  // (the one this client is running, by its process number: if the client was ended without stopping it (a crash, Task
+  // Manager), it'd run on by itself, so the next start ends it, once it's sure that number is still cloudflared)
+  const pidFile = path.join(root, "running.json");
+  const left = (() => { try { const p = JSON.parse(fs.readFileSync(pidFile, "utf8")).pid; return Number.isInteger(p) && p > 0 && p !== process.pid ? p : 0; } catch (e) { return 0; } })();
+  const leftover = !left ? Promise.resolve(false) : Promise.resolve().then(() => procName(left)).then((n) => {
+    if (!/^cloudflared(\.exe)?$/i.test(String(n || ""))) return false;
+    try { killImpl(left); log("servers", "ended a tunnel left running from before"); return true; } catch (e) { return false; }
+  }).catch(() => false);
   const home = path.join(root, "home");
   const name = assetFor(platform, arch);
   const S = { busy: false, got: 0, total: 0, error: "", latest: null, checkedAt: 0, state: "off", url: "", why: "", child: null, port: 0, tries: 0, timer: null };
@@ -157,6 +175,7 @@ function createTunnel({ dir, fetchImpl = (...a) => globalThis.fetch(...a), spawn
       child = spawnImpl(exe, ["tunnel", "--no-autoupdate", "--url", "http://127.0.0.1:" + S.port], { cwd: root, env: tunnelEnv(home), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     } catch (e) { return ended(null, "couldn't start cloudflared: " + (e && e.message || e)); }
     S.child = child;
+    if (child.pid) { try { fs.writeFileSync(pidFile, JSON.stringify({ pid: child.pid, at: now() })); } catch (e) { /* fine */ } }
     let lastErr = "", buf = "";
     const read = (d) => {
       buf = (buf + String(d)).slice(-8000);
@@ -172,9 +191,10 @@ function createTunnel({ dir, fetchImpl = (...a) => globalThis.fetch(...a), spawn
     child.on("error", (e) => ended(child, "cloudflared: " + (e && e.message || e)));
     child.on("exit", (code) => ended(child, lastErr || "cloudflared stopped (" + code + ")"));
   }
+  const forget = () => { try { fs.rmSync(pidFile, { force: true }); } catch (e) { /* fine */ } };
   function ended(child, why) {
     if (child && S.child !== child) return;
-    S.child = null; S.url = "";
+    S.child = null; S.url = ""; forget();
     if (!S.port) { S.state = "off"; S.why = ""; told(); return; }
     const wait = backoff[Math.min(S.tries, backoff.length - 1)]; S.tries++;
     S.state = "down"; S.why = str(why); told();
@@ -184,7 +204,7 @@ function createTunnel({ dir, fetchImpl = (...a) => globalThis.fetch(...a), spawn
   function stop() {
     S.port = 0; clearTimeout(S.timer); S.timer = null;
     const c = S.child; S.child = null; S.url = "";
-    if (c) { try { c.kill(); } catch (e) { /* gone */ } }
+    if (c) { try { c.kill(); } catch (e) { /* gone */ } forget(); }
     if (S.state !== "off") { S.state = "off"; S.why = ""; told(); }
   }
   async function remove() {
@@ -193,7 +213,7 @@ function createTunnel({ dir, fetchImpl = (...a) => globalThis.fetch(...a), spawn
     told();
     return { ok: true };
   }
-  return { info, check, get, start, stop, remove, watch: (fn) => { watchers.add(fn); return () => watchers.delete(fn); }, get url() { return S.url; } };
+  return { info, check, get, start, stop, remove, leftover, watch: (fn) => { watchers.add(fn); return () => watchers.delete(fn); }, get url() { return S.url; } };
 }
 const str = (v) => String(v || "").slice(0, 300);
 
