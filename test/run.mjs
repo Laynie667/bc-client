@@ -1146,6 +1146,96 @@ parentPort.on("message", ({ id, name, args }) => { let result = null;
   }
 }
 
+// ── (v0.18) your own key: DeepL or Microsoft, with stand-ins for both and for Google behind them ──
+{
+  const { createOnline } = require("../src/translate/online.js");
+  const DL_FREE = "0f0e0d0c-1111-2222-3333-444455556666:fx", MS_KEY = "a".repeat(32);
+  const seen = [];
+  let dlStatus = 200, msStatus = 200;
+  const net = async (u, o) => {
+    seen.push({ u, o });
+    if (/deepl\.com/.test(u)) {
+      if (dlStatus !== 200) return new Response("no", { status: dlStatus });
+      const b = JSON.parse(o.body);
+      return new Response(JSON.stringify({ translations: [{ detected_source_language: b.source_lang || "PL", text: "<DL " + b.target_lang + "> " + b.text[0] }] }), { status: 200 });
+    }
+    if (/microsofttranslator/.test(u)) {
+      if (msStatus !== 200) return new Response("no", { status: msStatus });
+      const b = JSON.parse(o.body), to = new URL(u).searchParams.get("to");
+      return new Response(JSON.stringify([{ detectedLanguage: { language: "fil", score: 1 }, translations: [{ text: "<MS " + to + "> " + b[0].Text, to }] }]), { status: 200 });
+    }
+    const q = new URLSearchParams(o.body);
+    return new Response(JSON.stringify([[["<G " + q.get("tl") + "> " + q.get("q"), q.get("q")]], null, "pl"]), { status: 200 });
+  };
+  let keys = { deepl: { key: DL_FREE }, microsoft: { key: MS_KEY, region: "westeurope" } };
+  const O = createOnline({ fetchImpl: net, keyOf: async (k) => keys[k] || null });
+  const d1 = await O.translate("Czy możesz zdjąć mi obrożę?", "", "en", "deepl");
+  const dq = seen[seen.length - 1];
+  ok(d1.ok && d1.by === "DeepL" && d1.text === "<DL EN-US> Czy możesz zdjąć mi obrożę?" && d1.from === "pl", "DeepL with your key: English as in the US, and it names the language", d1);
+  ok(dq.u === "https://api-free.deepl.com/v2/translate" && dq.o.headers.Authorization === "DeepL-Auth-Key " + DL_FREE && dq.o.method === "POST" && dq.o.credentials === "omit" && !/obro/.test(dq.u), "a free-plan key goes to DeepL's free address, the key in its header, the words in the body", dq.u);
+  keys.deepl = { key: DL_FREE.replace(":fx", "") };
+  await O.translate("Dzień dobry", "pl", "zh-Hant", "deepl");
+  const dq2 = seen[seen.length - 1], db2 = JSON.parse(dq2.o.body);
+  ok(dq2.u === "https://api.deepl.com/v2/translate" && db2.target_lang === "ZH-HANT" && db2.source_lang === "PL", "a Pro key goes to DeepL's own address, with DeepL's names for the languages", { u: dq2.u, db2 });
+  const m1 = await O.translate("Kumusta ka?", "", "en", "microsoft");
+  const mq = seen[seen.length - 1];
+  ok(m1.ok && m1.by === "Microsoft" && m1.from === "tl" && /to=en/.test(mq.u) && !/from=/.test(mq.u) && mq.o.headers["Ocp-Apim-Subscription-Key"] === MS_KEY && mq.o.headers["Ocp-Apim-Subscription-Region"] === "westeurope", "Microsoft with your key and its region; Filipino comes back as Tagalog", { m1, u: mq.u });
+  ok(!/Kumusta/.test(mq.u), "...the words in the body there too");
+  // a wrong key: said, then Google does the line (and says it stood in), and rests that key ten minutes
+  dlStatus = 403;
+  const n0 = seen.length, d2 = await O.translate("Jestem zmęczona", "pl", "en", "deepl");
+  ok(d2.ok && d2.by === "Google" && d2.instead === "DeepL" && /key isn't right/.test(d2.insteadWhy) && seen.length === n0 + 2, "a key DeepL turns down: Google does the line, and the line says why", d2);
+  const n1 = seen.length, d3 = await O.translate("Idę spać", "pl", "en", "deepl");
+  ok(d3.ok && d3.by === "Google" && seen.length === n1 + 1, "...and DeepL isn't asked again for a while", d3);
+  // used up (456): Google does the lines
+  dlStatus = 456; const O2 = createOnline({ fetchImpl: net, keyOf: async (k) => keys[k] || null });
+  const d4 = await O2.translate("Dobranoc", "pl", "en", "deepl");
+  ok(d4.ok && d4.by === "Google" && /used up/.test(d4.insteadWhy), "this month's DeepL used up: Google does the lines", d4);
+  // no key yet
+  dlStatus = 200; keys = {};
+  const d5 = await O2.translate("Hej", "pl", "en", "microsoft");
+  ok(d5.ok && d5.by === "Google" && /no Microsoft key/.test(d5.insteadWhy), "no key yet: Google does it, and says so", d5);
+  ok(!(await O2.test("deepl")).ok, "Test with no key says there isn't one");
+  keys = { deepl: { key: DL_FREE } };
+  const tt = await O2.test("deepl");
+  ok(tt.ok && /^<DL DE> Good morning/.test(tt.text), "Test sends one made-up line through DeepL alone", tt);
+  msStatus = 401; keys.microsoft = { key: MS_KEY, region: "" };
+  const tm = await O2.test("microsoft");
+  ok(!tm.ok && /401/.test(tm.why), "Test says plainly when Microsoft turns the key down", tm);
+  // the same line through another service isn't taken from the first's memory
+  const g1 = await O2.translate("Czy możesz zdjąć mi obrożę?", "", "en");
+  ok(g1.ok && g1.by === "Google", "Google's and DeepL's answers are remembered apart", g1);
+}
+
+// ── (v0.18) the keys, locked away (trkeys.js) with a stand-in for the computer's safe storage ──
+{
+  const { createTrKeys } = require("../src/main/trkeys.js");
+  const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-trkeys-"));
+  const safe = { isEncryptionAvailable: () => true, encryptStringAsync: async (s) => Buffer.from("LOCKED:" + Buffer.from(s).toString("hex")), decryptStringAsync: async (b) => Buffer.from(String(b).slice(7), "hex").toString() };
+  const K = createTrKeys(dir, safe);
+  const bad = await K.set("deepl", "not a key");
+  ok(!bad.ok && /doesn't look like/.test(bad.why), "something that isn't a DeepL key isn't kept", bad);
+  ok(!(await K.set("yandex", "x")).ok, "only DeepL and Microsoft");
+  const DL = "0f0e0d0c-1111-2222-3333-444455556666:fx";
+  const s1 = await K.set("deepl", "  " + DL + " ");
+  ok(s1.ok && s1.info.deepl.tail === "6:fx" && s1.info.deepl.free === true && !JSON.stringify(s1.info).includes("0f0e0d0c"), "a key is kept; the settings only see its last four letters and its plan", s1.info);
+  const MS = "b".repeat(84);
+  ok(!(await K.set("microsoft", MS, "west europe!")).ok, "a region that isn't one is turned down");
+  ok((await K.set("microsoft", MS, "WestEurope")).ok, "a Microsoft key and region are kept");
+  await new Promise((r) => setTimeout(r, 120));
+  const raw = fs.readFileSync(path.join(dir, "trkeys.json"), "utf8");
+  const onDisk = JSON.parse(raw || "{}");
+  ok(!raw.includes("0f0e0d0c") && !raw.includes(MS) && Buffer.from(onDisk.deepl.secret, "base64").toString().startsWith("LOCKED:"), "on disk the keys are only locked, never plain", raw.slice(0, 80));
+  const K2 = createTrKeys(dir, safe);
+  const g = await K2.get("deepl"), gm = await K2.get("microsoft");
+  ok(g && g.key === DL && gm && gm.key === MS && gm.region === "westeurope", "after a restart they unlock for the translator", { g: !!g, gm: !!gm });
+  ok((await K2.set("deepl", "")).ok && !K2.info().deepl && (await K2.get("deepl")) === null, "Remove takes it away");
+  const K3 = createTrKeys(fs.mkdtempSync(path.join(os.tmpdir(), "bcc-trkeys-")), { isEncryptionAvailable: () => false });
+  const nl = await K3.set("deepl", DL);
+  ok(!nl.ok && /can't lock/.test(nl.why), "with nothing to lock it with, a key isn't kept at all", nl);
+}
+
 // ── (v0.16) what you type, in someone else's language: the panel's part (chattr.js) with a stand-in translator ──
 {
   const vm = require("node:vm");

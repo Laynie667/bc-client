@@ -300,3 +300,6 @@ body.chat-page #chat { flex: 1; display: flex; flex-direction: column; min-heigh
 .chat-menu-select { margin: 4px 6px; width: calc(100% - 12px); box-sizing: border-box; }
 .chat-menu { overflow-x: hidden; }
 .chat-menu .chat-menu-note { max-width: none; white-space: normal; }
+/* (v0.18) your own translator key */
+.chat-trkey { flex: 1; min-width: 160px; }
+.chat-trregion { width: 150px; }

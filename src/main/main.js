@@ -37,6 +37,9 @@ const H = require("./hosts");
 const C = require("./compat");
 const { readJson, writeJson, writeJsonNow, flushAll } = require("./store");
 const TR_LANG = require("../translate/langs.js");
+// (v0.18) the client's own words in the game's languages (src/launcher/i18n.js, the lists in src/launcher/i18n/)
+const I18N = require("../launcher/i18n.js");
+for (const c of I18N.LANGS) if (c !== "en") { try { require("../launcher/i18n/" + c + ".js"); } catch (e) { /* that list isn't there */ } }
 const { PAIR: TR_PAIR } = require("./translate");
 const { createAccounts } = require("./accounts");
 const { createAddons } = require("./addons");
@@ -49,7 +52,7 @@ const Report = require("./report");
 const Q = require("./quick");
 
 const VERSION = require("../../package.json").version;
-const DEFAULTS = { site: "elementfx", gameCheckMin: 30, autoUpdateAddons: true, addonCheckHours: 6, crashReload: true, hangReloadSec: 90, memWarnMB: 3000, openIn: "tabs", bgFps: 60, gpu: "high", boost: true, studioFolder: "", studioPort: 4780, alerts: "all", alertsPrivate: false, lastGameVersion: "", compatFrom: "" };
+const DEFAULTS = { site: "elementfx", gameCheckMin: 30, autoUpdateAddons: true, addonCheckHours: 6, crashReload: true, hangReloadSec: 90, memWarnMB: 3000, openIn: "tabs", bgFps: 60, gpu: "high", boost: true, studioFolder: "", studioPort: 4780, alerts: "all", alertsPrivate: false, lastGameVersion: "", compatFrom: "", uiLang: "" };
 
 if (!THROWAWAY && !app.requestSingleInstanceLock()) { app.quit(); }
 
@@ -92,9 +95,10 @@ app.whenReady().then(async () => {
       translate: (() => { const t = o.translate && typeof o.translate === "object" ? o.translate : {}; const L = TR_LANG.CODES;
         const sendIn = Object.fromEntries(Object.entries(t.sendIn && typeof t.sendIn === "object" ? t.sendIn : {})
           .filter(([k, v]) => typeof k === "string" && k.length <= 100 && /^(room:|p:\d{1,9}$|c:[a-z0-9_:-]{1,40}$|s:\d{1,9}\|)/i.test(k) && L.includes(v)).slice(-100));
-        // (v0.17) how: "online" (Google, the default) or "local" (on this computer); keep: languages listed in the settings
+        // (v0.17) how: "online" (Google, the default) or "local" (on this computer), (v0.18) or "deepl" / "microsoft" with
+        // the player's own key; keep: languages listed in the settings
         const keep = [...new Set((Array.isArray(t.keep) ? t.keep : []).filter((c) => L.includes(c)))].slice(0, 60);
-        return { on: !!t.on, to: L.includes(t.to) ? t.to : "en", auto: t.auto !== false, mark: t.mark !== false, how: t.how === "local" ? "local" : "online", keep, sendIn }; })(),
+        return { on: !!t.on, to: L.includes(t.to) ? t.to : "en", auto: t.auto !== false, mark: t.mark !== false, how: ["local", "deepl", "microsoft"].includes(t.how) ? t.how : "online", keep, sendIn }; })(),
       // (v0.9.1) the look: channels left out, colours, a colour of your own for some names, people whose lines are hidden here
       hidden: (Array.isArray(o.hidden) ? o.hidden : []).filter((c) => CHAT_CHANS.includes(c)),
       colors: Object.fromEntries(CHAT_COLORS.filter((k) => o.colors && /^#[0-9a-f]{6}$/i.test(String(o.colors[k]))).map((k) => [k, String(o.colors[k]).toLowerCase()])),
@@ -282,6 +286,17 @@ app.whenReady().then(async () => {
     hooksTimer = setTimeout(() => { if (state.compat && settings.lastGameVersion) runCompat({ from: state.compat.from, to: state.compat.to }); }, 8000);
   }
 
+  // (v0.18) the client's own words: the language picked in Settings, else the game's (as its tabs last said), else this
+  // computer's, else English
+  let uiLang = "", uiFrom = "", appMenu = null;
+  function uiLangNow() {
+    const was = uiLang, sys = I18N.pick(app.getLocale && app.getLocale());
+    uiFrom = settings.uiLang ? "picked" : settings.gameLang ? "game" : sys ? "computer" : "";
+    uiLang = I18N.setLang(settings.uiLang || settings.gameLang || sys || "en");
+    if (was && was !== uiLang) { if (appMenu) appMenu(); changed(); }
+    return uiLang;
+  }
+
   // ── the home window ──────────────────────────────────────────────
   let changeTimer = 0;
   function changed() {
@@ -368,6 +383,7 @@ app.whenReady().then(async () => {
     onKey: (w, input) => { const b = Q.forKey(settings.quick, Q.pressed(input)); if (!b) return false; runQuick(w.id, b).then((r) => { if (r && !r.ok && r.why) games.send(w, "toast", { text: "BC Client: " + r.why }); }); return true; },
     onExt: (w) => { let n = 0; for (const e of w.ext) if (settings.quickSeen[e.id] !== e.label) { settings.quickSeen[e.id] = e.label; n++; } if (n) { const ks = Object.keys(settings.quickSeen); for (const k of ks.slice(0, Math.max(0, ks.length - 150))) delete settings.quickSeen[k]; saveSettings(); } },
     onGameVersion: (ver) => sawVersion(ver, "page"),
+    onGameLang: (code) => { const c = I18N.pick(code); if (c && settings.gameLang !== c) { settings.gameLang = c; saveSettings(); uiLangNow(); } },
     onNotify: (w, n) => alert(w, n),
     onChat: (w, b) => chatIn(w, b),
     chatFill: (id) => chatFillWanted(id),
@@ -475,32 +491,34 @@ app.whenReady().then(async () => {
     };
     const onTab = (fn) => () => { const t = target(); if (t) fn(t); };
     const own = (label, accelerator, click) => ({ label, accelerator, registerAccelerator: false, click });
-    Menu.setApplicationMenu(Menu.buildFromTemplate([
+    // (v0.18) made again when the client's language changes
+    appMenu = () => Menu.setApplicationMenu(Menu.buildFromTemplate([
       { label: "BC Client", submenu: [
         { role: "about" }, { type: "separator" },
-        { label: "Settings…", accelerator: "Cmd+,", click: () => showHome("settings") },
+        { label: I18N.T("Settings…"), accelerator: "Cmd+,", click: () => showHome("settings") },
         { type: "separator" }, { role: "services" }, { type: "separator" },
         { role: "hide" }, { role: "hideOthers" }, { role: "unhide" }, { type: "separator" }, { role: "quit" }] },
-      { label: "File", submenu: [
-        own("Home", "", () => showHome()),
-        { label: "Studio pages", click: () => showHome("studio") },
+      { label: I18N.T("File"), submenu: [
+        own(I18N.T("Home"), "", () => showHome()),
+        { label: I18N.T("Studio pages"), click: () => showHome("studio") },
         { type: "separator" }, { role: "close" }] },
       { role: "editMenu" },
-      { label: "View", submenu: [
-        own("Reload this tab", "Cmd+R", onTab((t) => { const w = games.get(t.id); if (w) games.reload(w, { why: "Reloaded by hand." }); else t.wc.reload(); })),
+      { label: I18N.T("View"), submenu: [
+        own(I18N.T("Reload this tab"), "Cmd+R", onTab((t) => { const w = games.get(t.id); if (w) games.reload(w, { why: "Reloaded by hand." }); else t.wc.reload(); })),
         { type: "separator" },
-        own("Zoom in", "Cmd+=", onTab((t) => t.wc.setZoomLevel(Math.min(4, t.wc.getZoomLevel() + 0.5)))),
-        own("Zoom out", "Cmd+-", onTab((t) => t.wc.setZoomLevel(Math.max(-4, t.wc.getZoomLevel() - 0.5)))),
-        own("Actual size", "Cmd+0", onTab((t) => t.wc.setZoomLevel(0))),
+        own(I18N.T("Zoom in"), "Cmd+=", onTab((t) => t.wc.setZoomLevel(Math.min(4, t.wc.getZoomLevel() + 0.5)))),
+        own(I18N.T("Zoom out"), "Cmd+-", onTab((t) => t.wc.setZoomLevel(Math.max(-4, t.wc.getZoomLevel() - 0.5)))),
+        own(I18N.T("Actual size"), "Cmd+0", onTab((t) => t.wc.setZoomLevel(0))),
         { type: "separator" }, { role: "togglefullscreen" },
-        own("Developer tools", "Alt+Cmd+I", onTab((t) => t.wc.toggleDevTools()))] },
-      { label: "Tabs", submenu: [
-        own("Next tab", "Ctrl+Tab", () => tabs.key({ type: "keyDown", key: "Tab", control: true, shift: false })),
-        own("Previous tab", "Ctrl+Shift+Tab", () => tabs.key({ type: "keyDown", key: "Tab", control: true, shift: true })),
-        own("Home", "Cmd+1", () => showHome())] },
+        own(I18N.T("Developer tools"), "Alt+Cmd+I", onTab((t) => t.wc.toggleDevTools()))] },
+      { label: I18N.T("Tabs"), submenu: [
+        own(I18N.T("Next tab"), "Ctrl+Tab", () => tabs.key({ type: "keyDown", key: "Tab", control: true, shift: false })),
+        own(I18N.T("Previous tab"), "Ctrl+Shift+Tab", () => tabs.key({ type: "keyDown", key: "Tab", control: true, shift: true })),
+        own(I18N.T("Home"), "Cmd+1", () => showHome())] },
       { role: "windowMenu" },
-      { role: "help", submenu: [{ label: "Make a bug report", click: () => showHome("report") }] },
+      { role: "help", submenu: [{ label: I18N.T("Make a bug report"), click: () => showHome("report") }] },
     ]));
+    appMenu();
   }
   // (a Mac keeps an app running with its window shut; clicking it in the Dock brings Home back)
   app.on("activate", () => { if (!home || home.isDestroyed()) showHome(); });
@@ -510,6 +528,7 @@ app.whenReady().then(async () => {
       client: { version: VERSION, electron: process.versions.electron, chrome: process.versions.chrome, data: dataDir, smoke: SMOKE },
       gpu: state.gpu, power: powerNow, fits: fitsStats ? fitsStats() : [],
       settings, canEncrypt: accounts.canEncrypt(), platform: PF.info({ noKeyring: accounts.noKeyring() }),
+      uiLang: uiLang || uiLangNow(), uiFrom, gameLang: settings.gameLang || "",
       game: { ...state.game, lastSeen: settings.lastGameVersion },
       accounts: accounts.all().map((a) => {
         const w = games.get(a.id);
@@ -616,7 +635,7 @@ app.whenReady().then(async () => {
   // the home window may ask anything below; a popped-out game's own bar only a few things, and only about its own game
   const BAR_ASKS = new Set(["state", "stage", "tab-menu", "pop-in", "quick", "show-home", "close", "reload", "tab"]);
   const CHAT_ASKS = new Set(["state", "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-dock", "chat-folder", "tab", "srv-list", "srv-get", "srv-host", "srv-stop", "srv-join", "srv-do", "srv-dm", "media-find",
-    "srv-ticket", "srv-share", "srv-fetch", "tr-langs", "tr-get", "tr-cancel", "tr-drop", "tr-text", "tr-spotter", "tr-others"]);
+    "srv-ticket", "srv-share", "srv-fetch", "tr-langs", "tr-get", "tr-cancel", "tr-drop", "tr-text", "tr-spotter", "tr-others", "tr-key-info", "tr-key-set", "tr-key-test"]);
   const L = (name, fn) => ipcMain.handle("L:" + name, async (e, ...a) => {
     if (home && !home.isDestroyed() && e.sender === home.webContents) return fn(...a);
     if (chatWin && !chatWin.isDestroyed() && e.sender === chatWin.webContents) { if (CHAT_ASKS.has(name)) return fn(...a); throw new Error("the chat window can't ask that"); }
@@ -739,7 +758,8 @@ app.whenReady().then(async () => {
     settings.boost = settings.boost !== false;
     if (!/^(all|away|off)$/.test(settings.alerts)) settings.alerts = "all";
     if (!(Number.isInteger(settings.studioPort) && settings.studioPort >= 1024 && settings.studioPort <= 65535)) settings.studioPort = 4780;
-    saveSettings(); games.confAll(); changed(); return settings;
+    if (settings.uiLang && !I18N.LANGS.includes(settings.uiLang)) settings.uiLang = "";
+    saveSettings(); games.confAll(); uiLangNow(); changed(); return settings;
   });
   L("game-check", () => gameCheck());
   // (v0.9) the chat panel's asks
@@ -786,7 +806,9 @@ app.whenReady().then(async () => {
   // (v0.14) the second way in, for every server this client hosts: on or off, its port, an address of the host's own
   // (v0.15) translating: the languages (got or not), getting or removing one, a line in another language in yours
   const pairOk = (p) => (typeof p === "string" && TR_PAIR.test(p) ? p : "");
-  const online = require("../translate/online.js").createOnline();
+  // (v0.18) the player's own keys (DeepL, Microsoft), locked away apart from the settings the pages see
+  const trKeys = require("./trkeys").createTrKeys(dataDir, safeStorage);
+  const online = require("../translate/online.js").createOnline({ keyOf: (k) => trKeys.get(k) });
   L("tr-langs", () => translator.langs());
   L("tr-get", (pair) => translator.get(pairOk(pair)));
   L("tr-cancel", (pair) => translator.cancel(pairOk(pair)));
@@ -794,9 +816,15 @@ app.whenReady().then(async () => {
   // (v0.17) online (Google) unless the player picked this computer; a line's language can be one outside the list online
   L("tr-text", (text, from, to) => {
     const t = String(text || "").slice(0, 1000), into = TR_LANG.ok(to) ? to : "en";
-    if ((settings.chat.translate || {}).how === "local") return translator.translate(t, TR_LANG.ok(from) ? from : "", into);
-    return online.translate(t, typeof from === "string" && /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(from) ? from : "", into);
+    const how = (settings.chat.translate || {}).how;
+    if (how === "local") return translator.translate(t, TR_LANG.ok(from) ? from : "", into);
+    return online.translate(t, typeof from === "string" && /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(from) ? from : "", into, how === "deepl" || how === "microsoft" ? how : "google");
   });
+  // (v0.18) the player's own keys: which are set (their last four letters only), setting or clearing one, a test line
+  const trKind = (k) => (k === "deepl" || k === "microsoft" ? k : "");
+  L("tr-key-info", () => trKeys.info());
+  L("tr-key-set", (kind, key, region) => (trKind(kind) ? trKeys.set(kind, String(key || "").slice(0, 200), String(region || "").slice(0, 40)) : { ok: false, why: "no such translator" }));
+  L("tr-key-test", (kind) => (trKind(kind) ? online.test(kind) : { ok: false, why: "no such translator" }));
   // (v0.17) Firefox's language spotter, for the panel to start where it is: its two files, from the client's own folder
   let spotter = null;
   L("tr-spotter", () => { if (!spotter) { const d = path.join(__dirname, "../translate/fasttext"); spotter = { wasm: fs.readFileSync(path.join(d, "fasttext_wasm.wasm")), model: fs.readFileSync(path.join(d, "lid.176.ftz")) }; } return spotter; });

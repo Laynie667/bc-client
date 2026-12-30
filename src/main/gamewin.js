@@ -323,6 +323,7 @@ function createGameWindows(ctx) {
     if (s.room) { w.lastRoom = s.room; }
     if (s.member) ctx.accounts.learn(w.id, { member: s.member, name: s.name, room: s.room });
     if (was.ver !== s.ver && s.ver) ctx.onGameVersion(s.ver);
+    if (was.lang !== s.lang && s.lang && ctx.onGameLang) ctx.onGameLang(String(s.lang));
     if (was.room !== s.room || was.member !== s.member || was.screen !== s.screen) setTitle();
     if (w.fusam && s.fusam && typeof s.fusam === "object") fusamSeen(w, s.fusam);
     if (s.fps && typeof s.fps === "object") w.fps = { max: Number(s.fps.max) || 0, unfocused: Number(s.fps.unfocused) || 0, now: Number(s.fps.now) || 0 };

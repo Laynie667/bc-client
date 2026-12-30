@@ -23,7 +23,7 @@
     let langs = null, loading = false, n = 0, spotting = false;
     const done = new Map(), asking = new Map(), shown = new Set(), ids = new Map(), makers = new Map(), renders = new Map();
     const sent = new Map();   // what went, translated -> { text: what you typed, to }
-    const conf = () => { const t = (prefs() || {}).translate || {}; return { on: !!t.on, to: t.to || "en", auto: t.auto !== false, mark: t.mark !== false, how: t.how === "local" ? "local" : "online", keep: Array.isArray(t.keep) ? t.keep : [], sendIn: t.sendIn && typeof t.sendIn === "object" ? t.sendIn : {} }; };
+    const conf = () => { const t = (prefs() || {}).translate || {}; return { on: !!t.on, to: t.to || "en", auto: t.auto !== false, mark: t.mark !== false, how: ["local", "deepl", "microsoft"].includes(t.how) ? t.how : "online", keep: Array.isArray(t.keep) ? t.keep : [], sendIn: t.sendIn && typeof t.sendIn === "object" ? t.sendIn : {} }; };
     const LG = window.BccLangs;
     const nameOf = (c) => (LG ? LG.name(c) : c);
     const online = () => conf().how !== "local";
@@ -70,7 +70,9 @@
     }
     function inner(key) {
       const m = makers.get(key); if (!m) return null;
-      const r = done.get(key), from = nameOf((r && r.from) || m.from), by = online() ? "by Google" : "on this computer";
+      const r = done.get(key), from = nameOf((r && r.from) || m.from), how = conf().how;
+      // who did it: the service the line says (and why not yours, when Google stood in), else what's picked
+      const by = r && r.by ? "by " + r.by + (r.instead ? " (not " + r.instead + (r.insteadWhy ? ": " + r.insteadWhy : "") + ")" : "") : how === "local" ? "on this computer" : "by " + ({ deepl: "DeepL", microsoft: "Microsoft" }[how] || "Google");
       if (asking.has(key)) return [h("span", { class: "chat-trmark busy", title: "Translating from " + from + "…" }, "🌐"), m.mk(m.text)];
       if (r && r.same) return m.mk(m.text);   // (it was in yours after all)
       if (r && r.ok) {
@@ -141,7 +143,7 @@
       p.then((r) => {
         asking.delete(key);
         const t = r && r.ok ? String(r.text || "") : "";
-        done.set(key, r && r.ok ? (r.same || r.from === m.to || t.trim() === m.text.trim() ? { ok: true, same: true } : { ok: true, text: t, from: r.from || m.from }) : { ok: false, why: (r && r.why) || "" });
+        done.set(key, r && r.ok ? (r.same || r.from === m.to || t.trim() === m.text.trim() ? { ok: true, same: true } : { ok: true, text: t, from: r.from || m.from, by: r.by || "", instead: r.instead || "", insteadWhy: r.insteadWhy || "" }) : { ok: false, why: (r && r.why) || "" });
         trim(); fill(key);
       });
     }

@@ -546,15 +546,15 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   // (v0.17) and how: online (Google, the default; nothing to get) or on this computer (the languages you have or
   // added, with an "Add a language…" list rather than a row for each of the 57); and a warning when another translator
   // add-on is on for this account, since it would translate what's sent from here again
-  let trOthers = { acct: "", list: [], at: 0 };
+  let trOthers = { acct: "", list: [], at: 0 }, trKeyInfo = null, trKeyAsked = 0;
   function trPart(p, set, tick) {
-    const t = p.translate || {}, to = t.to || "en", LG = window.BccLangs, L = tr.langs(), how = t.how === "local" ? "local" : "online";
+    const t = p.translate || {}, to = t.to || "en", LG = window.BccLangs, L = tr.langs(), how = ["local", "deepl", "microsoft"].includes(t.how) ? t.how : "online";
     const keep = Array.isArray(t.keep) ? t.keep : [];
     const MB = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB";
     const conf = (o) => set({ translate: { ...t, to, ...o } });
     const codes = LG ? LG.CODES.slice().sort((a, b) => (a === "en" ? -1 : b === "en" ? 1 : LG.name(a).localeCompare(LG.name(b)))) : ["en"];
-    const phone = Array.isArray(L) && !L.length;   // (a phone: online only)
-    const online = how === "online" || phone;
+    const phone = Array.isArray(L) && !L.length;   // (a phone: Google only)
+    const online = how !== "local" || phone;
     if (st.acct && (trOthers.acct !== st.acct || Date.now() - trOthers.at > 30000)) {
       trOthers = { acct: st.acct, list: trOthers.acct === st.acct ? trOthers.list : [], at: Date.now() };
       const was = trOthers;
@@ -567,10 +567,14 @@ function createChatPanel(root, { mode = "dock" } = {}) {
         codes.map((c) => h("option", { value: c, selected: c === to }, LG ? LG.full(c) : c)))),
       phone ? null : h("div", { class: "row" }, "Translate with ", h("select", { onchange: (e) => { e.target.blur(); conf({ how: e.target.value }); } },
         h("option", { value: "online", selected: how === "online" }, "Google, online (nothing to download)"),
+        h("option", { value: "deepl", selected: how === "deepl" }, "DeepL, with your own key"),
+        h("option", { value: "microsoft", selected: how === "microsoft" }, "Microsoft, with your own key"),
         h("option", { value: "local", selected: how === "local" }, "This computer (private; a download a language)"))),
-      h("div", { class: "muted small" }, online
-        ? "Only lines in another language go to Google to be translated (Firefox's language spotter tells which, right here), so chat in your own language never leaves. It's Google's free route, the one most BC translator add-ons use; if Google asks for a rest, lines are translated again a minute later."
-        : "Mozilla's translator (the one Firefox uses) does it here, on this computer: the chat never goes anywhere to be translated. Each language is a download, once, from Firefox's own files, only when you click Get."),
+      h("div", { class: "muted small" }, how === "local" && !phone
+        ? "Mozilla's translator (the one Firefox uses) does it here, on this computer: the chat never goes anywhere to be translated. Each language is a download, once, from Firefox's own files, only when you click Get."
+        : how === "deepl" || how === "microsoft" ? "Only lines in another language go (Firefox's language spotter tells which, right here), so chat in your own language never leaves. A language " + (how === "deepl" ? "DeepL" : "Microsoft") + " can't do, and lines once its month's allowance is used up, go to Google instead (the 🌐 on the line says who did it)."
+        : "Only lines in another language go to Google to be translated (Firefox's language spotter tells which, right here), so chat in your own language never leaves. It's Google's free route, the one most BC translator add-ons use; if Google asks for a rest, lines are translated again a minute later."),
+      phone ? null : trKeyRows(how),
       tick(t.auto !== false, "Translate them as they come (off: a 🌐 button by each, to translate it when you want)", (v) => ({ translate: { ...t, to, auto: v } })),
       tick(t.mark !== false, "End lines I send translated with 🌐, so they know it's a translation", (v) => ({ translate: { ...t, to, mark: v } })),
     ];
@@ -615,6 +619,35 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     if (to !== "en") out.push(h("div", { class: "muted small" }, "Every language goes through English, so the others also take English ↔ " + shortName(to) + " (got once, for all of them)."));
     out.push(h("div", { class: "muted small" }, used ? "On this computer: " + MB(used) + ". A language holds 150-450 MB of memory while it's in use; the translator lets go of it after 10 quiet minutes." : "None on this computer yet."));
     return out;
+  }
+  // (v0.18) your own key for DeepL or Microsoft: kept locked by the client (never shown again in full), a Test button
+  // that sends one made-up line through it alone, and how to get one
+  function trKeyRows(how) {
+    if (how !== "deepl" && how !== "microsoft") return null;
+    if (!trKeyInfo || Date.now() - trKeyAsked > 60000) {
+      trKeyAsked = Date.now();
+      bcc.ask("tr-key-info").then((i) => { const was = JSON.stringify(trKeyInfo); trKeyInfo = i && typeof i === "object" ? i : {}; if (was !== JSON.stringify(trKeyInfo) && st.gear) drawGear(); }, () => {});
+    }
+    const NAME = how === "deepl" ? "DeepL" : "Microsoft", ki = trKeyInfo && trKeyInfo[how];
+    const keyIn = h("input", { type: "password", class: "chat-trkey", placeholder: "Paste your " + NAME + " key", autocomplete: "off", spellcheck: "false" });
+    const regIn = how === "microsoft" ? h("input", { type: "text", class: "chat-trregion", placeholder: "Region (like westeurope)", value: (ki && ki.region) || "", autocomplete: "off", spellcheck: "false" }) : null;
+    const save = (key, region) => bcc.ask("tr-key-set", how, key, region).then((r) => {
+      if (r && r.ok) { trKeyInfo = r.info || trKeyInfo; toast("🌐 " + (key ? "Your " + NAME + " key is kept, locked on this computer. Try Test." : "Your " + NAME + " key is gone from this computer."), 5000); drawGear(); }
+      else toast("🌐 " + ((r && r.why) || "It wasn't kept"), 6000);
+    }, (e) => toast("🌐 " + ((e && e.message) || e), 6000));
+    return [
+      h("div", { class: "row chat-trkeyrow" }, h("span", { class: "grow" }, ki ? "Your " + NAME + " key: ••••" + ki.tail + (how === "deepl" ? (ki.free ? " (free plan)" : " (Pro)") : ki.region ? " (" + ki.region + ")" : "") : "No " + NAME + " key yet: lines go to Google till there is."),
+        ki ? h("button", { class: "btn sm", title: "Sends one made-up line (Good morning, how are you?) to " + NAME + " alone, into German", onclick: (e) => {
+          const b = e.currentTarget; b.disabled = true; b.textContent = "Testing…";
+          bcc.ask("tr-key-test", how).then((r) => toast(r && r.ok ? "🌐 ✓ " + NAME + " works: “Good morning, how are you?” → “" + r.text + "”" : "🌐 ✗ " + ((r && r.why) || "it didn't answer"), 7000), (er) => toast("🌐 ✗ " + ((er && er.message) || er), 7000))
+            .then(() => { b.disabled = false; b.textContent = "Test"; });
+        } }, "Test") : null,
+        ki ? h("button", { class: "btn sm", onclick: () => save("", "") }, "Remove") : null),
+      h("div", { class: "row" }, keyIn, regIn, h("button", { class: "btn sm", onclick: () => { const k = keyIn.value.trim(); if (!k) { keyIn.focus(); return; } save(k, regIn ? regIn.value.trim() : ""); keyIn.value = ""; } }, ki ? "Replace" : "Save")),
+      h("div", { class: "muted small" }, how === "deepl"
+        ? "DeepL's free API plan gives 500,000 characters a month (a lot of chat). Make one at deepl.com/pro-api (DeepL asks for a card to check it's you), then copy the key from your account's API Keys page. It's kept locked on this computer and only ever goes to DeepL. On the free plan, DeepL may keep what it translates for a while; its paid plan doesn't."
+        : "Microsoft's free tier gives 2 million characters a month. In the Azure portal, make a Translator resource on the free (F0) plan; its Keys and Endpoint page has the key and its region (put the region in too). It's kept locked on this computer and only ever goes to Microsoft."),
+    ];
   }
   // the usual colour of each kind, for the colour pickers (the stylesheet has the same)
   function defaultColor(k) { return { bg: "#211b25", text: "#ece6ef", emote: "#e8c8f0", action: "#b9a6c6", whisper: "#f0a8e4", beep: "#f3d08a", ooc: "#a99bb3", farm: "#b8d4a0", system: "#8f8398", mention: "#e0609e" }[k] || "#ece6ef"; }

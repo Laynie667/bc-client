@@ -326,6 +326,8 @@
       screen: String(W.CurrentScreen || ""),
       module: String(W.CurrentModule || ""),
       connected: !!W.ServerIsConnected,
+      // (v0.18) the game's language (EN, DE, FR, RU, CN, TW, UA), for the client's own words
+      lang: String(safe(() => W.localStorage.getItem("BondageClubLanguage")) || W.TranslationLanguage || ""),
       member: P && P.MemberNumber || 0,
       name: P ? (P.Nickname || P.Name || "") : "",
       room: safe(() => W.ServerPlayerIsInChatRoom && W.ServerPlayerIsInChatRoom() && W.ChatRoomData ? W.ChatRoomData.Name : "") || "",
