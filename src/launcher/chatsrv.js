@@ -7,7 +7,7 @@
 "use strict";
 
 function createSrvView(x) {
-  // x: { st, el, input, prefs, popup, item, closeMenu, hhmm, linkify, redraw, drawChans }
+  // x: { st, el, input, prefs, popup, item, closeMenu, hhmm, linkify, words (v0.15: linkify, translated when it's another language), redraw, drawChans }
   const st = x.st;
   st.srv = new Map();     // account -> { list, hosting }
   st.srvData = new Map(); // "acct|host" -> what servers.js says about it (view, lines, dms…)
@@ -151,7 +151,7 @@ function createSrvView(x) {
       const mn = Number(ch.slice(3)), list = (d.dms || []).filter((m) => (m.mine ? m.to : m.from) === mn);
       return list.length ? list.map((m) => h("div", { class: "chat-line k-whisper" + (m.mine ? " mine" : "") },
         p.times ? h("span", { class: "chat-time" }, x.hhmm(m.t, p.clock === "12")) : null,
-        h("span", { class: "chat-body" }, m.mine ? "✉️ to " + nameIn(d, mn) + ": " : "✉️ " + (m.name || nameIn(d, mn)) + ": ", m.locked ? h("i", null, m.text) : x.linkify(m.text))))
+        h("span", { class: "chat-body" }, m.mine ? "✉️ to " + nameIn(d, mn) + ": " : "✉️ " + (m.name || nameIn(d, mn)) + ": ", m.locked ? h("i", null, m.text) : m.mine || !x.words ? x.linkify(m.text) : x.words(m.text))))
         : [h("div", { class: "chat-empty" }, "Private messages with " + nameIn(d, mn) + " show here. They're locked on your computer for them alone: the host's client passes them on but can't read them.")];
     }
     const list = d.lines.filter((m) => m.ch === ch);
@@ -163,7 +163,7 @@ function createSrvView(x) {
       out.push(h("div", { class: "chat-line k-chat" + (me ? " mine" : "") + (m.del ? " srv-del" : "") },
         p.times ? h("span", { class: "chat-time", title: new Date(m.t).toLocaleString() }, x.hhmm(m.t, p.clock === "12")) : null,
         h("span", { class: "chat-body" }, h("span", { class: "chat-name", style: "color:" + nameColor(m.from), title: "#" + m.from, onclick: (e) => personMenu(host, d, m.from, m.name, e.currentTarget, m) }, m.name || "#" + m.from), ": ",
-          m.del ? h("i", null, "(taken down)") : m.film ? ["📺 put on a film to watch together: ", filmName(d, m), " ", watchJoinBtn(host, d, m)] : m.file ? fileHead(m) : x.linkify(m.text)),
+          m.del ? h("i", null, "(taken down)") : m.film ? ["📺 put on a film to watch together: ", filmName(d, m), " ", watchJoinBtn(host, d, m)] : m.file ? fileHead(m) : me || !x.words ? x.linkify(m.text) : x.words(m.text)),
         m.del || m.film ? null : m.file ? fileBox(host, d, m) : mediaOf(host, d, m)));
     }
     return out;

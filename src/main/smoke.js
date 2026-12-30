@@ -20,10 +20,16 @@ async function waitFor(fn, ms, step = 400) {
 // timers and the page's own frames, over 3 seconds (50 timer ticks a second asked for)
 const SPEED = "new Promise((r) => { let n = 0, f = 0; const i = setInterval(() => n++, 20); const raf = () => { f++; if (go) requestAnimationFrame(raf); }; let go = true; requestAnimationFrame(raf); setTimeout(() => { go = false; clearInterval(i); r({ n, f, vis: document.visibilityState, hidden: document.hidden }); }, 3000); })";
 
-async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck, settings, state, dataDir, tabs, runQuick, home, tools, farm, chat, servers }) {
+async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck, settings, state, dataDir, tabs, runQuick, home, tools, farm, chat, servers, translator }) {
   const t0 = Date.now();
   console.log("BC Client smoke test. Throwaway data folder: " + dataDir);
   try {
+    // 0. (v0.15) the translator's engine starts in the client as built (its files outside the app's archive, for its worker)
+    if (translator) {
+      const tc = await translator.check().catch((e) => ({ error: String(e && e.message || e) }));
+      ok(tc && tc.answered, "the chat translator's engine starts" + (tc && tc.ms ? " (" + tc.ms + " ms)" : ""), tc);
+      translator.stop();
+    }
     // 1. the game's site (asked up to three times: it drops out for a moment now and then, and once was enough to sink a
     // whole test run. If it's still gone, everything after this needs it, so the test stops here and says why)
     let ver = null;

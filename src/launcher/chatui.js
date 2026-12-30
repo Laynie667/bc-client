@@ -1,7 +1,7 @@
 // (v0.9) The chat panel: docked beside the game in the client's window, or in a window of its own. Each open
 // account's chat as its game showed it, in channels, coloured by who said it and how, with search, and a line to say
 // things: they go through the game's own chat box or beep sender, so gags and rules still have their say.
-/* global document, window, bcc, h, put, S, toast, act, ChatCore, createSrvView */
+/* global document, window, bcc, h, put, S, toast, act, ChatCore, createSrvView, BccTr */
 "use strict";
 
 function createChatPanel(root, { mode = "dock" } = {}) {
@@ -45,9 +45,28 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   const sendBtn = h("button", { class: "btn main sm", onclick: () => send() }, "Send");
   const findBox = h("input", { class: "chat-find", type: "search", placeholder: "Search this account's chat and its log…", oninput: findSoon });
   put(el.foot, toBtn, input, sendBtn);
+  // (v0.15) lines in other languages, in yours (chattr.js; the translating is done in the client, on this computer)
+  const tr = window.BccTr ? BccTr.createTr({ ask: (...a) => bcc.ask(...a), prefs: () => prefs(), h, onLangs: () => { if (st.gear) drawGear(); if (prefs().translate && prefs().translate.on) drawList(); },
+    onWant: () => { st.gear = true; st.parts.add("tr"); drawGear(); drawHead(); setTimeout(() => { const t = el.gear.querySelector(".chat-part[data-part=tr]"); if (t) t.scrollIntoView({ block: "start" }); }, 0); } }) : null;
+  const words = (t) => (tr ? tr.words(t, text) : text(t));
+  const trGets = new Map();   // pair -> what's got of it so far, while it comes
+  bcc.onSrv((d) => {
+    if (!tr || !d || !d.tr) return;
+    const t = d.tr;
+    if (t.busy) {
+      const fresh = !trGets.has(t.pair);
+      trGets.set(t.pair, t);
+      if (fresh && st.gear) drawGear();   // (a download that just started: its row says so)
+      for (const e of document.querySelectorAll('[data-trget~="' + t.pair + '"]')) e.textContent = "Getting… " + (t.size ? Math.floor(100 * t.done / t.size) : 0) + "%";
+      return;
+    }
+    trGets.delete(t.pair);   // (the list is asked for again, and drawn when it comes)
+    if (t.failed && t.failed !== "stopped") toast("🌐 A language didn't come: " + t.failed, 6000);
+    tr.news(d);
+  });
   // (v0.10) player-hosted chat servers: their buttons in the channel bar, their lines, people and private messages
   const srv = createSrvView({ st, el, input, prefs: () => prefs(), popup: (...a) => popup(...a), item: (...a) => item(...a), closeMenu: () => closeMenu(),
-    hhmm: (t, twelve) => C.hhmm(t, twelve), linkify: (t) => text(t), redraw: () => { drawList(); drawFoot(); drawChans(); }, drawChans: () => drawChans(), pick: (id) => pickChan(id) });
+    hhmm: (t, twelve) => C.hhmm(t, twelve), linkify: (t) => text(t), words: (t) => words(t), redraw: () => { drawList(); drawFoot(); drawChans(); }, drawChans: () => drawChans(), pick: (id) => pickChan(id) });
   root.classList.add("chat-panel", "chat-" + mode);
   put(root, el.head, el.chans, el.gear, el.search, el.watch, el.list, el.foot);
   // (0.12.2) whether the list follows the newest line is yours to say, by scrolling: the film box coming back above it
@@ -151,14 +170,15 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     const nameCol = (mn, game) => { const mine = p.people && p.people[String(mn)]; return mine ? C.readable(mine, bgOf(p)) : p.nameColors === false ? "" : game ? C.readable(game, bgOf(p)) : ""; };
     const col = nameCol(m.from, m.color);
     const colorOf = (mn, dd) => { const x = (dd.people || []).find((q) => q.member === mn); return x ? x.color : ""; };
+    const say = (t) => (m.mine ? text(t) : words(t));
     let body;
     if (grp) body = ["🤫 to ", grp.map((x, i) => [i ? ", " : "", x.k === "beep" ? "🔔" : "", nm(x.toName, x.to, nameCol(x.to, colorOf(x.to, d)))]), ": ", text(m.text)];
     else switch (m.k) {
-      case "chat": body = [bs, nm(m.name, m.from, col), ": ", text(m.text)]; break;
-      case "whisper": body = m.mine ? ["🤫 to ", bs, nm(m.toName, m.to, nameCol(m.to, colorOf(m.to, d))), ": ", text(m.text)] : ["🤫 ", bs, nm(m.name, m.from, col), ": ", text(m.text)]; break;
+      case "chat": body = [bs, nm(m.name, m.from, col), ": ", say(m.text)]; break;
+      case "whisper": body = m.mine ? ["🤫 to ", bs, nm(m.toName, m.to, nameCol(m.to, colorOf(m.to, d))), ": ", text(m.text)] : ["🤫 ", bs, nm(m.name, m.from, col), ": ", say(m.text)]; break;
       case "beep": body = m.mine ? ["🔔 to ", bs, nm(m.toName, m.to, nameCol(m.to, "")), ": ", m.text ? text(m.text) : h("i", null, "a beep")]
-        : ["🔔 ", bs, nm(m.name, m.from, nameCol(m.from, "")), m.room ? h("span", { class: "chat-where" }, " in " + m.room) : null, ": ", m.text ? text(m.text) : h("i", null, "a beep")]; break;
-      case "emote": body = [bs, h("span", { class: "chat-emote", style: col && !(p.colors && p.colors.emote) ? "color:" + col : null }, text(m.text))]; break;
+        : ["🔔 ", bs, nm(m.name, m.from, nameCol(m.from, "")), m.room ? h("span", { class: "chat-where" }, " in " + m.room) : null, ": ", m.text ? say(m.text) : h("i", null, "a beep")]; break;
+      case "emote": body = [bs, h("span", { class: "chat-emote", style: col && !(p.colors && p.colors.emote) ? "color:" + col : null }, say(m.text))]; break;
       case "action": case "activity": body = [bs, text(m.text)]; break;
       case "room": body = ["── ", m.text || "a room", " ──"]; break;
       default: body = [text(m.text)];
@@ -363,7 +383,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     if (!st.gear) return;
     const p = prefs(), set = (o) => act(bcc.ask("chat-prefs", o));
     const tick = (on, label, o) => h("label", { class: "tick" }, h("input", { type: "checkbox", checked: !!on, onchange: (e) => set(o(e.target.checked)) }), " " + label);
-    const part = (id, title, kids) => h("details", { class: "chat-part", open: st.parts.has(id) || null, ontoggle: (e) => { if (e.target.open) st.parts.add(id); else st.parts.delete(id); } }, h("summary", null, title), h("div", { class: "chat-part-body" }, kids));
+    const part = (id, title, kids) => h("details", { class: "chat-part", "data-part": id, open: st.parts.has(id) || null, ontoggle: (e) => { if (e.target.open) st.parts.add(id); else st.parts.delete(id); } }, h("summary", null, title), h("div", { class: "chat-part-body" }, kids));
     const cName = h("input", { placeholder: "Channel name", maxlength: "30" }), cWords = h("input", { placeholder: "#numbers (and words), commas between" });
     const cKind = h("select", { title: "What kind of channel" }, h("option", { value: "priv" }, "🔒 Private group"), h("option", { value: "watch" }, "📌 Watch"));
     const colors = p.colors || {};
@@ -424,6 +444,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
         tick(p.withRoom, "Beeps I send from here say which room I'm in", (v) => ({ withRoom: v })),
         tick(p.farWhisper !== false, "Whisper and be whispered across a map room, with others on the BC Client who have this on too (gags and rules still apply; being deafened still counts)", (v) => ({ farWhisper: v })),
       ]),
+      tr ? part("tr", "🌐 Translate", trPart(p, set, tick)) : null,
       part("srv", "🏠 Servers", [
         h("label", null, "Pictures and films from links on chat servers", h("select", { onchange: (e) => set({ media: e.target.value }) },
           [["trusted", "Show them from sites people share on (Imgur, Giphy, Tenor, RedGIFs, Discord…); the rest on a click"], ["all", "Show them from any site"], ["click", "Only when I click"]]
@@ -436,6 +457,49 @@ function createChatPanel(root, { mode = "dock" } = {}) {
           h("button", { class: "btn sm", onclick: () => act(bcc.ask("chat-folder", st.acct)) }, "Open the log folder")),
       ]),
       h("p", { class: "muted small" }, "Lines are read from what your game shows, so a gagged voice stays garbled and a name the game hides stays hidden. What you send goes through the game's own chat box or beep, so gags and rules still apply."));
+  }
+  // (v0.15) the 🌐 Translate part of the settings: on or off, your language, and the languages on this computer
+  function trPart(p, set, tick) {
+    const t = p.translate || {}, to = t.to || "en", D = window.BccDetect, L = tr.langs();
+    const MB = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB";
+    const conf = (o) => set({ translate: { on: !!t.on, to, auto: t.auto !== false, ...o } });
+    const out = [
+      h("div", { class: "muted small" }, "Lines people write in another language, shown in yours. Mozilla's translator (the one Firefox uses) does it here, on this computer: the chat never goes anywhere to be translated. Each language is a download, once, from the Bergamot project's own files, only when you click Get."),
+      tick(t.on, "Show lines in other languages in mine (🌐 by them; click it for what they wrote)", (v) => ({ translate: { on: v, to, auto: t.auto !== false } })),
+      h("div", { class: "row" }, "My language ", h("select", { onchange: (e) => { e.target.blur(); conf({ to: e.target.value }); } },
+        (D ? D.LANGS : ["en"]).map((c) => h("option", { value: c, selected: c === to }, D ? D.NAMES[c] : c)))),
+      tick(t.auto !== false, "Translate them as they come (off: a 🌐 button by each, to translate it when you want)", (v) => ({ translate: { on: !!t.on, to, auto: v } })),
+    ];
+    if (L === null) { tr.refresh(); out.push(h("div", { class: "muted small" }, "Looking at what's on this computer…")); return out; }
+    if (!L.length) { out.push(h("div", { class: "muted small" }, "Translating isn't on this one yet (it's on the computer client).")); return out; }
+    // a row a language: what it takes to read it in yours (into English, then English into yours when yours isn't English)
+    const pairs = new Map(); for (const x of L) { pairs.set(x.into.pair, x.into); pairs.set(x.out.pair, x.out); }
+    const rows = (to === "en" ? [] : ["en"]).concat(L.map((x) => x.code)).filter((c) => c !== to);
+    const need = (c) => (c === "en" ? ["en" + to] : to === "en" ? [c + "en"] : [c + "en", "en" + to]).map((k) => pairs.get(k)).filter(Boolean);
+    const own = (c) => pairs.get(c === "en" ? "en" + to : c + "en");
+    out.push(h("div", { class: "chat-menu-head" }, "Languages to read in " + (D ? D.NAMES[to].replace(/ \(.*\)$/, "") : to)));
+    let used = 0; for (const x of pairs.values()) if (x.got) used += x.size;
+    for (const c of rows) {
+      const ps = need(c), miss = ps.filter((x) => !x.got), busy = ps.filter((x) => x.busy || trGets.has(x.pair)), mine = own(c);
+      const name = c === "en" ? "English" : D ? D.NAMES[c] : c;
+      const right = busy.length ? h("span", { class: "muted small", "data-trget": busy.map((x) => x.pair).join(" ") }, "Getting…")
+        : miss.length ? h("button", { class: "btn sm", title: "Downloads " + miss.map((x) => x.pair.slice(0, 2) + " → " + x.pair.slice(2)).join(" and ") + " from the Bergamot project, checked against its fingerprint", onclick: () => {
+          for (const x of miss) {
+            trGets.set(x.pair, { pair: x.pair, done: 0, size: x.size });
+            bcc.ask("tr-get", x.pair).then((r) => { if (!r || !r.ok || r.got) { trGets.delete(x.pair); if (r && !r.ok) toast("🌐 " + (r.why || "It couldn't be got"), 5000); tr.refresh(); } },
+              (e) => { trGets.delete(x.pair); toast("🌐 " + ((e && e.message) || e), 5000); tr.refresh(); });
+          }
+          drawGear();
+        } }, "Get · " + MB(miss.reduce((n, x) => n + x.size, 0)))
+          : h("span", { class: "muted small" }, "✓ ready");
+      out.push(h("div", { class: "row" }, h("span", { class: "grow" }, name),
+        right,
+        busy.length ? h("button", { class: "btn sm", onclick: () => { for (const x of busy) act(bcc.ask("tr-cancel", x.pair)); } }, "Stop") : null,
+        mine && mine.got && !busy.length ? h("button", { class: "icon", title: "Remove it from this computer (" + MB(mine.size) + ")", onclick: () => act(bcc.ask("tr-drop", mine.pair)) }, "🗑") : null));
+    }
+    if (to !== "en") out.push(h("div", { class: "muted small" }, "Every language goes through English, so reading them in yours also takes English → " + D.NAMES[to].replace(/ \(.*\)$/, "") + " (got once, for all of them)."));
+    out.push(h("div", { class: "muted small" }, used ? "On this computer: " + MB(used) + "." : "None on this computer yet."));
+    return out;
   }
   // the usual colour of each kind, for the colour pickers (the stylesheet has the same)
   function defaultColor(k) { return { bg: "#211b25", text: "#ece6ef", emote: "#e8c8f0", action: "#b9a6c6", whisper: "#f0a8e4", beep: "#f3d08a", ooc: "#a99bb3", farm: "#b8d4a0", system: "#8f8398", mention: "#e0609e" }[k] || "#ece6ef"; }
@@ -512,7 +576,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     root.style.setProperty("--chat-font", (p.font || 14) + "px");
     applyLook(p);
     // (a change to how lines look, or which show, draws them again)
-    const look = JSON.stringify([p.hidden, p.colors, p.people, p.muted, p.nameColors, p.enter, p.badges, p.clock, p.times, p.words, p.farm, p.channels, p.media]);
+    const look = JSON.stringify([p.hidden, p.colors, p.people, p.muted, p.nameColors, p.enter, p.badges, p.clock, p.times, p.words, p.farm, p.channels, p.media, p.translate]);
     const relook = look !== st.look; st.look = look;
     const open = openAccts().map((a) => a.id), active = S.tabs && S.tabs.active;
     if (active !== st.lastTab) { st.lastTab = active; st.pinned = false; }

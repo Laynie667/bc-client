@@ -1,1 +1,3 @@
 android/gradlew text eol=lf
+# (v0.15) Mozilla's translator, kept byte for byte as it came (src/translate/NOTICE.md lists its fingerprints)
+src/translate/engine/** -text

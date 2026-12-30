@@ -186,6 +186,16 @@ body.chat-page #chat { flex: 1; display: flex; flex-direction: column; min-heigh
 .chat-badge { margin-right: 3px; font-size: 0.85em; }
 .chat-line a { color: var(--info); }
 .chat-orig { color: var(--faint); font-size: 0.85em; margin-left: 4px; }
+/* (v0.15) translated lines: 🌐 before them, a click for what they wrote */
+.chat-trmark { cursor: pointer; margin-right: 3px; font-size: 0.85em; opacity: 0.75; }
+.chat-trmark:hover { opacity: 1; }
+.chat-trmark.busy { cursor: default; animation: chat-trbusy 1.2s ease-in-out infinite; }
+.chat-trmark.off { cursor: default; opacity: 0.5; }
+@keyframes chat-trbusy { 50% { opacity: 0.3; } }
+.chat-trbtn { background: none; border: 0; padding: 0 2px; cursor: pointer; font-size: 0.85em; opacity: 0.55; color: inherit; }
+.chat-trbtn:hover { opacity: 1; }
+.chat-trbtn.want { opacity: 0.3; filter: grayscale(1); }
+.chat-trbtn.want:hover { opacity: 0.9; filter: none; }
 .chat-where { color: var(--faint); font-size: 0.85em; }
 .chat-panel { --c-bg: #211b25; --c-text: #ece6ef; --c-emote: #e8c8f0; --c-action: #b9a6c6; --c-whisper: #f0a8e4; --c-beep: #f3d08a; --c-ooc: #a99bb3; --c-farm: #b8d4a0; --c-system: #8f8398; --c-mention: #e0609e; }
 .chat-list { background: var(--c-bg); color: var(--c-text); }

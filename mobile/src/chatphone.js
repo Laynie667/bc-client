@@ -199,6 +199,8 @@
       }
       case "srv-door": return { conf: {}, info: {}, hosting: false };
       case "media-find": return null;   // (looking inside a film site's page needs the computer client)
+      case "tr-langs": return [];   // (v0.15) translating is on computers for now: the translator is heavy for a phone
+      case "tr-text": case "tr-get": case "tr-drop": case "tr-cancel": return { ok: false, why: "translating is on the computer client for now" };
       default: throw new Error("no such ask: " + name);
     }
   }

@@ -377,9 +377,13 @@ for (const p of [P, V, Q, L]) p.stop();
   const re = (src) => (/(servers\/\(joined\|keys\)-\[A-Za-z0-9_-\]\{1,64\}\\+\.json\|prefs\\+\.json)/.exec(src) || [])[1];
   ok(re(java) && re(swift) && re(java).replace(/\\+/g, "\\") === re(swift).replace(/\\+/g, "\\"), "both phones keep the same chat files, and only those", { java: re(java), swift: re(swift) });
   const html = read("../mobile/src/chat.html");
-  const order = ["common.js", "chatcore.js", "media.js", "players.js", "chatsrv.js", "chatui.js", "nodeshim.js", "chatnode.js", "chatphone.js", "net.js"].map((f) => html.indexOf('src="' + f + '"'));
+  const order = ["common.js", "chatcore.js", "media.js", "players.js", "chatsrv.js", "detect.js", "chattr.js", "chatui.js", "nodeshim.js", "chatnode.js", "chatphone.js", "net.js"].map((f) => html.indexOf('src="' + f + '"'));
   ok(order.every((i, n) => i > 0 && (n === 0 || i > order[n - 1])), "the chat page loads its pieces in order (the connections last, after the page sets them up)", order);
   ok(/script-src 'self'/.test(html) && !/unsafe-inline|unsafe-eval/.test(html), "the chat page runs only its own scripts");
+  // (v0.15) translating is on computers for now: the phone's panel asks, and is told so plainly (no download, no engine)
+  ok(/case "tr-langs": return \[\];/.test(page) && /case "tr-text": case "tr-get": case "tr-drop": case "tr-cancel": return \{ ok: false/.test(page), "a phone says translating is on the computer client for now");
+  const bm = read("../tools/build-mobile.js");
+  ok(/"chattr\.js"/.test(bm) && /"translate", "detect\.js"/.test(bm) && !/engine|wasm/.test(bm), "the phone gets the language spotter and the panel's part, not the translator itself");
 }
 console.log(`\nphone: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

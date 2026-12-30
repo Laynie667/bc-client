@@ -961,5 +961,83 @@ fs.rmSync(tmp, { recursive: true, force: true });
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+// ── (v0.15) translating chat: which language a line is in, getting a language (checked by its fingerprint), the engine ──
+{
+  const { detect, LANGS } = require("../src/translate/detect.js");
+  const said = [["de", "Guten Morgen, wie geht es dir heute? Ich bin noch müde."], ["fr", "Bonjour à tous, je suis très contente de vous voir"], ["es", "No sé qué hacer con esto"],
+    ["it", "Ciao a tutti, come state? Io sono molto stanca"], ["pt", "Olá, tudo bem? Eu estou muito cansada hoje"], ["cs", "Ahoj, jak se máš? Já jsem dobře, děkuji"],
+    ["et", "Tere, kuidas läheb? Mul on väga hea meel"], ["ru", "Привет, как дела? Я очень устала сегодня"], ["uk", "Привіт, як справи? Я дуже втомилася сьогодні"], ["bg", "Здравей, как си? Аз съм много уморена днес"]];
+  const wrong = said.filter(([l, t]) => { const r = detect(t); return !(r.sure && r.lang === l); });
+  ok(!wrong.length, "each language is told apart", wrong.map(([l, t]) => [l, detect(t)]));
+  const plain = ["Good morning everyone, is the trough full yet?", "lol", "ok", "brb, getting coffee", "*smiles and hugs Moo tightly", "Moo: see you all tomorrow", "She said the café was nice", "https://example.com/a-long-link-here"];
+  const moved = plain.filter((t) => { const r = detect(t); return r.sure && r.lang !== "en"; });
+  ok(!moved.length, "English (and short chat, links, names) is never taken for another language", moved.map((t) => [t, detect(t)]));
+  ok(LANGS.length === 11 && LANGS.includes("en"), "eleven languages");
+
+  const { createTranslate, MODELS } = require("../src/main/translate.js");
+  ok(Object.keys(MODELS).length === 20 && Object.values(MODELS).every((m) => Object.entries(m).every(([k, f]) => k === "config" || (/^https:\/\/bergamot\.s3\.amazonaws\.com\/models\/[a-z]{4}\//.test(f.url) && f.size > 0 && /^[0-9a-f]{64}$/.test(f.sha256)))),
+    "the language list: 20 pairs, each file from the Bergamot project with its size and fingerprint");
+  // a pretend list and server (the real files are 20-35 MB a language)
+  const crypto = require("node:crypto");
+  const bytes = { model: Buffer.alloc(70000, 7), lex: Buffer.from("lex-bytes"), vocab: Buffer.from("vocab-bytes") };
+  const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
+  const fake = (pair, over = {}) => Object.fromEntries(Object.entries(bytes).map(([k, b]) => [k, { url: "https://bergamot.s3.amazonaws.com/models/" + pair + "/" + k + (k === "vocab" ? ".spm" : ".bin"), size: b.length, sha256: over[k] || sha(b) }]));
+  const models = { deen: fake("deen"), ende: fake("ende"), esen: fake("esen", { lex: sha(Buffer.from("something else")) }), fren: fake("fren") };
+  const fetched = [];
+  const serve = (u, o) => { fetched.push(u); const k = u.split("/").pop().split(".")[0]; const b = u.includes("/fren/") && k === "model" ? Buffer.alloc(90000, 1) : bytes[k]; return Promise.resolve(new Response(b, { status: 200 })); };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-tr-"));
+  const news = [];
+  const T = createTranslate({ dir, models, fetchImpl: serve, emit: (d) => news.push(d.tr) });
+  const until = async (f, ms = 4000) => { const end = Date.now() + ms; while (Date.now() < end) { if (f()) return true; await new Promise((r) => setTimeout(r, 20)); } return !!f(); };
+  ok(!T.has("deen") && T.langs().find((l) => l.code === "de").into.size === 70000 + 9 + 11, "nothing got yet; each language says its size");
+  const g = await T.get("deen");
+  ok(g.ok && g.busy, "getting German starts", g);
+  ok(await until(() => news.some((n) => n.pair === "deen" && n.got)), "...and comes", news);
+  ok(T.has("deen") && ["model.bin", "lex.bin", "vocab.spm"].every((f) => fs.existsSync(path.join(dir, "deen", f))) && !fs.readdirSync(path.join(dir, "deen")).some((f) => f.endsWith(".part")), "...kept in its own folder, whole");
+  ok(fetched.every((u) => u.startsWith("https://bergamot.s3.amazonaws.com/models/deen/")) && fetched.length === 3, "only its own three files were fetched", fetched);
+  await T.get("esen");
+  ok(await until(() => news.some((n) => n.pair === "esen" && n.failed)), "a file that doesn't match its fingerprint...");
+  ok(/fingerprint/.test(news.find((n) => n.pair === "esen" && n.failed).failed) && !T.has("esen") && !fs.readdirSync(path.join(dir, "esen")).some((f) => /lex/.test(f)), "...isn't kept", news.filter((n) => n.pair === "esen"));
+  await T.get("fren");
+  ok(await until(() => news.some((n) => n.pair === "fren" && n.failed)) && /bigger/.test(news.find((n) => n.pair === "fren" && n.failed).failed) && !T.has("fren"), "one bigger than it should be is stopped and thrown away");
+  ok(!(await T.get("xxyy")).ok && !(await T.get("../x")).ok, "a language not on the list can't be asked for");
+  ok(JSON.stringify(T.route("es", "de")) === '["esen","ende"]' && JSON.stringify(T.route("de", "en")) === '["deen"]' && T.route("en", "en") === null, "other languages go through English");
+  const miss = await T.translate("No sé qué hacer con esto", "", "de");
+  ok(!miss.ok && miss.from === "es" && /isn't on this computer/.test(miss.why) && miss.missing.includes("esen"), "a line needing a language not got says so", miss);
+  ok((await T.translate("Good morning everyone, is the trough full yet?", "", "en")).same, "a line already in yours is left as it is");
+  ok(!(await T.translate("lol ok", "", "en")).ok, "a line too short to tell isn't translated");
+  await T.drop("deen");
+  ok(!T.has("deen") && !fs.existsSync(path.join(dir, "deen")), "removing a language takes its folder away");
+  T.stop();
+  fs.rmSync(dir, { recursive: true, force: true });
+
+  // Mozilla's files, as they came (their fingerprints are in the notice that goes with them)
+  const notice = fs.readFileSync(new URL("../src/translate/NOTICE.md", import.meta.url), "utf8");
+  const listed = [...notice.matchAll(/\| `([\w.-]+)` \| `([0-9a-f]{64})` \|/g)];
+  const changed = listed.filter(([, f, h]) => sha(fs.readFileSync(new URL("../src/translate/engine/" + f, import.meta.url))) !== h).map(([, f]) => f);
+  ok(listed.length === 3 && !changed.length, "the translator's own files are just as they came (MPL-2.0, its notice)", changed);
+  // the engine itself, on this computer: it starts in its worker thread, with its files found the right way here
+  const { Worker } = require("node:worker_threads");
+  const w = new Worker(path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..", "src", "translate", "start.js"));
+  let id = 0; const wait = new Map();
+  w.on("message", (m) => { const f = wait.get(m.id); if (f) { wait.delete(m.id); f(m); } });
+  const ask = (name, ...args) => new Promise((res) => { const i = ++id; wait.set(i, res); w.postMessage({ id: i, name, args }); setTimeout(() => res({ error: { message: "no answer" } }), 20000); });
+  const t0 = Date.now(), init = await ask("initialize", { cacheSize: 0 });
+  ok(!init.error, "the translator's engine starts here (" + (Date.now() - t0) + " ms)", init.error);
+  const hasM = await ask("hasTranslationModel", { from: "de", to: "en" });
+  ok(hasM.result === false, "...with no language in it until one's given", hasM);
+  // a whole translation, when German is on this computer (BCC_TR_DIR: a folder with deen/ in it)
+  const real = process.env.BCC_TR_DIR && fs.existsSync(path.join(process.env.BCC_TR_DIR, "deen")) ? process.env.BCC_TR_DIR : "";
+  await w.terminate();
+  if (real) {
+    const R = createTranslate({ dir: real });
+    const r = await R.translate("Guten Morgen! Wie geht es dir heute?", "", "en");
+    ok(r.ok && /morning/i.test(r.text) && r.from === "de", "German into English, for real: " + JSON.stringify(r.text), r);
+    const both = await Promise.all(["Ich bin müde.", "Das ist sehr schön, danke!"].map((t) => R.translate(t, "de", "en")));
+    ok(both.every((x) => x.ok && x.text), "two lines at once", both);
+    R.stop();
+  }
+}
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

@@ -52,7 +52,7 @@ const DEFAULTS = { site: "elementfx", gameCheckMin: 30, autoUpdateAddons: true, 
 if (!THROWAWAY && !app.requestSingleInstanceLock()) { app.quit(); }
 
 let home = null;
-let toolsQuit = null, fitsFlush = null, fitsStats = null, chatFlush = null, serversFlush = null;   // (stops a studio the client started, when it quits)
+let toolsQuit = null, fitsFlush = null, fitsStats = null, chatFlush = null, serversFlush = null, translateStop = null;   // (stops a studio the client started, when it quits)
 let powerNow = { total: 0, gpuMem: 0, gpuCpu: 0 };
 const state = { game: { newest: "", checkedAt: 0, checking: false, progress: "" }, compat: null, gpu: { started: GPU, card: "", accel: {} } };
 
@@ -84,6 +84,9 @@ app.whenReady().then(async () => {
       media: ["trusted", "all", "click"].includes(o.media) ? o.media : d.media,
       // (v0.12) whispers across a map room, with others on the BC Client who have it on too
       farWhisper: o.farWhisper !== false,
+      // (v0.15) lines in other languages in yours: on, your language, by themselves or on a click
+      translate: (() => { const t = o.translate && typeof o.translate === "object" ? o.translate : {}; const L = ["en", "de", "fr", "es", "it", "pt", "cs", "et", "ru", "uk", "bg"];
+        return { on: !!t.on, to: L.includes(t.to) ? t.to : "en", auto: t.auto !== false }; })(),
       // (v0.9.1) the look: channels left out, colours, a colour of your own for some names, people whose lines are hidden here
       hidden: (Array.isArray(o.hidden) ? o.hidden : []).filter((c) => CHAT_CHANS.includes(c)),
       colors: Object.fromEntries(CHAT_COLORS.filter((k) => o.colors && /^#[0-9a-f]{6}$/i.test(String(o.colors[k]))).map((k) => [k, String(o.colors[k]).toLowerCase()])),
@@ -390,6 +393,12 @@ app.whenReady().then(async () => {
     emit: (d) => { for (const wc of chatPages()) wc.send("L:srv", d); },
     log: (k, s) => { try { logbook.event(null, k, s); } catch (e) { /* fine */ } } });
   serversFlush = () => { servers.flush(); servers.stop(); };
+  // (v0.15) translating chat, on this computer (src/main/translate.js); its news goes the way the servers' does
+  const { createTranslate } = require("./translate");
+  const translator = createTranslate({ dir: path.join(dataDir, "translate"), emit: (d) => { for (const wc of chatPages()) wc.send("L:srv", d); },
+    log: (k, s) => { try { logbook.event(null, k, s); } catch (e) { /* fine */ } },
+    workerFile: path.join(__dirname, "..", "translate", "start.js").replace("app.asar" + path.sep, "app.asar.unpacked" + path.sep) });
+  translateStop = () => translator.stop();
   // (0.12.3) a server that won't start is said in the logbook, and the client opens anyway
   try { servers.boot(accounts.all().map((a) => a.id)); } catch (e) { try { logbook.event(null, "error", "Couldn't start the chat servers: " + ((e && e.message) || e)); } catch (e2) { /* fine */ } }
   ipcMain.on("bcc:net", (e, b) => { const w = games.fromSender(e.sender); if (w) servers.fromGame(w.id, b); });
@@ -599,7 +608,7 @@ app.whenReady().then(async () => {
   // the home window may ask anything below; a popped-out game's own bar only a few things, and only about its own game
   const BAR_ASKS = new Set(["state", "stage", "tab-menu", "pop-in", "quick", "show-home", "close", "reload", "tab"]);
   const CHAT_ASKS = new Set(["state", "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-dock", "chat-folder", "tab", "srv-list", "srv-get", "srv-host", "srv-stop", "srv-join", "srv-do", "srv-dm", "media-find",
-    "srv-ticket", "srv-share", "srv-fetch"]);
+    "srv-ticket", "srv-share", "srv-fetch", "tr-langs", "tr-get", "tr-cancel", "tr-drop", "tr-text"]);
   const L = (name, fn) => ipcMain.handle("L:" + name, async (e, ...a) => {
     if (home && !home.isDestroyed() && e.sender === home.webContents) return fn(...a);
     if (chatWin && !chatWin.isDestroyed() && e.sender === chatWin.webContents) { if (CHAT_ASKS.has(name)) return fn(...a); throw new Error("the chat window can't ask that"); }
@@ -767,6 +776,13 @@ app.whenReady().then(async () => {
   L("srv-do", (acct, hostMn, m) => servers.act(String(acct || ""), Number(hostMn), m && typeof m === "object" ? m : null));
   L("srv-dm", (acct, hostMn, to, text) => servers.sendDm(String(acct || ""), Number(hostMn), Number(to), String(text || "")));
   // (v0.14) the second way in, for every server this client hosts: on or off, its port, an address of the host's own
+  // (v0.15) translating: the languages (got or not), getting or removing one, a line in another language in yours
+  const pairOk = (p) => (typeof p === "string" && /^[a-z]{4}$/.test(p) ? p : "");
+  L("tr-langs", () => translator.langs());
+  L("tr-get", (pair) => translator.get(pairOk(pair)));
+  L("tr-cancel", (pair) => translator.cancel(pairOk(pair)));
+  L("tr-drop", (pair) => translator.drop(pairOk(pair)));
+  L("tr-text", (text, from, to) => translator.translate(String(text || "").slice(0, 1000), /^[a-z]{2}$/.test(from) ? from : "", /^[a-z]{2}$/.test(to) ? to : "en"));
   L("srv-door", (o) => (o && typeof o === "object" ? servers.doorSet({ on: o.on, port: o.port, addr: o.addr }) : servers.doorGet()));
   // (v0.13) sharing your own files. The page never names a file on this computer: it gets a one-time ticket for one the
   // person picked in the file box or dropped (the preload makes that ticket from the real file, which a page's own
@@ -907,7 +923,7 @@ app.whenReady().then(async () => {
     setInterval(addonTick, Math.max(1, settings.addonCheckHours) * 3600000);
     showHome();
   } else {
-    require("./smoke").run({ app, games, accounts, addons, logbook, runCompat, gameCheck, settings: () => settings, state, dataDir, tabs, runQuick, home: () => home, tools, farm: { alerts: () => alerts }, chat: { get: (id) => chatStore.get(id), win: () => chatWin }, servers });
+    require("./smoke").run({ app, games, accounts, addons, logbook, runCompat, gameCheck, settings: () => settings, state, dataDir, tabs, runQuick, home: () => home, tools, farm: { alerts: () => alerts }, chat: { get: (id) => chatStore.get(id), win: () => chatWin }, servers, translator });
   }
 
   app.on("second-instance", () => { makeHome(); const h = home; if (h.isMinimized()) h.restore(); h.show(); h.focus(); });
@@ -924,4 +940,4 @@ function startFailed(e) {
 }
 
 app.on("window-all-closed", () => { flushAll(); try { if (chatFlush) chatFlush(); } catch (e) { /* fine */ } app.quit(); });
-app.on("before-quit", () => { flushAll(); try { if (chatFlush) chatFlush(); } catch (e) { /* fine */ } try { if (serversFlush) serversFlush(); } catch (e) { /* fine */ } try { if (fitsFlush) fitsFlush(); } catch (e) { /* fine */ } try { if (toolsQuit) toolsQuit(); } catch (e) { /* fine */ } });
+app.on("before-quit", () => { flushAll(); try { if (chatFlush) chatFlush(); } catch (e) { /* fine */ } try { if (serversFlush) serversFlush(); } catch (e) { /* fine */ } try { if (translateStop) translateStop(); } catch (e) { /* fine */ } try { if (fitsFlush) fitsFlush(); } catch (e) { /* fine */ } try { if (toolsQuit) toolsQuit(); } catch (e) { /* fine */ } });
