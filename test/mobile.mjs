@@ -377,7 +377,7 @@ for (const p of [P, V, Q, L]) p.stop();
   const re = (src) => (/(servers\/\(joined\|keys\)-\[A-Za-z0-9_-\]\{1,64\}\\+\.json\|prefs\\+\.json)/.exec(src) || [])[1];
   ok(re(java) && re(swift) && re(java).replace(/\\+/g, "\\") === re(swift).replace(/\\+/g, "\\"), "both phones keep the same chat files, and only those", { java: re(java), swift: re(swift) });
   const html = read("../mobile/src/chat.html");
-  const order = ["common.js", "chatcore.js", "media.js", "players.js", "chatsrv.js", "langs.js", "fasttext_wasm.js", "detect.js", "online.js", "chattr.js", "chatui.js", "nodeshim.js", "chatnode.js", "chatphone.js", "net.js"].map((f) => html.indexOf('src="' + f + '"'));
+  const order = ["i18n.js", "i18n-words.js", "common.js", "chatcore.js", "media.js", "players.js", "chatsrv.js", "langs.js", "fasttext_wasm.js", "detect.js", "online.js", "chattr.js", "chatui.js", "nodeshim.js", "chatnode.js", "chatphone.js", "net.js"].map((f) => html.indexOf('src="' + f + '"'));
   ok(order.every((i, n) => i > 0 && (n === 0 || i > order[n - 1])), "the chat page loads its pieces in order (the connections last, after the page sets them up)", order);
   ok(/script-src 'self' 'wasm-unsafe-eval';/.test(html) && !/unsafe-inline|'unsafe-eval'/.test(html), "the chat page runs only its own scripts (and the language spotter's WebAssembly)");
   // (v0.17) on a phone, translating is online: the page may reach Google's translate address (and nothing else new),
@@ -387,6 +387,17 @@ for (const p of [P, V, Q, L]) p.stop();
   ok(/case "tr-spotter":[^]*?get\("fasttext_wasm\.wasm"\)[^]*?get\("lid\.176\.ftz"\)/.test(page) && /phoneTr\(\)/.test(page), "...its spotter from the app's own files, and it stays online-only");
   const bm = read("../tools/build-mobile.js");
   ok(/"chattr\.js"/.test(bm) && /\["detect\.js", "langs\.js", "online\.js"\]/.test(bm) && /"fasttext_wasm\.wasm", "lid\.176\.ftz"/.test(bm) && !/"engine"|translator-worker/.test(bm), "the phone gets the spotter, the names and the online translator, not the on-computer translator");
+  // (v0.18) the app's own words: i18n.js and every list there is, in both pages before anything that shows words
+  const home = read("../mobile/src/index.html");
+  const homeOrder = ["i18n.js", "i18n-words.js", "shared.js", "core.js", "app.js"].map((f) => home.indexOf('src="' + f + '"'));
+  ok(homeOrder.every((i, n) => i > 0 && (n === 0 || i > homeOrder[n - 1])), "the home screen loads the app's words first, then its pieces in order", homeOrder);
+  ok(/"i18n\.js"/.test(bm) && /"i18n-words\.js"/.test(bm), "the phone gets i18n.js and the lists of words");
+  const { i18nWords } = require("../tools/build-mobile.js");
+  const wctx = vm.createContext({ console: { warn() {} } }); wctx.window = wctx;
+  let wErr = null; try { vm.runInContext(i18nWords(), wctx); } catch (x) { wErr = x; }
+  const ldir = new URL("../src/launcher/i18n/", import.meta.url), lists = fs.existsSync(ldir) ? fs.readdirSync(ldir).filter((f) => /\.js$/.test(f)) : [];
+  ok(!wErr && wctx.BccWords && typeof wctx.BccWords === "object", "the phone's lists of words load as one script (with none there yet too)", wErr && wErr.message);
+  ok(lists.every((f) => wctx.BccWords && wctx.BccWords[f.replace(/\.js$/, "")]), "...with every list src/launcher/i18n/ has", lists.filter((f) => !(wctx.BccWords || {})[f.replace(/\.js$/, "")]));
 }
 console.log(`\nphone: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

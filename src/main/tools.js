@@ -10,11 +10,12 @@ const fs = require("node:fs");
 const os = require("node:os");
 const { spawn } = require("node:child_process");
 const { WebContentsView, Menu, shell, dialog } = require("electron");
+const { T } = require("../launcher/i18n.js");
 
 const TOOLS = {
-  studio: { path: "/", label: "Outfit studio" },
-  map: { path: "/map", label: "Map studio" },
-  trance: { path: "/trance", label: "Trance editor" },
+  studio: { path: "/", label: T.k("Outfit studio") },
+  map: { path: "/map", label: T.k("Map studio") },
+  trance: { path: "/trance", label: T.k("Trance editor") },
 };
 
 function createTools(ctx) {
@@ -93,7 +94,7 @@ function createTools(ctx) {
 
   // ── the tabs ────────────────────────────────────────────────────
   async function openTool(tool, { select = true } = {}) {
-    const T = TOOLS[tool]; if (!T) return { ok: false, why: "no such studio page" };
+    const tl = TOOLS[tool]; if (!tl) return { ok: false, why: "no such studio page" };
     const id = "tool:" + tool;
     if (open.has(id)) { ctx.tabs.choose(id); return { ok: true }; }
     const up = await ensure();
@@ -123,10 +124,10 @@ function createTools(ctx) {
       else if (m && k === "-") { e.preventDefault(); wc.setZoomLevel(Math.max(-4, wc.getZoomLevel() - 0.5)); }
       else if (m && k === "0") { e.preventDefault(); wc.setZoomLevel(0); }
     });
-    wc.on("render-process-gone", (_e, d) => { if (d.reason !== "clean-exit" && !wc.isDestroyed()) { ctx.event(T.label + " crashed (" + d.reason + "); reloading it."); setTimeout(() => { if (!wc.isDestroyed()) wc.reload(); }, 800); } });
+    wc.on("render-process-gone", (_e, d) => { if (d.reason !== "clean-exit" && !wc.isDestroyed()) { ctx.event(tl.label + " crashed (" + d.reason + "); reloading it."); setTimeout(() => { if (!wc.isDestroyed()) wc.reload(); }, 800); } });
     wc.on("destroyed", () => { if (open.get(id) === t) { open.delete(id); ctx.tabs.remove(id); ctx.onChange(); } });
     ctx.tabs.add(id, view, { kind: "tool", select });
-    wc.loadURL(base() + T.path).catch(() => { /* the page shows the error */ });
+    wc.loadURL(base() + tl.path).catch(() => { /* the page shows the error */ });
     ctx.onChange();
     return { ok: true };
   }
@@ -143,17 +144,17 @@ function createTools(ctx) {
     const t = open.get(id); if (!t) return;
     const popped = ctx.tabs.popped(id);
     const tpl = [
-      { label: "Reload", click: () => t.wc.reload() },
-      { label: "Open in my browser", click: () => shell.openExternal(t.wc.getURL() || base() + TOOLS[t.tool].path).catch(() => {}) },
+      { label: T("Reload"), click: () => t.wc.reload() },
+      { label: T("Open in my browser"), click: () => shell.openExternal(t.wc.getURL() || base() + TOOLS[t.tool].path).catch(() => {}) },
       { type: "separator" },
-      popped ? { label: "Put back in the tabs", click: () => ctx.tabs.popIn(id) } : { label: "Pop out into its own window", click: () => ctx.tabs.popOut(id) },
-      { label: "Zoom", submenu: [{ label: "Bigger", click: () => t.wc.setZoomLevel(Math.min(4, t.wc.getZoomLevel() + 0.5)) }, { label: "Smaller", click: () => t.wc.setZoomLevel(Math.max(-4, t.wc.getZoomLevel() - 0.5)) }, { label: "Normal", click: () => t.wc.setZoomLevel(0) }] },
-      { label: "Developer tools", click: () => t.wc.toggleDevTools() },
+      popped ? { label: T("Put back in the tabs"), click: () => ctx.tabs.popIn(id) } : { label: T("Pop out into its own window"), click: () => ctx.tabs.popOut(id) },
+      { label: T("Zoom"), submenu: [{ label: T("Bigger"), click: () => t.wc.setZoomLevel(Math.min(4, t.wc.getZoomLevel() + 0.5)) }, { label: T("Smaller"), click: () => t.wc.setZoomLevel(Math.max(-4, t.wc.getZoomLevel() - 0.5)) }, { label: T("Normal"), click: () => t.wc.setZoomLevel(0) }] },
+      { label: T("Developer tools"), click: () => t.wc.toggleDevTools() },
       { type: "separator" },
-      { label: "The studio's messages…", click: () => ctx.showHome("settings") },
-      studio.ours ? { label: "Restart the studio", click: () => restart() } : { label: "Started outside the client (from its .bat)", enabled: false },
+      { label: T("The studio's messages…"), click: () => ctx.showHome("settings") },
+      studio.ours ? { label: T("Restart the studio"), click: () => restart() } : { label: T("Started outside the client (from its .bat)"), enabled: false },
       { type: "separator" },
-      { label: "Close", click: () => closeTool(id) },
+      { label: T("Close"), click: () => closeTool(id) },
     ];
     Menu.buildFromTemplate(tpl).popup({ window: ctx.tabs.hostOf(id) || undefined });
   }
@@ -169,12 +170,12 @@ function createTools(ctx) {
 
   function menuItems() {
     const dir = folder();
-    if (!dir && studio.state !== "up") return [{ label: "Studio: pick the farm folder in Settings…", click: () => ctx.showHome("settings") }];
-    return Object.entries(TOOLS).map(([k, T]) => ({ label: T.label, click: () => openTool(k).then((r) => { if (!r.ok) dialog.showMessageBox(ctx.home(), { type: "warning", title: "BC Client", message: T.label + " couldn't open", detail: r.why }); }) }));
+    if (!dir && studio.state !== "up") return [{ label: T("Studio: pick the farm folder in Settings…"), click: () => ctx.showHome("settings") }];
+    return Object.entries(TOOLS).map(([k, tl]) => ({ label: T(tl.label), click: () => openTool(k).then((r) => { if (!r.ok) dialog.showMessageBox(ctx.home(), { type: "warning", title: "BC Client", message: T("{0} couldn't open", T(tl.label)), detail: r.why }); }) }));
   }
 
   async function pickFolder() {
-    const r = await dialog.showOpenDialog(ctx.home(), { title: "The farm folder (the one with studio in it)", properties: ["openDirectory"], defaultPath: folder() || os.homedir() });
+    const r = await dialog.showOpenDialog(ctx.home(), { title: T("The farm folder (the one with studio in it)"), properties: ["openDirectory"], defaultPath: folder() || os.homedir() });
     if (r.canceled || !r.filePaths[0]) return { ok: false };
     const dir = r.filePaths[0];
     if (!isFarm(dir)) return { ok: false, why: "there's no studio/server.mjs in " + dir };
@@ -185,8 +186,8 @@ function createTools(ctx) {
   return {
     openTool, closeTool, toolMenu, menuItems, ensure, stop, restart, pickFolder, folder,
     order: () => [...open.keys()],
-    title: (id) => { const t = open.get(id); return t ? (TOOLS[t.tool].label + " — BC Client") : "BC Client"; },
-    tabs: () => [...open.values()].map((t) => ({ id: t.id, tool: t.tool, label: TOOLS[t.tool].label, title: t.title })),
+    title: (id) => { const t = open.get(id); return t ? (T(TOOLS[t.tool].label) + " — BC Client") : "BC Client"; },
+    tabs: () => [...open.values()].map((t) => ({ id: t.id, tool: t.tool, label: T(TOOLS[t.tool].label), title: t.title })),
     state: () => ({ state: studio.state, ours: studio.ours, why: studio.why, port: port(), folder: folder(), set: String(ctx.settings().studioFolder || ""), out: studio.out.slice(-40), since: studio.startedAt }),
     has: (id) => open.has(id),
     quitting() { if (studio.ours && studio.child) { try { studio.child.kill(); } catch (e) { /* gone */ } } },

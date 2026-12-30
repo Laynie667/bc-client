@@ -355,7 +355,8 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let q = chatQ
         chatQ = []
         chatReady = true
-        chatPost(["t": "boot", "acct": acct, "label": label, "shown": chatShown, "files": files])
+        // (v0.18) uiLang: the app's words as picked in its Settings ("" = the phone's language)
+        chatPost(["t": "boot", "acct": acct, "label": label, "shown": chatShown, "files": files, "uiLang": boot["uiLang"] as? String ?? ""])
         for s in q { chatWeb?.evaluateJavaScript("window.__bccChatIn&&window.__bccChatIn(" + Files.jsString(s) + ")", completionHandler: nil) }
         if chatWanted { chatWanted = false; showChat() }
     }

@@ -89,5 +89,5 @@ translator, 10 languages to and from English, each one fetched only when you cli
 original). **0.16.0 (Dec 30):** what you type, in the language picked for whoever it goes to (suggested from what they
 write). **0.17.0 (Dec 30):** online by default (Google; Laynie: "since BC is a online game, why would we need it to work
 offline for the chat?"), Firefox's language spotter (58 languages to pick from, any language Google knows read), the
-on-computer choice moved to Firefox's own newer files, and phones. Still to come: your own DeepL or Microsoft key, and
-the client's own words in the game's seven languages.
+on-computer choice moved to Firefox's own newer files, and phones. **0.18.0:** your own DeepL or Microsoft key (Google
+standing in when it can't), and the client's own words in the game's seven languages, starting in the game's.

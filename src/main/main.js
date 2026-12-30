@@ -263,7 +263,7 @@ app.whenReady().then(async () => {
     saveSettings();
     if (last) {
       logbook.event("", "update", `The game is at ${ver} now (was ${last}). Checking your add-ons against it.`);
-      try { if (Notification.isSupported()) new Notification({ title: "BC Client", body: `Update day: the game is at ${ver}. Checking your add-ons against it.` }).show(); } catch (e) { /* fine */ }
+      try { if (Notification.isSupported()) new Notification({ title: "BC Client", body: I18N.T("Update day: the game is at {0}. Checking your add-ons against it.", ver) }).show(); } catch (e) { /* fine */ }
     }
     runCompat({ from: last || undefined, to: ver });
   }
@@ -296,6 +296,7 @@ app.whenReady().then(async () => {
     if (was && was !== uiLang) { if (appMenu) appMenu(); changed(); }
     return uiLang;
   }
+  uiLangNow();   // (at once, for the menus and boxes made before any page asks)
 
   // ── the home window ──────────────────────────────────────────────
   let changeTimer = 0;
@@ -333,8 +334,8 @@ app.whenReady().then(async () => {
       if (!me.__sure && signedIn.length && !THROWAWAY) {
         e.preventDefault();
         const names = signedIn.map((id) => (accounts.get(id) || {}).label).join(", ");
-        dialog.showMessageBox(me, { type: "question", buttons: ["Close them", "Keep them open"], defaultId: 0, cancelId: 1, title: "BC Client",
-          message: `Close the client's window and its game tabs?`, detail: `${names} ${signedIn.length > 1 ? "are" : "is"} signed in. Closing signs out of the game. (A game popped out into its own window stays open.)` })
+        dialog.showMessageBox(me, { type: "question", buttons: [I18N.T("Close them"), I18N.T("Keep them open")], defaultId: 0, cancelId: 1, title: "BC Client",
+          message: I18N.T("Close the client's window and its game tabs?"), detail: I18N.T.n(signedIn.length, "{1} is signed in. Closing signs out of the game. (A game popped out into its own window stays open.)", "{1} are signed in. Closing signs out of the game. (A game popped out into its own window stays open.)", names) })
           .then((r) => { if (r.response === 0) { me.__sure = true; me.close(); } }).catch(() => { /* fine */ });
         return;
       }
@@ -460,7 +461,7 @@ app.whenReady().then(async () => {
       if (!Notification.isSupported()) return;
       const hide = settings.alertsPrivate;
       const title = (a.who ? a.who + " · " : "") + (hide ? a.name : (a.title || a.name));
-      const body = hide ? "Something happened. Open the client to see." : (a.body || (a.title ? a.name : ""));
+      const body = hide ? I18N.T("Something happened. Open the client to see.") : (a.body || (a.title ? a.name : ""));
       const note = new Notification({ title, body, icon: ICON, silent: !a.important, urgency: a.important ? "critical" : "normal" });
       note.on("click", () => { shownAlerts.delete(a.n); readAlerts(a.acct); if (games.get(a.acct)) tabs.choose(a.acct); else showHome("farm"); });
       note.on("close", () => shownAlerts.delete(a.n));
@@ -657,12 +658,12 @@ app.whenReady().then(async () => {
   // the strip's +: open an account (or a studio page)
   L("open-menu", () => {
     const closed = accounts.all().filter((a) => !games.get(a.id));
-    const tpl = closed.length ? closed.map((a) => ({ label: "Open " + a.label.replace(/&/g, "&&"), click: () => games.open(a.id) }))
-      .concat([{ label: "In safe mode (no add-ons)", submenu: closed.map((a) => ({ label: a.label.replace(/&/g, "&&"), click: () => games.open(a.id, { safe: true }) })) }])
-      : [{ label: accounts.all().length ? "Every account is open" : "No accounts yet: add one on Home", enabled: false }];
+    const tpl = closed.length ? closed.map((a) => ({ label: I18N.T("Open {0}", a.label.replace(/&/g, "&&")), click: () => games.open(a.id) }))
+      .concat([{ label: I18N.T("In safe mode (no add-ons)"), submenu: closed.map((a) => ({ label: a.label.replace(/&/g, "&&"), click: () => games.open(a.id, { safe: true }) })) }])
+      : [{ label: accounts.all().length ? I18N.T("Every account is open") : I18N.T("No accounts yet: add one on Home"), enabled: false }];
     const tools = toolMenuItems();
     if (tools.length) tpl.push({ type: "separator" }, ...tools);
-    tpl.push({ type: "separator" }, { label: "Accounts on Home…", click: () => showHome("accounts") });
+    tpl.push({ type: "separator" }, { label: I18N.T("Accounts on Home…"), click: () => showHome("accounts") });
     Menu.buildFromTemplate(tpl).popup({ window: makeHome() });
     return true;
   });
@@ -722,7 +723,7 @@ app.whenReady().then(async () => {
   L("addon-known", async (id) => { const a = await addons.installKnown(id); changed(); return a; });
   L("addon-url", async (url) => { const a = await addons.installUrl(url); changed(); return a; });
   L("addon-file", async () => {
-    const r = await dialog.showOpenDialog(home, { title: "Add an add-on from a file", properties: ["openFile"], filters: [{ name: "Userscripts", extensions: ["js"] }] });
+    const r = await dialog.showOpenDialog(home, { title: I18N.T("Add an add-on from a file"), properties: ["openFile"], filters: [{ name: I18N.T("Userscripts"), extensions: ["js"] }] });
     if (r.canceled || !r.filePaths[0]) return null;
     const a = addons.installFile(r.filePaths[0]); changed(); return a;
   });
@@ -730,7 +731,7 @@ app.whenReady().then(async () => {
   L("addon-look", (text) => addons.inspect({ text: String(text || "") }));
   L("addon-look-file", async (p) => {
     if (!p) {
-      const r = await dialog.showOpenDialog(home, { title: "Add an add-on from a file", properties: ["openFile"], filters: [{ name: "Userscripts", extensions: ["js", "mjs"] }] });
+      const r = await dialog.showOpenDialog(home, { title: I18N.T("Add an add-on from a file"), properties: ["openFile"], filters: [{ name: I18N.T("Userscripts"), extensions: ["js", "mjs"] }] });
       if (r.canceled || !r.filePaths[0]) return null;
       p = r.filePaths[0];
     }
@@ -886,7 +887,7 @@ app.whenReady().then(async () => {
     });
   });
   L("save-text", async (text, name) => {
-    const r = await dialog.showSaveDialog(home, { title: "Save the report", defaultPath: path.join(app.getPath("documents"), name || "bc-bug-report.md"), filters: [{ name: "Text", extensions: ["md", "txt"] }] });
+    const r = await dialog.showSaveDialog(home, { title: I18N.T("Save the report"), defaultPath: path.join(app.getPath("documents"), name || "bc-bug-report.md"), filters: [{ name: I18N.T("Text"), extensions: ["md", "txt"] }] });
     if (r.canceled || !r.filePath) return null;
     fs.writeFileSync(r.filePath, String(text)); return r.filePath;
   });
@@ -897,8 +898,8 @@ app.whenReady().then(async () => {
   L("restart", async () => {
     const signedIn = games.all().filter((w) => w.status.member);
     if (signedIn.length && !THROWAWAY) {
-      const r = await dialog.showMessageBox(home, { type: "question", buttons: ["Restart", "Not now"], defaultId: 0, cancelId: 1, title: "BC Client",
-        message: "Restart the client?", detail: signedIn.map((w) => (accounts.get(w.id) || {}).label || "A game").join(", ") + (signedIn.length > 1 ? " are" : " is") + " signed in. Restarting signs out of the game; the client opens your games again if you've set them to." });
+      const r = await dialog.showMessageBox(home, { type: "question", buttons: [I18N.T("Restart"), I18N.T("Not now")], defaultId: 0, cancelId: 1, title: "BC Client",
+        message: I18N.T("Restart the client?"), detail: I18N.T.n(signedIn.length, "{1} is signed in. Restarting signs out of the game; the client opens your games again if you've set them to.", "{1} are signed in. Restarting signs out of the game; the client opens your games again if you've set them to.", signedIn.map((w) => (accounts.get(w.id) || {}).label || I18N.T("A game")).join(", ")) });
       if (r.response !== 0) return false;
     }
     if (home && !home.isDestroyed()) home.__sure = true;
@@ -990,7 +991,7 @@ function startFailed(e) {
   const why = String((e && (e.stack || e.message)) || e);
   console.error("BC Client couldn't start: " + why);
   if (home && !home.isDestroyed()) return;
-  if (!THROWAWAY) { try { dialog.showErrorBox("BC Client couldn't start", "Something went wrong while it was starting:\n\n" + why.slice(0, 1500) + "\n\nStarting it again may help. If it keeps happening, a screenshot of this helps whoever looks after your client fix it."); } catch (e2) { /* fine */ } }
+  if (!THROWAWAY) { try { dialog.showErrorBox(I18N.T("BC Client couldn't start"), I18N.T("Something went wrong while it was starting:\n\n{0}\n\nStarting it again may help. If it keeps happening, a screenshot of this helps whoever looks after your client fix it.", why.slice(0, 1500))); } catch (e2) { /* fine */ } }
   app.exit(1);
 }
 

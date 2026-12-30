@@ -7,21 +7,23 @@
 //              "c:<id>"    one of your own
 "use strict";
 
+// (v0.18) the words below go in the client's language lists (T.k marks them; the page shows them with T())
+const T = { k: (s) => s };
 const KINDS = {
-  say: "Say in chat",
-  fill: "Put in the chat box (you send it)",
-  room: "A room button",
-  screen: "Open a game screen",
-  ext: "Open an add-on's page",
-  command: "An add-on's menu command",
-  tab: "Go to another tab",
-  url: "Open a web page",
-  tool: "Open a studio page",
+  say: T.k("Say in chat"),
+  fill: T.k("Put in the chat box (you send it)"),
+  room: T.k("A room button"),
+  screen: T.k("Open a game screen"),
+  ext: T.k("Open an add-on's page"),
+  command: T.k("An add-on's menu command"),
+  tab: T.k("Go to another tab"),
+  url: T.k("Open a web page"),
+  tool: T.k("Open a studio page"),
 };
-const ROOM = { Kneel: "Kneel or stand", Dress: "Wardrobe (in the room)", Profile: "My profile (in the room)", RoomAdmin: "Room settings",
-  Camera: "Photo of the room", Icons: "Room icons", MapView: "Map view", CharacterView: "Character view", Exit: "Leave the room" };
-const SCREENS = { prefs: "Preferences", extensions: "Add-on settings (the list)", friends: "Friends list", wardrobe: "Wardrobe", profile: "My profile" };
-const TOOLS = { studio: "Outfit studio", map: "Map studio", trance: "Trance editor" };
+const ROOM = { Kneel: T.k("Kneel or stand"), Dress: T.k("Wardrobe (in the room)"), Profile: T.k("My profile (in the room)"), RoomAdmin: T.k("Room settings"),
+  Camera: T.k("Photo of the room"), Icons: T.k("Room icons"), MapView: T.k("Map view"), CharacterView: T.k("Character view"), Exit: T.k("Leave the room") };
+const SCREENS = { prefs: T.k("Preferences"), extensions: T.k("Add-on settings (the list)"), friends: T.k("Friends list"), wardrobe: T.k("Wardrobe"), profile: T.k("My profile") };
+const TOOLS = { studio: T.k("Outfit studio"), map: T.k("Map studio"), trance: T.k("Trance editor") };
 
 // keys the client already uses (switching tabs, reload, zoom, dev tools, full screen), and the ones every text box needs
 // (cut, copy, paste, select all, undo, redo). A hotkey is written "Ctrl+…" everywhere; on a Mac that's ⌘, and the Mac's

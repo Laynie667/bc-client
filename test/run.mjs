@@ -1146,6 +1146,34 @@ parentPort.on("message", ({ id, name, args }) => { let result = null;
   }
 }
 
+// ── (v0.18) the client's own words in the game's languages (i18n.js, and each language's list) ──
+{
+  const I = require("../src/launcher/i18n.js");
+  const words = require("../tools/words.js");
+  ok(I.LANGS.length === 7 && ["EN", "DE", "FR", "RU", "CN", "TW", "UA"].every((g) => I.LANGS.includes(I.pick(g))), "the game's seven languages, by the game's own names", I.LANGS);
+  ok(I.pick("de-AT") === "de" && I.pick("zh-TW") === "zh-Hant" && I.pick("zh-HK") === "zh-Hant" && I.pick("zh-CN") === "zh-Hans" && I.pick("uk-UA") === "uk" && I.pick("pt-BR") === "" && I.pick("") === "", "a computer's language, as one of ours (or none)");
+  const saved = globalThis.BccWords;
+  globalThis.BccWords = { ru: { "in {0}": "в {0}", "{0} line|{0} lines": { one: "{0} строка", few: "{0} строки", many: "{0} строк", other: "{0} строки" }, "Your key: {0}": "Ваш ключ: {0}" } };
+  I.setLang("RU");
+  ok(I.T("in {0}", "Farm") === "в Farm" && I.T("Not in the list {0}", 5) === "Not in the list 5", "words in the picked language, and English for any it hasn't got");
+  ok([1, 3, 5, 21, 11].map((n) => I.T.n(n, "{0} line", "{0} lines")).join(",") === "1 строка,3 строки,5 строк,21 строка,11 строк", "counts in Russian's forms");
+  ok(JSON.stringify(I.T.parts("Your key: {0}", { b: 1 })) === JSON.stringify(["Ваш ключ: ", { b: 1 }]), "a sentence with something inside it");
+  I.setLang("en");
+  ok(I.T("in {0}", "Farm") === "in Farm" && I.T.n(1, "{0} line", "{0} lines") === "1 line" && I.T.n(2, "{0} line", "{0} lines") === "2 lines", "English stays as written");
+  globalThis.BccWords = saved;
+  // every piece of text the client shows, found; none written in a way the lists can't hold
+  const { keys, bad } = words.scan();
+  ok(bad.length === 0, "every T(…) is a plain sentence the lists can hold", bad.slice(0, 5));
+  ok(keys.size >= 14, "the client's words are found (" + keys.size + ")");
+  // each language's list: all there, with the same {0} {1}… and the count forms that language needs
+  for (const code of I.LANGS.filter((c) => c !== "en")) {
+    const r = words.check(code, keys);
+    if (!words.load(code)) { ok(true, code + " list not written yet"); continue; }
+    ok(r.missing.length === 0, code + ": every piece of text there (" + r.have + " of " + keys.size + ")", r.missing.slice(0, 5));
+    ok(r.wrongHoles.length === 0 && r.wrongForms.length === 0, code + ": every {0} kept, every count with its forms", [...r.wrongHoles, ...r.wrongForms].slice(0, 5));
+  }
+}
+
 // ── (v0.18) your own key: DeepL or Microsoft, with stand-ins for both and for Google behind them ──
 {
   const { createOnline } = require("../src/translate/online.js");

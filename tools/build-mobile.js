@@ -5,6 +5,8 @@
 //   src/catalog.json             the add-on list (in shared.js too)
 //   src/game/agent.js            the helper, the same file the desktop puts in its game pages -> android/.../assets/bcc/
 //   (iPhone) agent.js, and Android's shim.js and runner.js (the same page side) -> ios/App/App/bcc/, then `npx cap sync ios`
+//   src/launcher/i18n.js         (v0.18) the app's own words in the game's languages, and every list in
+//                                src/launcher/i18n/ put together in one script (mobile/www/i18n-words.js)
 // Everything it writes is made from other files, so it's left out of git (.gitignore).
 "use strict";
 const fs = require("node:fs");
@@ -60,6 +62,29 @@ ${defs}
 `;
 }
 
+// (v0.18) the lists of the app's own words (src/launcher/i18n/<code>.js, whichever are there yet), in one script both
+// phone pages load after i18n.js: a list that isn't there is simply not in it, and one that won't even read is left
+// out (said here) rather than stopping the page. Each runs as tools/words.js reads it (not strict, `window` there).
+function i18nWords() {
+  const dir = path.join(root, "src", "launcher", "i18n");
+  const names = fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => /\.js$/.test(f)).sort() : [];
+  const parts = [], used = [];
+  for (const f of names) {
+    const code = fs.readFileSync(path.join(dir, f), "utf8");
+    try { new Function("window", code); } catch (e) { console.warn("src/launcher/i18n/" + f + ": " + e.message + " (left out of the phone app)"); continue; }
+    used.push(f);
+    parts.push(`// src/launcher/i18n/${f}
+try { (function () {
+${code}
+})(); } catch (e) { console.warn("[BC Client] i18n/${f}: " + (e && e.message)); }`);
+  }
+  return `// Made by tools/build-mobile.js: don't edit (edit the files it names). The lists of the app's own words, for
+// i18n.js (${used.length ? used.join(", ") : "none yet: the app's words stay English"}).
+window.BccWords = window.BccWords || {};
+${parts.join("\n")}
+`;
+}
+
 function build() {
   fs.rmSync(www, { recursive: true, force: true });
   fs.mkdirSync(www, { recursive: true });
@@ -84,6 +109,9 @@ ${wrapModule("clashes", "src/main/clashes.js")}
   // (v0.14) the phone's chat page (mobile/src/chat.html): the desktop's chat panel, and its chat and server code, run
   // in the page with nodeshim.js standing in for Node
   for (const f of ["common.js", "chatcore.js", "media.js", "players.js", "chatsrv.js", "chattr.js", "chatui.js", "launcher.css"]) fs.copyFileSync(path.join(root, "src", "launcher", f), path.join(www, f));
+  // (v0.18) the app's own words, for both pages: i18n.js and its lists
+  fs.copyFileSync(path.join(root, "src", "launcher", "i18n.js"), path.join(www, "i18n.js"));
+  fs.writeFileSync(path.join(www, "i18n-words.js"), i18nWords());
   // (v0.17) translating online: the language names, the spotter (Firefox's fastText: its script, engine and model,
   // about 2 MB) and the online translator; the on-computer translator itself stays on computers
   for (const f of ["detect.js", "langs.js", "online.js"]) fs.copyFileSync(path.join(root, "src", "translate", f), path.join(www, f));
@@ -101,7 +129,7 @@ ${wrapModule("clashes", "src/main/clashes.js")}
   return { www, files: fs.readdirSync(www) };
 }
 
-module.exports = { build, chatNode };
+module.exports = { build, chatNode, i18nWords };
 if (require.main === module) {
   const r = build();
   console.log("mobile/www: " + r.files.join(", ") + "\nandroid assets/bcc/agent.js: copied" + (fs.existsSync(iosAssets) ? "\nios App/bcc: shim.js, runner.js, agent.js" : ""));

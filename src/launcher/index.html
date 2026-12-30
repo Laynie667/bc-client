@@ -9,19 +9,19 @@
 <body>
 <header id="strip"></header>
 <div id="quick" hidden></div>
-<div id="gamerow" hidden><div id="stage" hidden></div><div id="chatgrip" hidden title="Drag to make the chat wider or narrower"></div><aside id="chatdock" hidden></aside></div>
+<div id="gamerow" hidden><div id="stage" hidden></div><div id="chatgrip" hidden title="Drag to make the chat wider or narrower" data-t-title="Drag to make the chat wider or narrower"></div><aside id="chatdock" hidden></aside></div>
 <div id="homeui">
   <nav id="side">
     <div class="brand"><span class="mark">BC</span><div><b>BC Client</b><small id="ver"></small></div></div>
-    <button data-tab="accounts" class="on">Accounts</button>
-    <button data-tab="farm">Farm <span id="farm-dot" class="count" hidden></span></button>
-    <button data-tab="addons">Add-ons</button>
-    <button data-tab="quickbar">Quick bar</button>
-    <button data-tab="studio">Studio</button>
-    <button data-tab="health">Health</button>
-    <button data-tab="update">Update check <span id="upd-dot" class="dot" hidden></span></button>
-    <button data-tab="report">Bug report</button>
-    <button data-tab="settings">Settings</button>
+    <button data-tab="accounts" class="on" data-t="Accounts">Accounts</button>
+    <button data-tab="farm"><span data-t="Farm">Farm</span> <span id="farm-dot" class="count" hidden></span></button>
+    <button data-tab="addons" data-t="Add-ons">Add-ons</button>
+    <button data-tab="quickbar" data-t="Quick bar">Quick bar</button>
+    <button data-tab="studio" data-t="Studio">Studio</button>
+    <button data-tab="health" data-t="Health">Health</button>
+    <button data-tab="update"><span data-t="Update check">Update check</span> <span id="upd-dot" class="dot" hidden></span></button>
+    <button data-tab="report" data-t="Bug report">Bug report</button>
+    <button data-tab="settings" data-t="Settings">Settings</button>
     <div class="foot" id="game-line"></div>
   </nav>
   <main>
@@ -38,6 +38,13 @@
 </div>
 <div id="modal" hidden><div class="box" id="modal-box"></div></div>
 <div id="toast" hidden></div>
+<script src="i18n.js"></script>
+<script src="i18n/de.js"></script>
+<script src="i18n/fr.js"></script>
+<script src="i18n/ru.js"></script>
+<script src="i18n/zh-Hans.js"></script>
+<script src="i18n/zh-Hant.js"></script>
+<script src="i18n/uk.js"></script>
 <script src="common.js"></script>
 <script src="quickbar.js"></script>
 <script src="chatcore.js"></script>

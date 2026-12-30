@@ -8,12 +8,14 @@
 //   dep.US, dep.SRC, dep.hosts   the desktop's own userscript.js, addsource.js, hosts.js
 //   dep.catalog    the desktop's catalog.json
 //   dep.clientVersion, dep.now
+//   dep.T          (v0.18) i18n.js's T, for what it says when something won't do (English without it, as in the tests)
 "use strict";
 (function (root, make) {
   if (typeof module === "object" && module.exports) module.exports = make;
   else root.BCCCore = make;
 })(typeof self !== "undefined" ? self : this, function createCore(dep) {
   const { files, US, SRC, hosts } = dep;
+  const T = dep.T || ((s, ...a) => String(s).replace(/\{(\d+)\}/g, (m, i) => (a[i] !== undefined ? String(a[i]) : m)));
   const catalog = dep.catalog || { addons: [] };
   const known = new Map((catalog.addons || []).map((c) => [c.id, c]));
   const now = dep.now || (() => Date.now());
@@ -42,7 +44,8 @@
     return false;
   }
 
-  const SETTINGS = { site: "elementfx", ver: "", verAt: 0, verSite: "", full: true, keepOn: true, landscape: true, pipAuto: true, bgFps: 10 };   // (the game is twice as wide as it's tall: sideways by default)
+  // (the game is twice as wide as it's tall: sideways by default; v0.18 uiLang: the app's own words, "" = the phone's language)
+  const SETTINGS = { site: "elementfx", ver: "", verAt: 0, verSite: "", full: true, keepOn: true, landscape: true, pipAuto: true, bgFps: 10, uiLang: "" };
   let state = { v: 1, accounts: [], settings: { ...SETTINGS } };
   let list = [];
 
@@ -66,14 +69,14 @@
     list: () => state.accounts.map((a) => ({ ...a, addons: a.addons.slice() })),
     get: (id) => { const a = acct(id); return a ? { ...a, addons: a.addons.slice() } : null; },
     async add(fields) {
-      if (state.accounts.length >= 20) throw new Error("that's 20 accounts already");
+      if (state.accounts.length >= 20) throw new Error(T("that's 20 accounts already"));
       const a = fixAcct({ ...(fields || {}), id: "a" + dep.randomHex(8), created: now() });
       if (!a.label || a.label === "Game") a.label = a.loginName || "Game " + (state.accounts.length + 1);
       state.accounts.push(a); await saveState();
       return { ...a };
     },
     async update(id, fields) {
-      const a = acct(id); if (!a) throw new Error("no such account");
+      const a = acct(id); if (!a) throw new Error(T("no such account"));
       const f = fields || {};
       if (typeof f.label === "string") a.label = txt(f.label, 40) || a.label;
       if (typeof f.loginName === "string") a.loginName = txt(f.loginName, 40);
@@ -105,6 +108,7 @@
       if (typeof x.site === "string" && hosts.SITES[x.site]) s.site = x.site;
       for (const k of ["full", "keepOn", "landscape", "pipAuto"]) if (typeof x[k] === "boolean") s[k] = x[k];
       if (typeof x.bgFps === "number") s.bgFps = Math.max(1, Math.min(60, Math.round(x.bgFps)));
+      if (typeof x.uiLang === "string" && /^([a-z]{2}(-[A-Za-z]{2,4})?)?$/.test(x.uiLang)) s.uiLang = x.uiLang;
       await saveState();
       return { ...s };
     },
@@ -120,7 +124,7 @@
     if (!v) { await new Promise((r) => setTimeout(r, dep.retryMs == null ? 2000 : dep.retryMs)); v = await ask(); }
     if (v) { s.ver = v; s.verAt = now(); s.verSite = site; await saveState(); return v; }
     if (s.ver) return s.ver;   // (the site didn't answer: the last one we knew)
-    throw new Error("couldn't reach the game's site to find its version. Check the phone's internet.");
+    throw new Error(T("couldn't reach the game's site to find its version. Check the phone's internet."));
   }
 
   // ── add-ons ─────────────────────────────────────────────────────
@@ -203,14 +207,14 @@
     get: (id) => { const a = get(id); return a ? { ...current(a) } : null; },
 
     async installKnown(id) {
-      const c = known.get(id); if (!c) throw new Error("not on the list: " + id);
+      const c = known.get(id); if (!c) throw new Error(T("not on the list: {0}", id));
       if (c.gone) throw new Error(c.name + ": " + c.gone);
       if (get(id)) return { ...get(id) };
       { const same = sameAs(c); if (same) return { ...same }; }   // (v0.8) already in by its link: not a second copy
       const a = { id, name: c.name, kind: c.kind, source: "catalog", url: c.url, home: c.home || "", fresh: !!c.fresh, module: !!c.module, fusamId: c.fusamId || "", botOnly: !!c.botOnly, added: now() };
       if (c.kind === "userscript") {
         const code = await dep.fetchText(c.url);
-        const meta = US.parseHeader(code); if (!meta) throw new Error("that address didn't give a userscript");
+        const meta = US.parseHeader(code); if (!meta) throw new Error(T("that address didn't give a userscript"));
         fromMeta(a, meta); await keepCode(a, code); a.updated = now();
       } else { a.runAt = "document-idle"; }
       list.push(a); await saveList();
@@ -222,21 +226,21 @@
       const i = input || {};
       if (i.code != null) {
         const code = String(i.code);
-        if (!code.trim()) throw new Error("paste some code first");
-        if (code.length > MAX) throw new Error("that's over 5 MB");
-        if (SRC.isHtml(code)) throw new Error("that's a web page, not a script");
+        if (!code.trim()) throw new Error(T("paste some code first"));
+        if (code.length > MAX) throw new Error(T("that's over 5 MB"));
+        if (SRC.isHtml(code)) throw new Error(T("that's a web page, not a script"));
         return preview({ from: "paste", code, fileName: i.fileName ? txt(i.fileName, 80) : "" });
       }
       const r = SRC.readInput(i.text);
       if (r.error) throw new Error(r.error);
       const code = await dep.fetchText(r.url);
-      if (SRC.isHtml(code)) throw new Error("that address gave a web page, not a script. On GitHub or GitLab, open the file and use its Raw button's address.");
-      if (code.length > MAX) throw new Error("that script is over 5 MB");
+      if (SRC.isHtml(code)) throw new Error(T("that address gave a web page, not a script. On GitHub or GitLab, open the file and use its Raw button's address."));
+      if (code.length > MAX) throw new Error(T("that script is over 5 MB"));
       return preview({ from: "url", url: r.url, code, note: r.note, module: r.module });
     },
     async confirm(token, opts) {
       const p = pending.get(String(token || ""));
-      if (!p) throw new Error("that look ran out: look at it again");
+      if (!p) throw new Error(T("that look ran out: look at it again"));
       pending.delete(String(token));
       let a = p.known ? await addons.installKnown(p.known) : p.from === "url" ? await addFromUrl(p.url, p.code, p.meta, p.module) : await addPasted(p.code, p.meta, p.fileName);
       const name = opts && typeof opts.name === "string" ? txt(opts.name, 80) : "";
@@ -263,7 +267,7 @@
         try {
           const code = await dep.fetchText(from);
           const meta = US.parseHeader(code);
-          if (!meta) { out.push({ id: a.id, name: a.name, error: "the update address didn't give a userscript" }); continue; }
+          if (!meta) { out.push({ id: a.id, name: a.name, error: T("the update address didn't give a userscript") }); continue; }
           a.checked = now();
           if (newer(meta.version, a.version) || (!a.version && hash(code) !== a.hash)) {
             const was = a.version;
@@ -291,9 +295,9 @@
         continue;
       }
       const code = await files.read(codePath(id));
-      if (code == null) { skipped.push({ id, name: a.name, why: "no kept copy: remove it and put it in again" }); continue; }
+      if (code == null) { skipped.push({ id, name: a.name, why: T("no kept copy: remove it and put it in again") }); continue; }
       const meta = US.parseHeader(code);
-      if (meta && !US.appliesTo(meta, url)) { skipped.push({ id, name: a.name, why: "it isn't meant for the game's page" }); continue; }
+      if (meta && !US.appliesTo(meta, url)) { skipped.push({ id, name: a.name, why: T("it isn't meant for the game's page") }); continue; }
       const token = dep.randomHex(16);
       tokens[id] = token;
       if ((a.grants || []).some((g) => /^GM[._]xml[hH]ttpRequest$/.test(g))) fetchers.push(id);
@@ -303,7 +307,7 @@
   }
 
   async function boot(id, opts) {
-    const a = acct(id); if (!a) throw new Error("no such account");
+    const a = acct(id); if (!a) throw new Error(T("no such account"));
     const safe = !!(opts && opts.safe);
     const site = a.site || state.settings.site;
     const ver = await gameVersion(site, !!(opts && opts.freshVersion));
@@ -316,6 +320,7 @@
         url, safe, tokens: page.tokens, fetchers: page.fetchers, entries: page.entries,
         conf: { pumpMs: a.fullSpeed ? Math.round(1000 / Math.max(1, Math.min(60, s.bgFps || 10))) : 0 },
         screen: { full: s.full, keepOn: s.keepOn, landscape: s.landscape, pipAuto: s.pipAuto },
+        uiLang: s.uiLang || "",   // (v0.18) the app's words as picked in Settings, for the chat page's boot ("" = the phone's)
       },
       skipped: page.skipped, ver,
     };

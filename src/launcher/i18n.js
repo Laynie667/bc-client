@@ -83,5 +83,12 @@
     for (const a of ["title", "placeholder", "aria-label"]) for (const n of at.querySelectorAll("[data-t-" + a + "]")) n.setAttribute(a, T(n.getAttribute("data-t-" + a)));
   };
   T.lang = () => lang;
-  return { T, LANGS, GAME, NAMES, pick, setLang, lang: () => lang };
+  // a page following the client: the language in its state (uiLang), put in place if it changed; true when it did
+  function follow(state) {
+    const want = state && typeof state.uiLang === "string" && state.uiLang ? state.uiLang : "";
+    if (!want || want === lang) return false;
+    setLang(want); T.dom();
+    return true;
+  }
+  return { T, LANGS, GAME, NAMES, pick, setLang, follow, lang: () => lang };
 });

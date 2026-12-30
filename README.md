@@ -54,7 +54,14 @@ and everyone on it can be right-clicked); close it and the game's chat, and your
   nothing goes anywhere, but each language is a download (35-67 MB a direction, from Firefox's own files, only when you
   click Get, checked against its fingerprint) and holds 150-450 MB of memory while it's in use. Room lines, whispers,
   beeps, emotes, chat-server lines and private messages, on computers and phones (phones translate online). If another
-  translator add-on (CATS, Messages Auto Translator) is on for the account, the settings say so.
+  translator add-on (CATS, Messages Auto Translator) is on for the account, the settings say so. (v0.18) Or your own
+  key for DeepL (often the most natural, for European languages; its free API plan is 500,000 characters a month) or
+  Microsoft (2 million a month free): the key is kept locked with this computer's own safe storage, only ever sent to
+  that service, and shown only by its last four letters; a Test button tries it. When it can't do a line (a language it
+  hasn't got, the month used up, a key it turns down), Google does that line, and the line says so.
+- **The client in your language** (v0.18): its own menus, settings and chat panel in English, German, French,
+  Russian, Chinese (simplified or traditional) or Ukrainian, the game's own seven. It starts in the language your game
+  is set to (or your computer's, before a game has said), and Settings → Language picks another.
 - **Writing in their language** (v0.16, the 🌐 by Send, while translating's on): pick a language for whoever you're
   talking to (the room you're in, a person, a group, a chat-server channel or private message; each is remembered),
   type in yours, and it goes in theirs, ending with 🌐 so they know it's a translation (that can be turned off). When
@@ -312,6 +319,8 @@ npm start
 | `src/main/upnp.js` | (v0.14) asking the router to open the door's port (UPnP), and this home's address (STUN) |
 | `src/net/` | the hidden window the direct connections live in (WebRTC), and `seal.js`, the second way in's lock |
 | `src/main/translate.js` | (v0.15) translating chat on this computer: getting a language (checked by its fingerprint), the engine in a worker thread (at most three languages loaded), lines through English |
+| `src/main/trkeys.js` | (v0.18) your own DeepL or Microsoft key, locked with the computer's safe storage |
+| `src/launcher/i18n.js`, `src/launcher/i18n/` | (v0.18) the client's own words in the game's seven languages (`tools/words.js` checks every list has them all) |
 | `src/translate/` | (v0.15) Mozilla's Bergamot translator, unchanged (`engine/`, MPL-2.0, see its [NOTICE](src/translate/NOTICE.md)), our starter for it, the language list (Firefox's, made by `tools/models.js`) and names (`langs.js`); (v0.17) the language spotter (`detect.js`, with Firefox's fastText in `fasttext/`) and the online translator (`online.js`) |
 | `src/launcher/chattr.js` | (v0.15) translated lines in the chat panel |
 | `src/main/mediafind.js` | a film's own file from a RedGIFs, Pixeldrain or archive.org link |

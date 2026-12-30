@@ -6,6 +6,7 @@
 const PF = require("./platform");
 const path = require("node:path");
 const { BrowserWindow, screen } = require("electron");
+const { T } = require("../launcher/i18n.js");
 
 const BAR_PAGE = path.join(__dirname, "../launcher/bar.html");
 const CHROME_PRELOAD = path.join(__dirname, "../launcher/preload.js");
@@ -183,7 +184,7 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font: 
 .t { flex: 1; padding: 0 8px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 button { -webkit-app-region: no-drag; border: 0; background: none; color: #ece6ef; font: inherit; font-size: 14px; width: 30px; cursor: pointer; }
 button:hover { background: #e0609e; color: #1a0e14; }
-</style></head><body><div class="bar"><div class="t">${title.replace(/[<&]/g, "")}</div><button title="Back to full size" onclick="window.close()">⤢</button></div></body></html>`);
+</style></head><body><div class="bar"><div class="t">${title.replace(/[<&]/g, "")}</div><button title="${T("Back to full size").replace(/[<&"]/g, "")}" onclick="window.close()">⤢</button></div></body></html>`);
   // the window's shape for what it shows: a room is square, the whole game twice as wide as it's tall, a view (the visor) as it was
   function pipSize(mode, width, height) {
     const w = Math.max(180, Math.round(width));

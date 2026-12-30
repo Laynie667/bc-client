@@ -31,12 +31,12 @@
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => { t.className = ""; }, bad ? 6000 : 3200);
   }
-  const why = (e) => String(e && (e.message || e.errorMessage) || e || "something went wrong");
-  const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return !t ? "never" : m < 1 ? "just now" : m < 60 ? m + " min ago" : Math.round(m / 60) + " h ago"; };
+  const why = (e) => String(e && (e.message || e.errorMessage) || e || T("something went wrong"));
+  const ago = (t) => { const m = Math.round((Date.now() - t) / 60000); return !t ? T("never") : m < 1 ? T("just now") : m < 60 ? T("{0} min ago", m) : T("{0} h ago", Math.round(m / 60)); };
   function randomHex(n) { const b = new Uint8Array(n); crypto.getRandomValues(b); return Array.from(b, (x) => x.toString(16).padStart(2, "0")).join(""); }
   async function fetchText(u) {
     const r = await fetch(u, { cache: "no-store" });
-    if (!r.ok) throw new Error(r.status + " from " + new URL(u).host);
+    if (!r.ok) throw new Error(T("{0} from {1}", r.status, new URL(u).host));
     return r.text();
   }
   // (a button that's busy while its job runs)
@@ -53,8 +53,15 @@
       del: (p) => G.fileDelete({ path: p }),
     },
     US: BCC.mods.userscript, SRC: BCC.mods.addsource, hosts: BCC.mods.hosts, catalog: BCC.catalog,
-    clientVersion: BCC.version, randomHex, fetchText,
+    clientVersion: BCC.version, randomHex, fetchText, T,
   });
+
+  // (v0.18) the app's own words: in the language picked in Settings, else the phone's own (i18n.js, its lists in
+  // i18n-words.js)
+  function useLang() {
+    BccI18n.setLang(core.settings.get().uiLang || BccI18n.pick(navigator.language) || "en");
+    T.dom();
+  }
 
   let phone = {};
   const isIos = () => phone.platform === "ios";   // (the iPhone app: no battery page, no wake lock, background as iOS allows)
@@ -64,13 +71,13 @@
   // ── Games ───────────────────────────────────────────────────────
   function statusLine(a) {
     const g = games.get(a.id);
-    if (!g) return h("div", { class: "status" }, "Not open");
+    if (!g) return h("div", { class: "status" }, T("Not open"));
     const s = g.status || {};
-    if (s.room) return h("div", { class: "status live" }, h("span", { class: "dot" }), (s.name || "Signed in") + " in " + s.room);
-    if (s.member) return h("div", { class: "status live" }, h("span", { class: "dot" }), "Signed in as " + (s.name || s.member));
-    if (s.screen === "Relog") return h("div", { class: "status warn" }, "Dropped: signing back in…");
-    if (s.queue >= 0) return h("div", { class: "status warn" }, "In the sign-in queue (" + s.queue + ")");
-    return h("div", { class: "status live" }, h("span", { class: "dot" }), "Open" + (s.screen ? ": " + s.screen : ""));
+    if (s.room) return h("div", { class: "status live" }, h("span", { class: "dot" }), T("{0} in {1}", s.name || T("Signed in"), s.room));
+    if (s.member) return h("div", { class: "status live" }, h("span", { class: "dot" }), T("Signed in as {0}", s.name || s.member));
+    if (s.screen === "Relog") return h("div", { class: "status warn" }, T("Dropped: signing back in…"));
+    if (s.queue >= 0) return h("div", { class: "status warn" }, T("In the sign-in queue ({0})", s.queue));
+    return h("div", { class: "status live" }, h("span", { class: "dot" }), (s.screen ? T("Open: {0}", s.screen) : T("Open")));
   }
 
   function renderGames() {
@@ -78,12 +85,12 @@
     const v = $("#view"); v.replaceChildren();
     if (!list.length) {
       v.append(h("div", { class: "card empty" },
-        h("div", { class: "title" }, "Welcome"),
-        h("p", null, "Add the accounts you play. Each one opens the game in its own window, with its own sign-in and its own add-ons, so you can have several open at once and switch between them like apps."),
-        h("button", { class: "main", onclick: () => openAccount(null) }, "Add an account")));
+        h("div", { class: "title" }, T("Welcome")),
+        h("p", null, T("Add the accounts you play. Each one opens the game in its own window, with its own sign-in and its own add-ons, so you can have several open at once and switch between them like apps.")),
+        h("button", { class: "main", onclick: () => openAccount(null) }, T("Add an account"))));
       return;
     }
-    v.append(h("h2", null, "Your accounts"));
+    v.append(h("h2", null, T("Your accounts")));
     for (const a of list) {
       const open = games.has(a.id);
       const site = a.site ? BCC.mods.hosts.SITES[a.site].replace(/^https:\/\/(www\.)?|\/$/g, "") : "";
@@ -91,26 +98,26 @@
         h("div", { class: "row" },
           h("div", { class: "grow" },
             h("div", { class: "title" }, a.label),
-            h("div", { class: "sub" }, [a.loginName ? "Signs in as " + a.loginName : "No sign-in name", site ? " · " + site : "", a.keepAlive ? " · kept connected" : ""].join("")),
+            h("div", { class: "sub" }, [a.loginName ? T("Signs in as {0}", a.loginName) : T("No sign-in name"), site ? " · " + site : "", a.keepAlive ? " · " + T("kept connected") : ""].join("")),
             statusLine(a)),
-          h("button", { class: "main", onclick: (e) => play(a.id, {}, e.currentTarget) }, open ? "Switch to" : "Play")),
+          h("button", { class: "main", onclick: (e) => play(a.id, {}, e.currentTarget) }, open ? T("Switch to") : T("Play"))),
         h("div", { class: "buttons" },
-          h("button", { class: "small", onclick: () => openAccount(a.id) }, "Settings"),
-          open ? h("button", { class: "small", onclick: (e) => play(a.id, { reload: true }, e.currentTarget) }, "Reload") : null,
-          open ? h("button", { class: "small bad", onclick: () => G.close({ acct: a.id }).catch((e) => toast(why(e), true)) }, "Close") : null)));
+          h("button", { class: "small", onclick: () => openAccount(a.id) }, T("Settings")),
+          open ? h("button", { class: "small", onclick: (e) => play(a.id, { reload: true }, e.currentTarget) }, T("Reload")) : null,
+          open ? h("button", { class: "small bad", onclick: () => G.close({ acct: a.id }).catch((e) => toast(why(e), true)) }, T("Close")) : null)));
     }
-    v.append(h("button", { class: "wide", onclick: () => openAccount(null) }, "+ Add another account"));
-    if (!phone.multiProfile && onPhone) v.append(h("div", { class: "note warn" }, isIos() ? "iOS 16 can't keep accounts apart, so they share one sign-in. iOS 17 or later can." : "This phone's WebView is too old to keep accounts apart, so they share one sign-in. Update \"Android System WebView\" (or Chrome) from the Play Store."));
+    v.append(h("button", { class: "wide", onclick: () => openAccount(null) }, T("+ Add another account")));
+    if (!phone.multiProfile && onPhone) v.append(h("div", { class: "note warn" }, isIos() ? T("iOS 16 can't keep accounts apart, so they share one sign-in. iOS 17 or later can.") : T("This phone's WebView is too old to keep accounts apart, so they share one sign-in. Update \"Android System WebView\" (or Chrome) from the Play Store.")));
   }
 
   async function play(id, opts, btn) {
     const job = async () => {
       const r = await core.boot(id, opts);
       await G.open({ acct: id, boot: r.boot, reload: !!opts.reload || !!opts.safe });
-      if (r.skipped.length) toast("Not loaded: " + r.skipped.map((s) => s.name + " (" + s.why + ")").join("; "), true);
-      else if (opts.safe) toast("Opened in safe mode: no add-ons this time.");
+      if (r.skipped.length) toast(T("Not loaded: {0}", r.skipped.map((s) => s.name + " (" + s.why + ")").join("; ")), true);
+      else if (opts.safe) toast(T("Opened in safe mode: no add-ons this time."));
     };
-    try { if (btn) await busy(btn, "Opening…", job); else await job(); }
+    try { if (btn) await busy(btn, T("Opening…"), job); else await job(); }
     catch (e) { toast(why(e), true); }
   }
 
@@ -119,7 +126,7 @@
     const s = $("#sheet");
     const close = () => { if (!s.hidden) { s.hidden = true; s.replaceChildren(); render(); } };
     s.replaceChildren(h("div", { class: "inner" },
-      h("div", { class: "top" }, h("button", { class: "small", onclick: () => history.back() }, "‹ Back"), h("h3", null, title)),
+      h("div", { class: "top" }, h("button", { class: "small", onclick: () => history.back() }, T("‹ Back")), h("h3", null, title)),
       build(close)));
     s.hidden = false; s.scrollTop = 0;
     history.pushState({ sheet: 1 }, "");
@@ -134,26 +141,26 @@
     if (!a) return;
     const has = id ? await G.vaultHas({ acct: id }).then((r) => !!r.has, () => false) : false;
     const all = core.addons.all();
-    sheet(id ? a.label : "New account", (close) => {
+    sheet(id ? a.label : T("New account"), (close) => {
       const f = h("div");
-      const label = h("input", { type: "text", value: a.label, placeholder: "e.g. Main, Bot, Alt", maxlength: 40, autocomplete: "off" });
-      const login = h("input", { type: "text", value: a.loginName, placeholder: "the name you sign in with", maxlength: 40, autocomplete: "off", autocapitalize: "off", spellcheck: false });
+      const label = h("input", { type: "text", value: a.label, placeholder: T("e.g. Main, Bot, Alt"), maxlength: 40, autocomplete: "off" });
+      const login = h("input", { type: "text", value: a.loginName, placeholder: T("the name you sign in with"), maxlength: 40, autocomplete: "off", autocapitalize: "off", spellcheck: false });
       const site = h("select", null,
-        h("option", { value: "" }, "The app's choice (Settings)"),
-        Object.keys(BCC.mods.hosts.SITES).map((k) => h("option", { value: k, selected: a.site === k }, k === "elementfx" ? "Main site (bondageprojects)" : k === "europe" ? "Europe site (bondage-europe)" : k)));
-      const pw = h("input", { type: "password", placeholder: has ? "saved: type a new one to change it" : "only if you want it kept", autocomplete: "new-password", maxlength: 200 });
-      const pwState = h("small", null, has ? "A password is saved for this account (encrypted, on this phone only)." : "No password saved: you'll type it in the game.");
+        h("option", { value: "" }, T("The app's choice (Settings)")),
+        Object.keys(BCC.mods.hosts.SITES).map((k) => h("option", { value: k, selected: a.site === k }, k === "elementfx" ? T("Main site (bondageprojects)") : k === "europe" ? T("Europe site (bondage-europe)") : k)));
+      const pw = h("input", { type: "password", placeholder: has ? T("saved: type a new one to change it") : T("only if you want it kept"), autocomplete: "new-password", maxlength: 200 });
+      const pwState = h("small", null, has ? T("A password is saved for this account (encrypted, on this phone only).") : T("No password saved: you'll type it in the game."));
       const switches = h("div", null,
-        sw("autoLogin", a.autoLogin, "Sign in when the game opens", "Uses the saved password."),
-        sw("autoRelog", a.autoRelog, "Sign back in after a drop", "When the game says you were disconnected, at most 3 tries, 20 seconds apart. Stops at once if the password's wrong."),
-        sw("rejoin", a.rejoin, "Back to your room after a crash", "If the game's page crashes (phones do run out of memory), the app opens it again, signs you in and walks you back into the room you were in."),
-        sw("keepAlive", a.keepAlive, "Keep connected in the background", "While you use other apps or the screen's off. Shows a notification while it does."),
-        sw("fullSpeed", a.fullSpeed, "Keep the game running in the background", "For a bot, or add-ons that work on their own. Uses more battery."));
+        sw("autoLogin", a.autoLogin, T("Sign in when the game opens"), T("Uses the saved password.")),
+        sw("autoRelog", a.autoRelog, T("Sign back in after a drop"), T("When the game says you were disconnected, at most 3 tries, 20 seconds apart. Stops at once if the password's wrong.")),
+        sw("rejoin", a.rejoin, T("Back to your room after a crash"), T("If the game's page crashes (phones do run out of memory), the app opens it again, signs you in and walks you back into the room you were in.")),
+        sw("keepAlive", a.keepAlive, T("Keep connected in the background"), T("While you use other apps or the screen's off. Shows a notification while it does.")),
+        sw("fullSpeed", a.fullSpeed, T("Keep the game running in the background"), T("For a bot, or add-ons that work on their own. Uses more battery.")));
       const picks = h("div", null, all.length ? all.map((x) => h("label", { class: "check" },
         h("input", { type: "checkbox", "data-addon": x.id, checked: a.addons.includes(x.id) }),
-        h("div", { class: "grow" }, h("b", null, x.name), x.botOnly ? h("span", { class: "tag pink" }, "bot") : null, x.version ? h("span", { class: "tag" }, "v" + x.version) : null,
-          x.fusamId ? h("small", { style: "display:block" }, "Also on FUSAM's list: if FUSAM is on and you pick it there, FUSAM's copy loads instead.") : null)))
-        : h("small", null, "No add-ons yet: put some in from the Add-ons tab."));
+        h("div", { class: "grow" }, h("b", null, x.name), x.botOnly ? h("span", { class: "tag pink" }, T("bot")) : null, x.version ? h("span", { class: "tag" }, "v" + x.version) : null,
+          x.fusamId ? h("small", { style: "display:block" }, T("Also on FUSAM's list: if FUSAM is on and you pick it there, FUSAM's copy loads instead.")) : null)))
+        : h("small", null, T("No add-ons yet: put some in from the Add-ons tab.")));
 
       // (v0.8) add-ons that don't get on, said while you tick them (nothing's switched off)
       const clashBox = h("div", null);
@@ -175,29 +182,29 @@
 
       f.append(
         h("div", { class: "card" },
-          h("label", { class: "field" }, "Name on this phone"), label,
-          h("label", { class: "field" }, "Sign-in name"), login,
-          h("label", { class: "field" }, "Site"), site),
-        h("h2", null, "Password"),
+          h("label", { class: "field" }, T("Name on this phone")), label,
+          h("label", { class: "field" }, T("Sign-in name")), login,
+          h("label", { class: "field" }, T("Site")), site),
+        h("h2", null, T("Password")),
         h("div", { class: "card" }, pw, pwState,
-          h("div", { class: "note" }, "Only for signing you back in. It's kept encrypted by the phone's own key store, never shown again, and never leaves this phone."),
-          has ? h("div", { class: "buttons" }, h("button", { class: "small bad", onclick: async (e) => { await G.vaultClear({ acct: id }); e.currentTarget.remove(); pwState.textContent = "Password forgotten."; toast("Password forgotten."); } }, "Forget the saved password")) : null),
-        h("h2", null, "When you play"),
+          h("div", { class: "note" }, T("Only for signing you back in. It's kept encrypted by the phone's own key store, never shown again, and never leaves this phone.")),
+          has ? h("div", { class: "buttons" }, h("button", { class: "small bad", onclick: async (e) => { await G.vaultClear({ acct: id }); e.currentTarget.remove(); pwState.textContent = T("Password forgotten."); toast(T("Password forgotten.")); } }, T("Forget the saved password"))) : null),
+        h("h2", null, T("When you play")),
         h("div", { class: "card" }, switches),
-        h("h2", null, "Add-ons for this account"),
+        h("h2", null, T("Add-ons for this account")),
         h("div", { class: "card" }, picks, clashBox),
         h("div", { class: "buttons" },
-          h("button", { class: "main", onclick: async (e) => { try { await busy(e.currentTarget, "Saving…", save); toast("Saved."); history.back(); } catch (x) { toast(why(x), true); } } }, id ? "Save" : "Add this account")),
-        id ? h("h2", null, "More") : null,
+          h("button", { class: "main", onclick: async (e) => { try { await busy(e.currentTarget, T("Saving…"), save); toast(T("Saved.")); history.back(); } catch (x) { toast(why(x), true); } } }, id ? T("Save") : T("Add this account"))),
+        id ? h("h2", null, T("More")) : null,
         id ? h("div", { class: "card" },
           h("div", { class: "buttons" },
-            h("button", { onclick: async (e) => { try { await save(); } catch (x) { toast(why(x), true); return; } play(id, { safe: true }, e.currentTarget); } }, "Open in safe mode (no add-ons)"),
-            h("button", { onclick: async () => { await core.accounts.move(id, -1); toast("Moved up."); } }, "Move up")),
+            h("button", { onclick: async (e) => { try { await save(); } catch (x) { toast(why(x), true); return; } play(id, { safe: true }, e.currentTarget); } }, T("Open in safe mode (no add-ons)")),
+            h("button", { onclick: async () => { await core.accounts.move(id, -1); toast(T("Moved up.")); } }, T("Move up"))),
           h("div", { class: "buttons" },
             h("button", { class: "bad", onclick: async () => {
-              if (!confirm("Remove " + a.label + " from this phone? Its saved password, its add-on settings and the game's own storage for it (its sign-in, FUSAM's picks) all go. Your account on the game itself isn't touched.")) return;
-              try { await G.deleteAccount({ acct: id }); await core.accounts.remove(id); toast(a.label + " removed."); history.back(); } catch (x) { toast(why(x), true); }
-            } }, "Remove this account"))) : null);
+              if (!confirm(T("Remove {0} from this phone? Its saved password, its add-on settings and the game's own storage for it (its sign-in, FUSAM's picks) all go. Your account on the game itself isn't touched.", a.label))) return;
+              try { await G.deleteAccount({ acct: id }); await core.accounts.remove(id); toast(T("{0} removed.", a.label)); history.back(); } catch (x) { toast(why(x), true); }
+            } }, T("Remove this account")))) : null);
       return f;
     });
   }
@@ -208,44 +215,44 @@
     const v = $("#view"); v.replaceChildren();
     const mine = core.addons.all();
     const accts = core.accounts.list();
-    v.append(h("h2", null, "Your add-ons"));
-    if (!mine.length) v.append(h("div", { class: "card dim" }, "None yet. Pick some from the list below, or put in your own."));
+    v.append(h("h2", null, T("Your add-ons")));
+    if (!mine.length) v.append(h("div", { class: "card dim" }, T("None yet. Pick some from the list below, or put in your own.")));
     for (const x of mine) {
       const users = accts.filter((a) => a.addons.includes(x.id)).map((a) => a.label);
       v.append(h("div", { class: "card" },
         h("div", { class: "row" },
           h("div", { class: "grow" },
             h("div", { class: "title" }, x.name, x.version ? h("span", { class: "tag" }, "v" + x.version) : null),
-            h("div", { class: "sub" }, (x.source === "catalog" ? "From the list" : x.source === "paste" ? "Pasted" : "From a link") + (x.kind === "script" ? " · loads fresh from its own site" : "") + " · " + (users.length ? "on " + users.join(", ") : "on no account yet")),
+            h("div", { class: "sub" }, (x.source === "catalog" ? T("From the list") : x.source === "paste" ? T("Pasted") : T("From a link")) + (x.kind === "script" ? " · " + T("loads fresh from its own site") : "") + " · " + (users.length ? T("on {0}", users.join(", ")) : T("on no account yet"))),
             x.gone ? h("div", { class: "note bad" }, x.gone) : null),
-          h("button", { class: "small bad", onclick: async () => { if (!confirm("Remove " + x.name + "? It comes off every account.")) return; await core.addons.remove(x.id); toast(x.name + " removed."); render(); } }, "Remove"))));
+          h("button", { class: "small bad", onclick: async () => { if (!confirm(T("Remove {0}? It comes off every account.", x.name))) return; await core.addons.remove(x.id); toast(T("{0} removed.", x.name)); render(); } }, T("Remove")))));
     }
-    if (mine.some((x) => x.kind === "userscript")) v.append(h("button", { class: "wide", onclick: (e) => busy(e.currentTarget, "Checking…", async () => {
+    if (mine.some((x) => x.kind === "userscript")) v.append(h("button", { class: "wide", onclick: (e) => busy(e.currentTarget, T("Checking…"), async () => {
       const r = await core.addons.checkUpdates();
       const got = r.filter((u) => u.installed), bad = r.filter((u) => u.error);
-      toast(got.length ? "Updated: " + got.map((u) => u.name + " " + u.to).join(", ") : bad.length ? "Couldn't check: " + bad.map((u) => u.name + " (" + u.error + ")").join("; ") : "All up to date.", !got.length && bad.length);
+      toast(got.length ? T("Updated: {0}", got.map((u) => u.name + " " + u.to).join(", ")) : bad.length ? T("Couldn't check: {0}", bad.map((u) => u.name + " (" + u.error + ")").join("; ")) : T("All up to date."), !got.length && bad.length);
       render();
-    }) }, "Check for updates"));
+    }) }, T("Check for updates")));
 
-    v.append(h("h2", null, "Your own"));
-    const box = h("textarea", { placeholder: "Paste a link to a .js file, a bookmarklet (javascript:…), or the script's code itself", autocapitalize: "off", spellcheck: false });
+    v.append(h("h2", null, T("Your own")));
+    const box = h("textarea", { placeholder: T("Paste a link to a .js file, a bookmarklet (javascript:…), or the script's code itself"), autocapitalize: "off", spellcheck: false });
     const file = h("input", { type: "file", accept: ".js,text/javascript,application/javascript", hidden: true, onchange: async () => {
       const fl = file.files && file.files[0]; if (!fl) return;
-      if (fl.size > 5 * 1048576) { toast("That file is over 5 MB.", true); return; }
+      if (fl.size > 5 * 1048576) { toast(T("That file is over 5 MB."), true); return; }
       try { looked = await core.addons.inspect({ code: await fl.text(), fileName: fl.name }); render(); } catch (e) { toast(why(e), true); }
       file.value = "";
     } });
     v.append(h("div", { class: "card" }, box,
       h("div", { class: "buttons" },
-        h("button", { onclick: (e) => busy(e.currentTarget, "Looking…", async () => {
-          const t = box.value.trim(); if (!t) { toast("Paste something first.", true); return; }
+        h("button", { onclick: (e) => busy(e.currentTarget, T("Looking…"), async () => {
+          const t = box.value.trim(); if (!t) { toast(T("Paste something first."), true); return; }
           try { looked = await core.addons.inspect(/^(https?:|javascript:)/i.test(t) && !/\n/.test(t) ? { text: t } : { code: t }); box.value = ""; render(); } catch (x) { toast(why(x), true); }
-        }) }, "Look at it"),
-        h("button", { onclick: () => file.click() }, "Choose a .js file")), file,
-      h("small", null, "Nothing goes in or runs until you've seen what it is and said yes.")));
+        }) }, T("Look at it")),
+        h("button", { onclick: () => file.click() }, T("Choose a .js file"))), file,
+      h("small", null, T("Nothing goes in or runs until you've seen what it is and said yes."))));
     if (looked) v.append(lookCard(looked));
 
-    v.append(h("h2", null, "From the list"));
+    v.append(h("h2", null, T("From the list")));
     let group = "";
     for (const c of core.addons.catalog()) {
       if (c.gone && !c.installed) continue;
@@ -253,78 +260,85 @@
       v.append(h("div", { class: "card" },
         h("div", { class: "row" },
           h("div", { class: "grow" },
-            h("div", { class: "title" }, c.name, c.botOnly ? h("span", { class: "tag pink" }, "bot") : null),
-            c.about ? h("details", null, h("summary", null, "What it is"), h("small", null, c.about)) : null),
-          c.installed ? h("span", { class: "tag" }, "added") : h("button", { class: "small", onclick: (e) => busy(e.currentTarget, "Adding…", async () => {
-            try { await core.addons.installKnown(c.id); toast(c.name + " added. Switch it on for an account in its Settings."); render(); } catch (x) { toast(why(x), true); }
-          }) }, "Add"))));
+            h("div", { class: "title" }, c.name, c.botOnly ? h("span", { class: "tag pink" }, T("bot")) : null),
+            c.about ? h("details", null, h("summary", null, T("What it is")), h("small", null, c.about)) : null),
+          c.installed ? h("span", { class: "tag" }, T("added")) : h("button", { class: "small", onclick: (e) => busy(e.currentTarget, T("Adding…"), async () => {
+            try { await core.addons.installKnown(c.id); toast(T("{0} added. Switch it on for an account in its Settings.", c.name)); render(); } catch (x) { toast(why(x), true); }
+          }) }, T("Add")))));
     }
   }
 
   function lookCard(r) {
     const name = h("input", { type: "text", value: r.name, maxlength: 80 });
     return h("div", { class: "card", style: "border-color:var(--pink)" },
-      h("div", { class: "title" }, "Before it goes in"),
-      h("label", { class: "field" }, "Name"), name,
+      h("div", { class: "title" }, T("Before it goes in")),
+      h("label", { class: "field" }, T("Name")), name,
       h("div", { class: "sub", style: "margin-top:8px" },
-        [r.version ? "Version " + r.version : "", r.author ? "by " + r.author : "", r.sizeKB + " KB", r.kind === "script" ? (r.module ? "a module" : "a plain script") + ", loaded fresh from its address each time" : r.updates ? "updates from its own address" : "kept as it is (no update address)"].filter(Boolean).join(" · ")),
+        [r.version ? T("Version {0}", r.version) : "", r.author ? T("by {0}", r.author) : "", T("{0} KB", r.sizeKB), r.kind === "script" ? (r.module ? T("a module, loaded fresh from its address each time") : T("a plain script, loaded fresh from its address each time")) : r.updates ? T("updates from its own address") : T("kept as it is (no update address)")].filter(Boolean).join(" · ")),
       r.description ? h("p", { class: "dim" }, r.description) : null,
       r.url ? h("div", null, h("code", null, r.url)) : null,
       r.note ? h("div", { class: "note" }, r.note) : null,
-      r.known ? h("div", { class: "note" }, "That's " + r.known.name + " from the app's own list, so it goes in the list's way" + (r.known.locked ? " (only its exact known file loads)." : ".")) : null,
-      r.dup ? h("div", { class: "note warn" }, "Already in as " + r.dup.name + ".") : null,
-      !r.forGame ? h("div", { class: "note warn" }, "Its header says it isn't meant for the game's page, so it won't load there.") : null,
+      r.known ? h("div", { class: "note" }, (r.known.locked ? T("That's {0} from the app's own list, so it goes in the list's way (only its exact known file loads).", r.known.name) : T("That's {0} from the app's own list, so it goes in the list's way.", r.known.name))) : null,
+      r.dup ? h("div", { class: "note warn" }, T("Already in as {0}.", r.dup.name)) : null,
+      !r.forGame ? h("div", { class: "note warn" }, T("Its header says it isn't meant for the game's page, so it won't load there.")) : null,
       (r.flags || []).map((x) => h("div", { class: "note warn" }, x.text)),
-      r.hosts && r.hosts.length ? h("details", null, h("summary", null, "Addresses its code names (" + (r.hosts.length + r.moreHosts) + ")"), h("ul", { class: "plain" }, r.hosts.map((x) => h("li", null, x)), r.moreHosts ? h("li", null, "and " + r.moreHosts + " more") : null)) : null,
+      r.hosts && r.hosts.length ? h("details", null, h("summary", null, T("Addresses its code names ({0})", r.hosts.length + r.moreHosts)), h("ul", { class: "plain" }, r.hosts.map((x) => h("li", null, x)), r.moreHosts ? h("li", null, T("and {0} more", r.moreHosts)) : null)) : null,
       h("div", { class: "buttons" },
-        h("button", { class: "main", onclick: (e) => busy(e.currentTarget, "Putting it in…", async () => {
-          try { const a = await core.addons.confirm(r.token, { name: name.value }); looked = null; toast(a.name + " is in. Switch it on for an account in its Settings."); render(); } catch (x) { toast(why(x), true); }
-        }) }, "Put it in"),
-        h("button", { onclick: () => { looked = null; render(); } }, "Cancel")));
+        h("button", { class: "main", onclick: (e) => busy(e.currentTarget, T("Putting it in…"), async () => {
+          try { const a = await core.addons.confirm(r.token, { name: name.value }); looked = null; toast(T("{0} is in. Switch it on for an account in its Settings.", a.name)); render(); } catch (x) { toast(why(x), true); }
+        }) }, T("Put it in")),
+        h("button", { onclick: () => { looked = null; render(); } }, T("Cancel"))));
   }
 
   // ── Settings ────────────────────────────────────────────────────
   function renderSettings() {
     const s = core.settings.get();
     const v = $("#view"); v.replaceChildren();
-    const set = (f) => core.settings.set(f).then(() => toast("Saved."), (e) => toast(why(e), true));
+    const set = (f) => core.settings.set(f).then(() => toast(T("Saved.")), (e) => toast(why(e), true));
     const tog = (key, title, about) => { const e = sw(key, s[key], title, about); e.querySelector("input").onchange = (ev) => set({ [key]: ev.target.checked }); return e; };
+    // (v0.18) the app's own words: picked here, or the phone's language (the game has its own, in its settings)
+    const pickLang = (e) => { const c = e.target.value; core.settings.set({ uiLang: c }).then(() => { useLang(); render(); toast(T("Saved.")); }, (x) => toast(why(x), true)); };
     v.append(
-      h("h2", null, "The game"),
+      h("h2", null, T("Language")),
       h("div", { class: "card" },
-        h("label", { class: "field", style: "margin-top:0" }, "Site (for accounts that don't pick one)"),
+        h("select", { "aria-label": T("Language"), onchange: pickLang },
+          h("option", { value: "", selected: !s.uiLang }, T("Automatic (the phone's language)")),
+          BccI18n.LANGS.map((c) => h("option", { value: c, selected: s.uiLang === c }, BccI18n.NAMES[c])))),
+      h("h2", null, T("The game")),
+      h("div", { class: "card" },
+        h("label", { class: "field", style: "margin-top:0" }, T("Site (for accounts that don't pick one)")),
         h("select", { onchange: (e) => set({ site: e.target.value }) },
-          Object.keys(BCC.mods.hosts.SITES).map((k) => h("option", { value: k, selected: s.site === k }, k === "elementfx" ? "Main site (bondageprojects)" : k === "europe" ? "Europe site (bondage-europe)" : k))),
+          Object.keys(BCC.mods.hosts.SITES).map((k) => h("option", { value: k, selected: s.site === k }, k === "elementfx" ? T("Main site (bondageprojects)") : k === "europe" ? T("Europe site (bondage-europe)") : k))),
         h("div", { class: "row", style: "margin-top:12px" },
-          h("div", { class: "grow" }, h("b", null, "Game version: " + (s.ver || "not checked yet")), h("div", { class: "sub" }, "Checked " + ago(s.verAt) + ". The app always opens the newest one the site has.")),
-          h("button", { class: "small", onclick: (e) => busy(e.currentTarget, "Checking…", async () => { try { toast("The site has " + await core.gameVersion(core.settings.get().site, true) + "."); render(); } catch (x) { toast(why(x), true); } }) }, "Check now"))),
-      h("h2", null, "The game's screen"),
+          h("div", { class: "grow" }, h("b", null, T("Game version: {0}", s.ver || T("not checked yet"))), h("div", { class: "sub" }, T("Checked {0}. The app always opens the newest one the site has.", ago(s.verAt)))),
+          h("button", { class: "small", onclick: (e) => busy(e.currentTarget, T("Checking…"), async () => { try { toast(T("The site has {0}.", await core.gameVersion(core.settings.get().site, true))); render(); } catch (x) { toast(why(x), true); } }) }, T("Check now")))),
+      h("h2", null, T("The game's screen")),
       h("div", { class: "card" },
-        tog("full", "Full screen", "Hides the phone's bars while you play (swipe from the edge to see them)."),
-        tog("keepOn", "Keep the screen on", "While a game's in front."),
-        tog("landscape", "Sideways", "The game is twice as wide as it's tall, so it stays sideways. Off: it turns with the phone."),
-        phone.pip === false ? null : tog("pipAuto", "Small window when you leave the game", "Like a video: the game keeps playing in a little window over your other apps. In a room it shows just the room, no chat; with the farm's visor on, the visor. Back opens the game's menu, which has this too.")),
-      h("h2", null, "In the background"),
+        tog("full", T("Full screen"), T("Hides the phone's bars while you play (swipe from the edge to see them).")),
+        tog("keepOn", T("Keep the screen on"), T("While a game's in front.")),
+        tog("landscape", T("Sideways"), T("The game is twice as wide as it's tall, so it stays sideways. Off: it turns with the phone.")),
+        phone.pip === false ? null : tog("pipAuto", T("Small window when you leave the game"), T("Like a video: the game keeps playing in a little window over your other apps. In a room it shows just the room, no chat; with the farm's visor on, the visor. Back opens the game's menu, which has this too."))),
+      h("h2", null, T("In the background")),
       h("div", { class: "card" },
-        isIos() ? null : (() => { const e = sw("wakeLock", phone.wakeLock, "Keep the phone awake for kept-connected games", "Stops the phone's deep sleep from dropping them. Uses more battery."); e.querySelector("input").onchange = (ev) => G.setPrefs({ wakeLock: ev.target.checked }).then(() => { phone.wakeLock = ev.target.checked; toast("Saved. It takes effect the next time a kept game opens."); }); return e; })(),
-        h("label", { class: "field" }, "Speed of games kept running in the background"),
-        h("select", { onchange: (e) => set({ bgFps: Number(e.target.value) }) }, [2, 5, 10, 20, 30].map((n) => h("option", { value: n, selected: s.bgFps === n }, n + " frames a second" + (n === 10 ? " (usual)" : "")))),
+        isIos() ? null : (() => { const e = sw("wakeLock", phone.wakeLock, T("Keep the phone awake for kept-connected games"), T("Stops the phone's deep sleep from dropping them. Uses more battery.")); e.querySelector("input").onchange = (ev) => G.setPrefs({ wakeLock: ev.target.checked }).then(() => { phone.wakeLock = ev.target.checked; toast(T("Saved. It takes effect the next time a kept game opens.")); }); return e; })(),
+        h("label", { class: "field" }, T("Speed of games kept running in the background")),
+        h("select", { onchange: (e) => set({ bgFps: Number(e.target.value) }) }, [2, 5, 10, 20, 30].map((n) => h("option", { value: n, selected: s.bgFps === n }, T.n(n, "{0} frame a second", "{0} frames a second") + (n === 10 ? " " + T("(usual)") : "")))),
         h("div", { class: "buttons" },
-          phone.notifications ? null : h("button", { onclick: async () => { const r = await G.askNotifications().catch(() => ({})); phone.notifications = !!r.granted; toast(r.granted ? "Notifications on." : "Notifications are off: you can allow them in the phone's settings for this app.", !r.granted); render(); } }, "Allow notifications"),
-          h("button", { onclick: () => G.batterySettings().catch((e) => toast(why(e), true)) }, isIos() ? "The app's settings" : "Battery settings")),
-        h("small", null, isIos() ? "An iPhone pauses apps a while after you leave them. Kept games stay connected for as long as iOS allows, and sign back in when you come back." : "If the phone still closes kept games, set this app's battery use to \"Unrestricted\" there.")),
-      h("h2", null, "Privacy"),
+          phone.notifications ? null : h("button", { onclick: async () => { const r = await G.askNotifications().catch(() => ({})); phone.notifications = !!r.granted; toast(r.granted ? T("Notifications on.") : T("Notifications are off: you can allow them in the phone's settings for this app."), !r.granted); render(); } }, T("Allow notifications")),
+          h("button", { onclick: () => G.batterySettings().catch((e) => toast(why(e), true)) }, isIos() ? T("The app's settings") : T("Battery settings"))),
+        h("small", null, isIos() ? T("An iPhone pauses apps a while after you leave them. Kept games stay connected for as long as iOS allows, and sign back in when you come back.") : T("If the phone still closes kept games, set this app's battery use to \"Unrestricted\" there."))),
+      h("h2", null, T("Privacy")),
       h("div", { class: "card" },
-        h("small", null, "Everything stays on this phone: accounts, add-ons and their settings in the app's own folder, saved passwords encrypted by the phone's key store. Nothing is backed up to the cloud. The app only talks to the game's own site and to the addresses your add-ons load from; it never rehosts the game.")),
-      h("h2", null, "About"),
+        h("small", null, T("Everything stays on this phone: accounts, add-ons and their settings in the app's own folder, saved passwords encrypted by the phone's key store. Nothing is backed up to the cloud. The app only talks to the game's own site and to the addresses your add-ons load from; it never rehosts the game."))),
+      h("h2", null, T("About")),
       h("div", { class: "card" },
-        h("div", null, h("b", null, "BC Client " + (phone.version || BCC.version)), onPhone ? null : h("span", { class: "tag pink" }, "preview in a browser")),
+        h("div", null, h("b", null, "BC Client " + (phone.version || BCC.version)), onPhone ? null : h("span", { class: "tag pink" }, T("preview in a browser"))),
         h("ul", { class: "plain" },
           h("li", null, isIos() ? "iOS " + (phone.ios || "?") + ", " + (phone.device || "iPhone") : "Android " + (phone.android || "?") + ", " + (phone.webView || "WebView ?")),
-          h("li", null, phone.multiProfile ? "Accounts kept apart: yes" : "Accounts kept apart: no (" + (isIos() ? "needs iOS 17" : "update Android System WebView") + ")"),
-          h("li", null, phone.docStart ? "Add-ons load before the game: yes" : "Add-ons load before the game: no, a moment after (update Android System WebView)"),
-          h("li", null, phone.pip ? "Small window (picture in picture): yes" : "Small window (picture in picture): not on this phone")),
-        h("div", { class: "buttons" }, h("button", { class: "small", onclick: () => G.openUrl({ url: "https://github.com/Laynie667/bc-client" }).catch(() => {}) }, "The app's page"))));
+          h("li", null, phone.multiProfile ? T("Accounts kept apart: yes") : T("Accounts kept apart: no ({0})", isIos() ? T("needs iOS 17") : T("update Android System WebView"))),
+          h("li", null, phone.docStart ? T("Add-ons load before the game: yes") : T("Add-ons load before the game: no, a moment after (update Android System WebView)")),
+          h("li", null, phone.pip ? T("Small window (picture in picture): yes") : T("Small window (picture in picture): not on this phone"))),
+        h("div", { class: "buttons" }, h("button", { class: "small", onclick: () => G.openUrl({ url: "https://github.com/Laynie667/bc-client" }).catch(() => {}) }, T("The app's page")))));
   }
 
   // ── tabs ────────────────────────────────────────────────────────
@@ -341,11 +355,12 @@
   async function start() {
     try { phone = await G.info(); } catch (e) { phone = {}; }
     await core.load();
+    useLang();
     try { const r = await G.list(); for (const g of r.games || []) games.set(g.acct, g); } catch (e) { /* none open */ }
     G.addListener("game", (d) => { if (d.open) games.set(d.acct, d.info || {}); else games.delete(d.acct); gamesChanged(); });
     render();
   }
-  start().catch((e) => { $("#view").replaceChildren(h("div", { class: "card note bad" }, "The app couldn't start: " + why(e))); });
+  start().catch((e) => { useLang(); $("#view").replaceChildren(h("div", { class: "card note bad" }, T("The app couldn't start: {0}", why(e)))); });
 
   // ── in a plain browser: a pretend phone, to look at the screens ──────────────
   function previewPlugin() {
@@ -354,7 +369,7 @@
     const ok = (v) => Promise.resolve(v || {});
     return {
       info: () => ok({ preview: true, multiProfile: true, docStart: true, webMessage: true, pip: true, android: "-", webView: "a browser", version: "", notifications: false, wakeLock: false }),
-      open: () => { toast("On a phone, this opens the game in its own window."); return ok({}); },
+      open: () => { toast(T("On a phone, this opens the game in its own window.")); return ok({}); },
       close: () => ok(), list: () => ok({ games: [] }),
       vaultSet: (o) => { vault.add(o.acct); return ok(); },
       vaultHas: (o) => ok({ has: vault.has(o.acct) }),

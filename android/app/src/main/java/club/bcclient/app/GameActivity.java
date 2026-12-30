@@ -478,7 +478,9 @@ public class GameActivity extends AppCompatActivity {
                 }
             } catch (Exception e) { Log.w(TAG, "the chat's files", e); }
             JSONObject b = new JSONObject();
-            try { b.put("t", "boot"); b.put("acct", a); b.put("label", l); b.put("shown", sh); b.put("files", files); } catch (Exception ignored) { return; }
+            try { b.put("t", "boot"); b.put("acct", a); b.put("label", l); b.put("shown", sh); b.put("files", files);
+                // (v0.18) the app's words as picked in its Settings ("" = the phone's language)
+                b.put("uiLang", boot != null ? boot.optString("uiLang", "") : ""); } catch (Exception ignored) { return; }
             ui.post(() -> {
                 if (chatReply == null) return;
                 java.util.ArrayList<String> q = new java.util.ArrayList<>(chatQ);

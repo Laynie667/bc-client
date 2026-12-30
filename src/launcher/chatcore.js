@@ -3,17 +3,19 @@
 /* global module */
 (function (root) {
   "use strict";
+  // (v0.18) words put in the client's language where they're shown (T.k only marks them; the tests run this without i18n.js)
+  const T = { k: (s) => s };
   const CHANNELS = [
-    { id: "all", name: "All", icon: "💬", about: "Everything" },
-    { id: "room", name: "Room", icon: "🗨️", about: "What people say out loud" },
-    { id: "emote", name: "Emotes", icon: "✨", about: "Emotes, actions and activities" },
-    { id: "whisper", name: "Whispers", icon: "🤫", about: "Whispers, to you and from you" },
-    { id: "beep", name: "Beeps", icon: "🔔", about: "Beeps, sent and got" },
-    { id: "ooc", name: "OOC", icon: "💭", about: "Out of character: said in (brackets)" },
-    { id: "farm", name: "Farm", icon: "🌾", about: "The farm girl, and the farm add-ons' notes" },
-    { id: "system", name: "System", icon: "⚙️", about: "Comings and goings, the room's own notes, add-on notes" },
+    { id: "all", name: T.k("All"), icon: "💬", about: T.k("Everything") },
+    { id: "room", name: T.k("Room"), icon: "🗨️", about: T.k("What people say out loud") },
+    { id: "emote", name: T.k("Emotes"), icon: "✨", about: T.k("Emotes, actions and activities") },
+    { id: "whisper", name: T.k("Whispers"), icon: "🤫", about: T.k("Whispers, to you and from you") },
+    { id: "beep", name: T.k("Beeps"), icon: "🔔", about: T.k("Beeps, sent and got") },
+    { id: "ooc", name: T.k("OOC"), icon: "💭", about: T.k("Out of character: said in (brackets)") },
+    { id: "farm", name: T.k("Farm"), icon: "🌾", about: T.k("The farm girl, and the farm add-ons' notes") },
+    { id: "system", name: T.k("System"), icon: "⚙️", about: T.k("Comings and goings, the room's own notes, add-on notes") },
   ];
-  const BADGES = { owner: ["👑", "Your owner"], lover: ["💞", "Your lover"], key: ["🔑", "Holds a key to you (the Deed)"], yours: ["⛓️", "Yours: you own them"], friend: ["⭐", "On your friend list"], farm: ["🌾", "The farm girl"] };
+  const BADGES = { owner: ["👑", T.k("Your owner")], lover: ["💞", T.k("Your lover")], key: ["🔑", T.k("Holds a key to you (the Deed)")], yours: ["⛓️", T.k("Yours: you own them")], friend: ["⭐", T.k("On your friend list")], farm: ["🌾", T.k("The farm girl")] };
   const FARM_NOTE = /🌾|📜|🎲|💉|🐄|🥛|\bfarm(hand)?\b|\bthe deed\b|\bdispensary\b/i;
 
   const isOoc = (m) => (m.k === "chat" || m.k === "whisper") && /^\s*\(/.test(m.text || "");
@@ -84,16 +86,16 @@
   // (v0.9.1) the colours a chat can be set to, and some ready-made looks (Laynie, Dec 27: "choosing colors, some
   // customization options"). Each kind of line has one colour: its words, its edge, and a faint wash behind it.
   const COLOR_KEYS = [
-    ["bg", "Background"], ["text", "What's said"], ["emote", "Emotes"], ["action", "Actions"], ["whisper", "Whispers"],
-    ["beep", "Beeps"], ["ooc", "OOC"], ["farm", "Farm notes"], ["system", "System and comings and goings"], ["mention", "Your name lit up"],
+    ["bg", T.k("Background")], ["text", T.k("What's said")], ["emote", T.k("Emotes")], ["action", T.k("Actions")], ["whisper", T.k("Whispers")],
+    ["beep", T.k("Beeps")], ["ooc", T.k("OOC")], ["farm", T.k("Farm notes")], ["system", T.k("System and comings and goings")], ["mention", T.k("Your name lit up")],
   ];
   const THEMES = {
-    "Farmhouse (the usual)": {},
-    "Midnight": { bg: "#0f0c14", text: "#e6e0f0", action: "#a49bc4", whisper: "#c08cff", beep: "#ffcf6e", ooc: "#8f86a6", farm: "#9fd49a", system: "#6f6782", mention: "#8f6bff" },
-    "Rose": { bg: "#2a1620", text: "#ffe6f0", emote: "#ffb3d1", action: "#e0a9c2", whisper: "#ff8fd0", beep: "#ffd49a", ooc: "#c99aae", farm: "#c6e3a7", system: "#a77d90", mention: "#ff5fa2" },
-    "Barn red": { bg: "#24120f", text: "#f6e4d8", action: "#d1a891", whisper: "#f29ac0", beep: "#f5c96b", ooc: "#b8968a", farm: "#b9d98f", system: "#8f7166", mention: "#e2553f" },
-    "Meadow": { bg: "#132018", text: "#e4f2e6", action: "#a9c4ad", whisper: "#e7a3d8", beep: "#f1d48a", ooc: "#93ad98", farm: "#a8e08f", system: "#6f8a74", mention: "#5fd18a" },
-    "Paper (light)": { bg: "#f6f1ea", text: "#2a2230", action: "#6c5a78", whisper: "#9c2f86", beep: "#8a5a00", ooc: "#6d6573", farm: "#3f6b2a", system: "#8a8190", mention: "#d0347c" },
+    [T.k("Farmhouse (the usual)")]: {},
+    [T.k("Midnight")]: { bg: "#0f0c14", text: "#e6e0f0", action: "#a49bc4", whisper: "#c08cff", beep: "#ffcf6e", ooc: "#8f86a6", farm: "#9fd49a", system: "#6f6782", mention: "#8f6bff" },
+    [T.k("Rose")]: { bg: "#2a1620", text: "#ffe6f0", emote: "#ffb3d1", action: "#e0a9c2", whisper: "#ff8fd0", beep: "#ffd49a", ooc: "#c99aae", farm: "#c6e3a7", system: "#a77d90", mention: "#ff5fa2" },
+    [T.k("Barn red")]: { bg: "#24120f", text: "#f6e4d8", action: "#d1a891", whisper: "#f29ac0", beep: "#f5c96b", ooc: "#b8968a", farm: "#b9d98f", system: "#8f7166", mention: "#e2553f" },
+    [T.k("Meadow")]: { bg: "#132018", text: "#e4f2e6", action: "#a9c4ad", whisper: "#e7a3d8", beep: "#f1d48a", ooc: "#93ad98", farm: "#a8e08f", system: "#6f8a74", mention: "#5fd18a" },
+    [T.k("Paper (light)")]: { bg: "#f6f1ea", text: "#2a2230", action: "#6c5a78", whisper: "#9c2f86", beep: "#8a5a00", ooc: "#6d6573", farm: "#3f6b2a", system: "#8a8190", mention: "#d0347c" },
   };
 
   // a name's badges: what the game said about them, and the farm girl

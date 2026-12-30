@@ -7,8 +7,8 @@
 // (chatnode.js: chat.js, servers.js and the rest, on nodeshim.js). The game window it sits over (GameActivity on
 // Android, GameController on iPhones) carries messages between it and the game's page:
 //
-//   app → here:  boot {acct, label, files, prefs} · chat {b} (lines from the game's helper) · net {b} (a handshake the
-//                game delivered) · answer {id, v} · shown {on} · game {up}
+//   app → here:  boot {acct, label, files, prefs, uiLang?} · chat {b} (lines from the game's helper) · net {b} (a
+//                handshake the game delivered) · answer {id, v} · shown {on} · game {up}
 //   here → app:  ready · ask {id, type, d} (chat-say, net-send: for the game's helper) · save {name, text} · notify
 //                {title, body} · hide · open {url} · test {r} (the self-test's result)
 //
@@ -20,6 +20,12 @@
 (function () {
   const W = window, Q = new URLSearchParams(location.search);
   const PHONE_SHARE_MAX = 50 * 1048576, PHONE_FETCH_MAX = 300 * 1048576;
+
+  // (v0.18) the app's own words: in the phone's language, or the one picked on the app's home screen when the app's
+  // boot says it (uiLang; core.js puts it in the game's boot file, for the game window to pass on) (i18n.js, its lists
+  // in i18n-words.js)
+  function useLang(code) { BccI18n.setLang(code || BccI18n.pick(navigator.language) || "en"); T.dom(); }
+  useLang("");
 
   // ── the app, on the other side ──
   const native = (() => {
@@ -112,6 +118,7 @@
   function start(b) {
     if (acct) return;
     acct = String(b.acct || "a0"); label = String(b.label || "Game");
+    if (typeof b.uiLang === "string" && b.uiLang) useLang(b.uiLang);
     const files = b.files && typeof b.files === "object" ? b.files : {};
     try { prefs = typeof files["prefs.json"] === "string" ? JSON.parse(files["prefs.json"]) || {} : {}; } catch (e) { prefs = {}; }
     if (typeof prefs !== "object" || Array.isArray(prefs)) prefs = {};
@@ -129,7 +136,7 @@
   }
   function state() {
     const meta = chat ? chat.meta(acct) : {};
-    return { accounts: [{ id: acct, label, live: { open: true, room: meta.room || "" } }], settings: { chat: prefs }, tabs: { active: acct }, phone: true, chatWin: false };
+    return { accounts: [{ id: acct, label, live: { open: true, room: meta.room || "" } }], settings: { chat: prefs }, tabs: { active: acct }, phone: true, chatWin: false, uiLang: BccI18n.lang() };
   }
   function changed() { S = state(); for (const f of changeFns) { try { f(S); } catch (e) { /* the panel's */ } } }
 
@@ -144,12 +151,12 @@
     for (const f of chatFns) { try { f(acct, d); } catch (e) { /* the panel's */ } }
     if (d.room !== lastRoom) { lastRoom = d.room; changed(); }
     // a whisper or a beep to you, while the chat isn't up: the phone says so
-    if (!shown) for (const x of fresh) if (!x.mine && !x.old && (x.k === "whisper" || x.k === "beep")) native.post({ t: "notify", title: (x.k === "beep" ? "🔔 A beep from " : "🤫 A whisper from ") + (x.name || "#" + x.from), body: String(x.text || "").slice(0, 200) });
+    if (!shown) for (const x of fresh) if (!x.mine && !x.old && (x.k === "whisper" || x.k === "beep")) native.post({ t: "notify", title: x.k === "beep" ? "🔔 " + T("A beep from {0}", x.name || "#" + x.from) : "🤫 " + T("A whisper from {0}", x.name || "#" + x.from), body: String(x.text || "").slice(0, 200) });
   }
   // a server's news: a private message while the chat isn't up, the phone says so
   function srvNews(d) {
     if (shown || !d || !d.dm) return;
-    native.post({ t: "notify", title: "✉️ A private message from " + (d.dm.name || "#" + d.dm.from), body: "On a chat server. Open the chat to read it." });
+    native.post({ t: "notify", title: "✉️ " + T("A private message from {0}", d.dm.name || "#" + d.dm.from), body: T("On a chat server. Open the chat to read it.") });
   }
 
   // ── the client, as the chat panel knows it ──
@@ -171,7 +178,7 @@
       case "chat-send": {
         const o = a[1] && typeof a[1] === "object" ? a[1] : {};
         const r = await askGame("chat-say", { kind: /^(room|whisper|beep)$/.test(o.kind) ? o.kind : "room", to: Number(o.to) || 0, text: String(o.text || "").slice(0, 1000), withRoom: !!prefs.withRoom });
-        return r && typeof r === "object" ? { ok: !!r.ok, why: String(r.why || "").slice(0, 200) } : { ok: false, why: gameUp ? "the game didn't answer" : "the game isn't open" };
+        return r && typeof r === "object" ? { ok: !!r.ok, why: String(r.why || "").slice(0, 200) } : { ok: false, why: gameUp ? T("the game didn't answer") : T("the game isn't open") };
       }
       case "chat-search": return chat ? chat.search(acct, String(a[1] || "").slice(0, 100), { days: 0 }) : [];
       case "chat-prefs": prefs = { ...prefs, ...(a[0] && typeof a[0] === "object" ? a[0] : {}) }; phoneTr(); Shim.fs.writeFileSync(ROOT + "/prefs.json", JSON.stringify(prefs)); changed(); return prefs;
@@ -179,15 +186,15 @@
       case "chat-hide": native.post({ t: "hide" }); return { ok: true };
       case "srv-list": return { list: servers.list(acct), hosting: null };
       case "srv-get": return servers.get(acct, host);
-      case "srv-host": return { ok: false, why: "Hosting a server is for BC Client on a computer: a phone sleeps, and its server would sleep with it." };
-      case "srv-stop": return { ok: false, why: "not hosting" };
+      case "srv-host": return { ok: false, why: T("Hosting a server is for BC Client on a computer: a phone sleeps, and its server would sleep with it.") };
+      case "srv-stop": return { ok: false, why: T("not hosting") };
       case "srv-join": return servers.join(acct, host, String(a[2] || ""));
       case "srv-do": return servers.act(acct, host, a[2] && typeof a[2] === "object" ? a[2] : null);
       case "srv-dm": return servers.sendDm(acct, host, Number(a[2]), String(a[3] || ""));
       case "srv-fetch": {
         const d = servers.get(acct, host), id = String(a[2] || "");
         const line = d && d.lines.find((l) => l.file && l.file.id === id);
-        if (line && line.file.size > PHONE_FETCH_MAX) return { ok: false, why: "that one's too big to open on a phone (" + Math.round(line.file.size / 1048576) + " MB)" };
+        if (line && line.file.size > PHONE_FETCH_MAX) return { ok: false, why: T("that one's too big to open on a phone ({0} MB)", Math.round(line.file.size / 1048576)) };
         return servers.fetchFile(acct, host, id);
       }
       case "srv-share": {
@@ -195,24 +202,24 @@
         const f = typeof src.ticket === "string" ? picked.get(src.ticket) : null;
         if (src.ticket) picked.delete(src.ticket);
         if (f) {
-          if (f.size > PHONE_SHARE_MAX) return { ok: false, why: "files from a phone can be up to 50 MB" };
+          if (f.size > PHONE_SHARE_MAX) return { ok: false, why: T("files from a phone can be up to 50 MB") };
           return servers.share(acct, host, { data: new Uint8Array(await f.arrayBuffer()), name: String(f.name || "") });
         }
         if (src.data instanceof Uint8Array && src.data.length) return servers.share(acct, host, { data: src.data, name: String(src.name || "") });
-        return { ok: false, why: "nothing to share" };
+        return { ok: false, why: T("nothing to share") };
       }
       case "srv-door": return { conf: {}, info: {}, hosting: false };
       case "media-find": return null;   // (looking inside a film site's page needs the computer client)
       // (v0.17) on a phone, translating is online (Google, as on the computer's default): nothing to get, and the
       // language spotter comes with the app (its two files, read from the app's own folder)
       case "tr-langs": return [];
-      case "tr-text": return online ? online.translate(String(a[0] || "").slice(0, 1000), typeof a[1] === "string" ? a[1] : "", typeof a[2] === "string" ? a[2] : "en") : { ok: false, why: "the translator didn't load" };
+      case "tr-text": return online ? online.translate(String(a[0] || "").slice(0, 1000), typeof a[1] === "string" ? a[1] : "", typeof a[2] === "string" ? a[2] : "en") : { ok: false, why: T("the translator didn't load") };
       case "tr-spotter": {
         const get = async (f) => new Uint8Array(await (await fetch(f)).arrayBuffer());
         return { wasm: await get("fasttext_wasm.wasm"), model: await get("lid.176.ftz") };
       }
       case "tr-others": return [];
-      case "tr-get": case "tr-drop": case "tr-cancel": return { ok: false, why: "on a phone, translating is online: there's nothing to get" };
+      case "tr-get": case "tr-drop": case "tr-cancel": return { ok: false, why: T("on a phone, translating is online: there's nothing to get") };
       default: throw new Error("no such ask: " + name);
     }
   }
@@ -289,9 +296,9 @@
         }
         if (o.t === "ask") {
           if (o.type === "chat-say") { const d = o.d || {}; setTimeout(() => take({ t: "answer", id: o.id, v: { ok: true } }), 30); say({ msgs: [{ k: d.kind === "beep" ? "beep" : d.kind === "whisper" ? "whisper" : "chat", text: d.text, from: 4242, name: "Pip", mine: true, to: d.to || 0 }] }); }
-          else setTimeout(() => take({ t: "answer", id: o.id, v: { ok: false, why: "a preview: no game here" } }), 30);
+          else setTimeout(() => take({ t: "answer", id: o.id, v: { ok: false, why: T("a preview: no game here") } }), 30);
         }
-        if (o.t === "hide") toast("(back to the game)");
+        if (o.t === "hide") toast(T("(back to the game)"));
         if (o.t === "test") { lines.push(o.r); console.log("[BC Client] self-test:", JSON.stringify(o.r)); W.__bccSelfTestResult = o.r; }
       },
     };

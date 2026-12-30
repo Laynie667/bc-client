@@ -18,6 +18,8 @@
 // else in the list is redrawn and the scroll stays where it was.
 "use strict";
 (function () {
+  // (v0.18) its words in the client's language (i18n.js's T), or as they are where that isn't loaded (the tests)
+  const T = (s, ...a) => (typeof window.T === "function" ? window.T(s, ...a) : String(s).replace(/\{(\d+)\}/g, (m, i) => (a[i] !== undefined ? String(a[i]) : m)));
   function createTr({ ask, prefs, h, onLangs, onWant }) {
     const D = window.BccDetect;
     let langs = null, loading = false, n = 0, spotting = false;
@@ -62,7 +64,7 @@
       const maybe = !d.sure && online() && D.ready && D.ready() && d.lang && d.p < 0.6 && (String(text).match(/\p{L}/gu) || []).length >= 20;
       if ((!d.sure && !maybe) || d.lang === c.to) return mk(text);
       // a language not on this computer yet: a faint 🌐 that opens the settings where it's got
-      if (!can(d.lang, c.to)) return !onWant || !langs || !langs.length || d.other ? mk(text) : [mk(text), " ", h("button", { class: "chat-trbtn want", title: "In " + nameOf(d.lang) + ". To read lines like this in " + nameOf(c.to) + ", get " + nameOf(d.lang) + " (⚙ → 🌐 Translate). Click to go there.", onclick: (e) => { e.stopPropagation(); onWant(d.lang); } }, "🌐")];
+      if (!can(d.lang, c.to)) return !onWant || !langs || !langs.length || d.other ? mk(text) : [mk(text), " ", h("button", { class: "chat-trbtn want", title: T("In {0}. To read lines like this in {1}, get {0} (⚙ → 🌐 Translate). Click to go there.", nameOf(d.lang), nameOf(c.to)), onclick: (e) => { e.stopPropagation(); onWant(d.lang); } }, "🌐")];
       const key = d.lang + ">" + c.to + "|" + text;
       makers.set(key, { mk, text, from: d.lang, to: c.to });
       if (!done.has(key) && !asking.has(key) && c.auto) go(key);
@@ -72,16 +74,16 @@
       const m = makers.get(key); if (!m) return null;
       const r = done.get(key), from = nameOf((r && r.from) || m.from), how = conf().how;
       // who did it: the service the line says (and why not yours, when Google stood in), else what's picked
-      const by = r && r.by ? "by " + r.by + (r.instead ? " (not " + r.instead + (r.insteadWhy ? ": " + r.insteadWhy : "") + ")" : "") : how === "local" ? "on this computer" : "by " + ({ deepl: "DeepL", microsoft: "Microsoft" }[how] || "Google");
-      if (asking.has(key)) return [h("span", { class: "chat-trmark busy", title: "Translating from " + from + "…" }, "🌐"), m.mk(m.text)];
+      const by = r && r.by ? T("by {0}", r.by) + (r.instead ? " (" + (r.insteadWhy ? T("not {0}: {1}", r.instead, r.insteadWhy) : T("not {0}", r.instead)) + ")" : "") : how === "local" ? T("on this computer") : T("by {0}", { deepl: "DeepL", microsoft: "Microsoft" }[how] || "Google");
+      if (asking.has(key)) return [h("span", { class: "chat-trmark busy", title: T("Translating from {0}…", from) }, "🌐"), m.mk(m.text)];
       if (r && r.same) return m.mk(m.text);   // (it was in yours after all)
       if (r && r.ok) {
         const orig = shown.has(key);
-        return [h("span", { class: "chat-trmark", title: orig ? "What they wrote, in " + from + ". Click for the translation." : "Translated from " + from + ", " + by + ". Click for what they wrote.",
+        return [h("span", { class: "chat-trmark", title: orig ? T("What they wrote, in {0}. Click for the translation.", from) : T("Translated from {0}, {1}. Click for what they wrote.", from, by),
           onclick: (e) => { e.stopPropagation(); if (orig) shown.delete(key); else shown.add(key); fill(key); } }, orig ? "🔤" : "🌐"), m.mk(orig ? m.text : r.text)];
       }
-      if (r && !r.ok) return [m.mk(m.text), " ", h("span", { class: "chat-trmark off", title: "Couldn't translate it: " + (r.why || "the translator said no") }, "🌐✕")];
-      return [m.mk(m.text), " ", h("button", { class: "chat-trbtn", title: "Translate this from " + from + " (" + by + ")", onclick: (e) => { e.stopPropagation(); go(key); } }, "🌐")];
+      if (r && !r.ok) return [m.mk(m.text), " ", h("span", { class: "chat-trmark off", title: T("Couldn't translate it: {0}", r.why || T("the translator said no")) }, "🌐✕")];
+      return [m.mk(m.text), " ", h("button", { class: "chat-trbtn", title: T("Translate this from {0} ({1})", from, by), onclick: (e) => { e.stopPropagation(); go(key); } }, "🌐")];
     }
     function fill(key) {
       const i = ids.get(key); if (!i) return;
@@ -102,10 +104,10 @@
       const pre = m[1] || "", ooc = pre.includes("(");
       const body = ooc ? m[2] : m[2] + (m[3] || ""), post = ooc ? m[3] || "" : "";
       if (!/[\p{L}]/u.test(body.replace(/https?:\/\/\S+/g, ""))) return { ok: true, text: t, same: true };   // (only a link, or a smiley)
-      if (!can(from, lang)) { const r = route(from, lang) || []; return { ok: false, why: nameOf(lang) + " isn't on this computer yet", need: r.filter((p) => !got(p)) }; }
+      if (!can(from, lang)) { const r = route(from, lang) || []; return { ok: false, why: T("{0} isn't on this computer yet", nameOf(lang)), need: r.filter((p) => !got(p)) }; }
       let r;
       try { r = await ask("tr-text", body.trim(), from, lang); } catch (e) { r = { ok: false, why: String(e && e.message || e) }; }
-      if (!r || !r.ok || !r.text) return { ok: false, why: (r && r.why) || "the translator didn't answer" };
+      if (!r || !r.ok || !r.text) return { ok: false, why: (r && r.why) || T("the translator didn't answer") };
       const said = pre + r.text + post;
       sent.set(said, { text: t, to: lang }); sent.set(r.text, { text: t, to: lang });
       trim();
@@ -121,7 +123,7 @@
       const o = sent.get(k), key = "me|" + k;
       renders.set(key, () => {
         const back = shown.has(key);
-        return [h("span", { class: "chat-trmark", title: back ? "What you typed. Click for what was sent." : "Sent in " + nameOf(o.to) + ", translated from what you typed. Click for yours.",
+        return [h("span", { class: "chat-trmark", title: back ? T("What you typed. Click for what was sent.") : T("Sent in {0}, translated from what you typed. Click for yours.", nameOf(o.to)),
           onclick: (e) => { e.stopPropagation(); if (back) shown.delete(key); else shown.add(key); fill(key); } }, back ? "🔤" : "🌐"), mk(back ? o.text : text)];
       });
       return h("span", { class: "chat-tr", "data-trk": idOf(key) }, renders.get(key)());

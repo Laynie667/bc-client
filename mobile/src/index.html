@@ -13,14 +13,17 @@
   <header>
     <h1>BC Client</h1>
     <nav id="tabs">
-      <button data-tab="games" class="on">Games</button>
-      <button data-tab="addons">Add-ons</button>
-      <button data-tab="settings">Settings</button>
+      <button data-tab="games" class="on" data-t="Games">Games</button>
+      <button data-tab="addons" data-t="Add-ons">Add-ons</button>
+      <button data-tab="settings" data-t="Settings">Settings</button>
     </nav>
   </header>
   <main id="view"></main>
   <div id="sheet" hidden></div>
   <div id="toast" role="status" aria-live="polite"></div>
+  <!-- (v0.18) the app's own words in the game's languages, before the page -->
+  <script src="i18n.js"></script>
+  <script src="i18n-words.js"></script>
   <script src="shared.js"></script>
   <script src="core.js"></script>
   <script src="app.js"></script>

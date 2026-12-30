@@ -8,6 +8,7 @@ const { WebContentsView, Menu, shell, dialog, app, session, Notification } = req
 const H = require("./hosts");
 const { attribute } = require("./logbook");
 const { fusamPicks } = require("./addons");
+const { T } = require("../launcher/i18n.js");
 const FUSAM_NAME = /^[\w.-]{1,40}$/;
 
 // (fileSystem: a folder the player picks themselves in the folder box, e.g. the farm bot's book backups. Refused, the
@@ -28,7 +29,7 @@ function createGameWindows(ctx) {
   const label = (w) => {
     const a = ctx.accounts.get(w.id) || {}, s = w.status || {};
     const who = s.member ? ` — ${s.name || a.name || "?"} (#${s.member})` : "";
-    return `${a.label || "BC"}${who}${s.room ? " · " + s.room : ""}${w.safe ? " · SAFE MODE (no add-ons)" : ""} — BC Client`;
+    return `${a.label || "BC"}${who}${s.room ? " · " + s.room : ""}${w.safe ? " · " + T("SAFE MODE (no add-ons)") : ""} — BC Client`;
   };
   const setTitle = () => ctx.tabs.titleNow();
   const say = (title, body) => { try { if (Notification.isSupported()) new Notification({ title, body }).show(); } catch (e) { /* fine */ } };
@@ -43,9 +44,10 @@ function createGameWindows(ctx) {
       if (KEEP_PERMS.has(perm)) return cb(true);
       if (perm === "media") {
         const w = byContents.get(wc.id);
-        const kinds = (details && details.mediaTypes || []).join(" and ") || "microphone or camera";
-        dialog.showMessageBox(w ? hostOf(w) : null, { type: "question", buttons: ["Allow", "Don't allow"], defaultId: 1, cancelId: 1,
-          title: "BC Client", message: `Something in the game wants your ${kinds}.`, detail: "That's usually an add-on (voice or video). Allow it this time?" })
+        const types = (details && details.mediaTypes || []).map((k) => (k === "audio" ? T("audio") : k === "video" ? T("video") : k));
+        const kinds = (types.length && types.reduce((a, b) => T("{0} and {1}", a, b))) || T("microphone or camera");
+        dialog.showMessageBox(w ? hostOf(w) : null, { type: "question", buttons: [T("Allow"), T("Don't allow")], defaultId: 1, cancelId: 1,
+          title: "BC Client", message: T("Something in the game wants your {0}.", kinds), detail: T("That's usually an add-on (voice or video). Allow it this time?") })
           .then((r) => cb(r.response === 0)).catch(() => cb(false));
         return;
       }
@@ -79,8 +81,8 @@ function createGameWindows(ctx) {
       // (a box that doesn't hold everything up: the old one stopped the whole client, every other open tab with it, until
       // someone pressed OK, and on a test machine nobody ever does)
       ctx.logbook.event(acctId, "open", "Couldn't open: the game's site didn't answer.");
-      if (!ctx.quiet) dialog.showMessageBox({ type: "warning", title: "BC Client", message: "I couldn't reach the game's site.",
-        detail: "Is this computer online? The site sometimes drops out for a minute, so try again shortly." }).catch(() => {});
+      if (!ctx.quiet) dialog.showMessageBox({ type: "warning", title: "BC Client", message: T("I couldn't reach the game's site."),
+        detail: T("Is this computer online? The site sometimes drops out for a minute, so try again shortly.") }).catch(() => {});
       ctx.onChange();
       return null;
     }
@@ -223,16 +225,16 @@ function createGameWindows(ctx) {
     const S = ctx.settings();
     if (!S.crashReload) {
       ctx.logbook.event(w.id, "crash", `The game crashed (${d.reason}). Reloading by itself is off.`);
-      say("BC Client", `${ctx.accounts.get(w.id).label}: the game crashed (${d.reason}).`);
+      say("BC Client", T("{0}: the game crashed ({1}).", ctx.accounts.get(w.id).label, d.reason));
       return;
     }
     if (w.crashes.length >= 3) {
       ctx.logbook.event(w.id, "crash", `Crashed ${w.crashes.length} times in 10 minutes. Stopped reloading by itself.`);
       const a = ctx.accounts.get(w.id), heavy = heaviest(w);
-      dialog.showMessageBox(hostOf(w), { type: "warning", title: "BC Client", buttons: ["Reload", "Reload in safe mode", "Leave it"], defaultId: 1, cancelId: 2,
-        message: `${a.label} has crashed ${w.crashes.length} times in 10 minutes.`,
-        detail: (heavy.length ? `The busiest add-ons just before: ${heavy.map((h) => h.mod).join(", ")}.\n\n` : "") +
-          "Safe mode opens the game with no add-ons at all. If it holds up there, one of them is the trouble. The Health tab has more." })
+      dialog.showMessageBox(hostOf(w), { type: "warning", title: "BC Client", buttons: [T("Reload"), T("Reload in safe mode"), T("Leave it")], defaultId: 1, cancelId: 2,
+        message: T.n(w.crashes.length, "{1} has crashed {0} time in 10 minutes.", "{1} has crashed {0} times in 10 minutes.", a.label),
+        detail: (heavy.length ? T("The busiest add-ons just before: {0}.", heavy.map((h) => h.mod).join(", ")) + "\n\n" : "") +
+          T("Safe mode opens the game with no add-ons at all. If it holds up there, one of them is the trouble. The Health tab has more.") })
         .then((r) => { if (r.response === 0) reload(w, { restore, why: "Reloaded after the crashes." }); else if (r.response === 1) reload(w, { safe: true, restore, why: "Reloaded in safe mode after the crashes." }); })
         .catch(() => { /* fine */ });
       return;
@@ -288,9 +290,10 @@ function createGameWindows(ctx) {
       if (S.memWarnMB && w.mem > S.memWarnMB && (!w.memWarned || Date.now() - w.memWarned > 3600000)) {
         w.memWarned = Date.now();
         const heavy = heaviest(w);
-        const text = `This tab is using ${(w.mem / 1024).toFixed(1)} GB.${heavy.length ? " Busiest add-ons: " + heavy.map((h) => h.mod).join(", ") + "." : ""} A reload clears it.`;
+        const gb = (w.mem / 1024).toFixed(1);
+        const text = `This tab is using ${gb} GB.${heavy.length ? " Busiest add-ons: " + heavy.map((h) => h.mod).join(", ") + "." : ""} A reload clears it.`;
         ctx.logbook.event(w.id, "memory", text);
-        send(w, "toast", { text: "BC Client: " + text });
+        send(w, "toast", { text: "BC Client: " + (heavy.length ? T("This tab is using {0} GB. Busiest add-ons: {1}. A reload clears it.", gb, heavy.map((h) => h.mod).join(", ")) : T("This tab is using {0} GB. A reload clears it.", gb)) });
       }
     }
     ctx.onChange();
@@ -366,7 +369,7 @@ function createGameWindows(ctx) {
       w.fusam.warned.push(x.id);
       const text = `${ad.name} is switched on in FUSAM and in the client, so it loaded twice this time. From the next reload, only FUSAM's copy loads.`;
       ctx.logbook.event(w.id, "addon", text);
-      send(w, "toast", { text: "BC Client: " + text });
+      send(w, "toast", { text: "BC Client: " + T("{0} is switched on in FUSAM and in the client, so it loaded twice this time. From the next reload, only FUSAM's copy loads.", ad.name) });
     }
   }
 
@@ -386,7 +389,7 @@ function createGameWindows(ctx) {
     if (w.login.tries > 0 && /InvalidNamePassword/.test(s.loginError)) {
       w.login.paused = true;
       ctx.logbook.event(w.id, "relog", "The saved password didn't work, so the client stopped trying. Type it again in the account's settings.");
-      say("BC Client", `${a.label}: the saved password didn't work.`);
+      say("BC Client", T("{0}: the saved password didn't work.", a.label));
       return;
     }
     if (w.login.tries >= 3) { w.login.paused = true; ctx.logbook.event(w.id, "relog", "Three tries to sign in didn't take. The client stopped trying."); return; }
@@ -419,33 +422,33 @@ function createGameWindows(ctx) {
     // sits with Health and the bug report: switched on for this account from here, then its start, stop and save are here
     const watchCmds = w.menu.filter((m) => m.addon === WATCHER);
     const watcher = (a.addons || []).includes(WATCHER) && ctx.addons.get(WATCHER)
-      ? { label: "Farm Watcher (record what this tab sees)", submenu: watchCmds.length
+      ? { label: T("Farm Watcher (record what this tab sees)"), submenu: watchCmds.length
         ? watchCmds.map((m) => ({ label: m.caption.replace(/^\u{1F441}\uFE0F?\s*/u, "").replace(/&/g, "&&"), click: () => send(w, "menu", { id: m.id }) }))
-        : [{ label: w.safe ? "Not loaded in safe mode" : w.off.has(WATCHER) ? "Switched off in this tab" : "Not loaded yet", enabled: false }] }
-      : { label: "Record this tab with Farm Watcher…", enabled: !w.safe, click: () => watcherOn(w) };
+        : [{ label: w.safe ? T("Not loaded in safe mode") : w.off.has(WATCHER) ? T("Switched off in this tab") : T("Not loaded yet"), enabled: false }] }
+      : { label: T("Record this tab with Farm Watcher…"), enabled: !w.safe, click: () => watcherOn(w) };
     const tpl = [
-      { label: "Reload", accelerator: "CmdOrCtrl+R", registerAccelerator: false, click: () => reload(w, { why: "Reloaded by hand." }) },
-      w.safe ? { label: "Reload with add-ons", click: () => reload(w, { safe: false, why: "Reloaded with add-ons." }) }
-        : { label: "Reload in safe mode (no add-ons)", click: () => reload(w, { safe: true, why: "Reloaded in safe mode." }) },
-      { label: "Add-ons in this tab", enabled: !w.safe && offable.length > 0, submenu: offable.length ? offable.map((ad) => ({ label: ad.name.replace(/&/g, "&&"), type: "checkbox", checked: !w.off.has(ad.id),
-        click: () => setOff(w, ad.id, !w.off.has(ad.id)) })).concat([{ type: "separator" }, { label: "Turning one off reloads this tab without it, till you turn it back on or close the tab.", enabled: false }]) : [{ label: "none", enabled: false }] },
-      cmds.size ? { label: "Add-on commands", submenu: [...cmds].map(([name, items]) => ({ label: name.replace(/&/g, "&&"), submenu: items.map((m) => ({ label: m.caption.replace(/&/g, "&&"), click: () => send(w, "menu", { id: m.id }) })) })) } : null,
+      { label: T("Reload"), accelerator: "CmdOrCtrl+R", registerAccelerator: false, click: () => reload(w, { why: "Reloaded by hand." }) },
+      w.safe ? { label: T("Reload with add-ons"), click: () => reload(w, { safe: false, why: "Reloaded with add-ons." }) }
+        : { label: T("Reload in safe mode (no add-ons)"), click: () => reload(w, { safe: true, why: "Reloaded in safe mode." }) },
+      { label: T("Add-ons in this tab"), enabled: !w.safe && offable.length > 0, submenu: offable.length ? offable.map((ad) => ({ label: ad.name.replace(/&/g, "&&"), type: "checkbox", checked: !w.off.has(ad.id),
+        click: () => setOff(w, ad.id, !w.off.has(ad.id)) })).concat([{ type: "separator" }, { label: T("Turning one off reloads this tab without it, till you turn it back on or close the tab."), enabled: false }]) : [{ label: T("none"), enabled: false }] },
+      cmds.size ? { label: T("Add-on commands"), submenu: [...cmds].map(([name, items]) => ({ label: name.replace(/&/g, "&&"), submenu: items.map((m) => ({ label: m.caption.replace(/&/g, "&&"), click: () => send(w, "menu", { id: m.id }) })) })) } : null,
       { type: "separator" },
-      ctx.tabs.inPip(w.id) ? { label: "Back to full size", click: () => pip(w, false) }
-        : { label: "Small window (picture in picture)", click: () => pip(w, true) },
-      popped ? { label: "Put back in the tabs", click: () => { ctx.accounts.update(w.id, { popped: false }); ctx.tabs.popIn(w.id); } }
-        : { label: "Pop out into its own window", click: () => { ctx.accounts.update(w.id, { popped: true }); ctx.tabs.popOut(w.id); } },
-      { label: "Full screen", accelerator: "F11", registerAccelerator: false, click: () => { const h = hostOf(w); if (h) h.setFullScreen(!h.isFullScreen()); } },
-      { label: "Zoom in", accelerator: "CmdOrCtrl+=", registerAccelerator: false, click: () => w.wc.setZoomLevel(w.wc.getZoomLevel() + 0.5) },
-      { label: "Zoom out", accelerator: "CmdOrCtrl+-", registerAccelerator: false, click: () => w.wc.setZoomLevel(w.wc.getZoomLevel() - 0.5) },
-      { label: "Actual size", accelerator: "CmdOrCtrl+0", registerAccelerator: false, click: () => w.wc.setZoomLevel(0) },
+      ctx.tabs.inPip(w.id) ? { label: T("Back to full size"), click: () => pip(w, false) }
+        : { label: T("Small window (picture in picture)"), click: () => pip(w, true) },
+      popped ? { label: T("Put back in the tabs"), click: () => { ctx.accounts.update(w.id, { popped: false }); ctx.tabs.popIn(w.id); } }
+        : { label: T("Pop out into its own window"), click: () => { ctx.accounts.update(w.id, { popped: true }); ctx.tabs.popOut(w.id); } },
+      { label: T("Full screen"), accelerator: "F11", registerAccelerator: false, click: () => { const h = hostOf(w); if (h) h.setFullScreen(!h.isFullScreen()); } },
+      { label: T("Zoom in"), accelerator: "CmdOrCtrl+=", registerAccelerator: false, click: () => w.wc.setZoomLevel(w.wc.getZoomLevel() + 0.5) },
+      { label: T("Zoom out"), accelerator: "CmdOrCtrl+-", registerAccelerator: false, click: () => w.wc.setZoomLevel(w.wc.getZoomLevel() - 0.5) },
+      { label: T("Actual size"), accelerator: "CmdOrCtrl+0", registerAccelerator: false, click: () => w.wc.setZoomLevel(0) },
       { type: "separator" },
-      { label: "Health (memory, crashes, add-on costs)", click: () => ctx.showHome("health", w.id) },
-      { label: "Make a bug report from this tab…", click: () => ctx.showHome("report", w.id) },
+      { label: T("Health (memory, crashes, add-on costs)"), click: () => ctx.showHome("health", w.id) },
+      { label: T("Make a bug report from this tab…"), click: () => ctx.showHome("report", w.id) },
       watcher,
-      { label: "Developer tools", accelerator: "F12", registerAccelerator: false, click: () => w.wc.toggleDevTools() },
+      { label: T("Developer tools"), accelerator: "F12", registerAccelerator: false, click: () => w.wc.toggleDevTools() },
       { type: "separator" },
-      { label: "Close", click: () => askClose(w) },
+      { label: T("Close"), click: () => askClose(w) },
     ].filter(Boolean);
     Menu.buildFromTemplate(tpl).popup({ window: host || hostOf(w) });
   }
@@ -455,14 +458,15 @@ function createGameWindows(ctx) {
     if (!alive(w)) return false;
     const host = hostOf(w), signedIn = !!w.status.member;
     if (!ctx.quiet) {
-      const r = await dialog.showMessageBox(host, { type: "question", buttons: ["Switch it on", "Not now"], defaultId: 0, cancelId: 1, title: "BC Client",
-        message: "Record this tab with Farm Watcher?",
-        detail: "Farm Watcher (one of the B&B Farm add-ons) records what this game sees for a while: chat, whispers, beeps, actions, map moves, restraints and errors. Nothing is sent anywhere. It saves a text file when you say so, and you read it before you share it.\n\n" +
-          "It's switched on for this account (the Add-ons tab switches it off again), and this tab reloads to load it" + (signedIn ? ", signing back in if the account's login is saved" : "") + ". Then start it from this menu, its 👁 button, or /watch start in the chat." });
+      const r = await dialog.showMessageBox(host, { type: "question", buttons: [T("Switch it on"), T("Not now")], defaultId: 0, cancelId: 1, title: "BC Client",
+        message: T("Record this tab with Farm Watcher?"),
+        detail: T("Farm Watcher (one of the B&B Farm add-ons) records what this game sees for a while: chat, whispers, beeps, actions, map moves, restraints and errors. Nothing is sent anywhere. It saves a text file when you say so, and you read it before you share it.") + "\n\n" +
+          (signedIn ? T("It's switched on for this account (the Add-ons tab switches it off again), and this tab reloads to load it, signing back in if the account's login is saved. Then start it from this menu, its 👁 button, or /watch start in the chat.")
+            : T("It's switched on for this account (the Add-ons tab switches it off again), and this tab reloads to load it. Then start it from this menu, its 👁 button, or /watch start in the chat.")) });
       if (r.response !== 0) return false;
     }
     try { await ctx.addons.installKnown(WATCHER); }
-    catch (e) { if (!ctx.quiet) dialog.showMessageBox(host, { type: "warning", title: "BC Client", message: "Couldn't get Farm Watcher", detail: String(e && e.message || e) }); return false; }
+    catch (e) { if (!ctx.quiet) dialog.showMessageBox(host, { type: "warning", title: "BC Client", message: T("Couldn't get Farm Watcher"), detail: String(e && e.message || e) }); return false; }
     const acct = ctx.accounts.raw(w.id); if (!acct) return false;
     if (!acct.addons.includes(WATCHER)) ctx.accounts.update(w.id, { addons: acct.addons.concat(WATCHER) });
     w.off.delete(WATCHER);
@@ -483,8 +487,9 @@ function createGameWindows(ctx) {
     if (!alive(w)) return;
     if (w.status.member && !ctx.quiet) {
       const a = ctx.accounts.get(w.id) || {};
-      const r = await dialog.showMessageBox(hostOf(w), { type: "question", buttons: ["Close it", "Keep it open"], defaultId: 0, cancelId: 1, title: "BC Client",
-        message: `Close ${a.label}?`, detail: `${w.status.name || a.label} is signed in${w.status.room ? ", in " + w.status.room : ""}. Closing the tab signs out of the game.` });
+      const r = await dialog.showMessageBox(hostOf(w), { type: "question", buttons: [T("Close it"), T("Keep it open")], defaultId: 0, cancelId: 1, title: "BC Client",
+        message: T("Close {0}?", a.label), detail: w.status.room ? T("{0} is signed in, in {1}. Closing the tab signs out of the game.", w.status.name || a.label, w.status.room)
+          : T("{0} is signed in. Closing the tab signs out of the game.", w.status.name || a.label) });
       if (r.response !== 0) return;
     }
     close(w);

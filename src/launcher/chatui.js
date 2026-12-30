@@ -1,7 +1,7 @@
 // (v0.9) The chat panel: docked beside the game in the client's window, or in a window of its own. Each open
 // account's chat as its game showed it, in channels, coloured by who said it and how, with search, and a line to say
 // things: they go through the game's own chat box or beep sender, so gags and rules still have their say.
-/* global document, window, bcc, h, put, S, toast, act, ChatCore, createSrvView, BccTr */
+/* global document, window, bcc, h, put, S, toast, act, ChatCore, createSrvView, BccTr, T */
 "use strict";
 
 function createChatPanel(root, { mode = "dock" } = {}) {
@@ -41,9 +41,9 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     foot: h("div", { class: "chat-foot" }),
   };
   const input = h("textarea", { class: "chat-input", rows: "1", maxlength: "1000", spellcheck: "true", onkeydown: onKey, oninput: grow });
-  const toBtn = h("button", { class: "chat-to", title: "Who it goes to: the room, a whisper or a beep", onclick: (e) => pickTarget(e.currentTarget) });
-  const sendBtn = h("button", { class: "btn main sm", onclick: () => send() }, "Send");
-  const findBox = h("input", { class: "chat-find", type: "search", placeholder: "Search this account's chat and its log…", oninput: findSoon });
+  const toBtn = h("button", { class: "chat-to", title: T("Who it goes to: the room, a whisper or a beep"), "data-t-title": "Who it goes to: the room, a whisper or a beep", onclick: (e) => pickTarget(e.currentTarget) });
+  const sendBtn = h("button", { class: "btn main sm", "data-t": "Send", onclick: () => send() }, T("Send"));
+  const findBox = h("input", { class: "chat-find", type: "search", placeholder: T("Search this account's chat and its log…"), "data-t-placeholder": "Search this account's chat and its log…", oninput: findSoon });
   // (v0.16) the language what you type goes in, for whoever it goes to (shown when translating's on)
   const trBtn = h("button", { class: "chat-to chat-trsend", hidden: true, onclick: (e) => pickSendLang(e.currentTarget) }, "🌐");
   put(el.foot, toBtn, trBtn, input, sendBtn);
@@ -59,11 +59,11 @@ function createChatPanel(root, { mode = "dock" } = {}) {
       const fresh = !trGets.has(t.pair);
       trGets.set(t.pair, t);
       if (fresh && st.gear) drawGear();   // (a download that just started: its row says so)
-      for (const e of document.querySelectorAll('[data-trget~="' + t.pair + '"]')) e.textContent = "Getting… " + (t.size ? Math.floor(100 * t.done / t.size) : 0) + "%";
+      for (const e of document.querySelectorAll('[data-trget~="' + t.pair + '"]')) e.textContent = T("Getting… {0}%", t.size ? Math.floor(100 * t.done / t.size) : 0);
       return;
     }
     trGets.delete(t.pair);   // (the list is asked for again, and drawn when it comes)
-    if (t.failed && t.failed !== "stopped") toast("🌐 A language didn't come: " + t.failed, 6000);
+    if (t.failed && t.failed !== "stopped") toast("🌐 " + T("A language didn't come: {0}", t.failed), 6000);
     tr.news(d);
   });
   // (v0.10) player-hosted chat servers: their buttons in the channel bar, their lines, people and private messages
@@ -83,14 +83,17 @@ function createChatPanel(root, { mode = "dock" } = {}) {
 
   // ── channels ──
   function channels() {
-    const p = prefs(), hid = new Set(p.hidden || []), list = C.CHANNELS.filter((c) => c.id === "all" || !hid.has(c.id));
-    for (const c of p.channels || []) list.push({ id: "c:" + c.id, name: c.name, icon: c.priv ? "🔒" : "📌", about: c.priv ? "Private: what you send here is whispered to " + c.people.map(nameFor).join(", ") + " (a beep to anyone not in the room)" : describe(c), people: c.people, words: c.words, own: c.id, priv: !!c.priv });
+    const p = prefs(), hid = new Set(p.hidden || []), list = C.CHANNELS.filter((c) => c.id === "all" || !hid.has(c.id)).map((c) => ({ ...c, name: T(c.name), about: T(c.about) }));
+    for (const c of p.channels || []) list.push({ id: "c:" + c.id, name: c.name, icon: c.priv ? "🔒" : "📌", about: c.priv ? T("Private: what you send here is whispered to {0} (a beep to anyone not in the room)", c.people.map(nameFor).join(", ")) : describe(c), people: c.people, words: c.words, own: c.id, priv: !!c.priv });
     const dm = st.dms.get(st.acct), shut = st.shut.get(st.acct) || new Set();
-    if (dm) for (const [mn, name] of dm) if (!shut.has(mn)) list.push({ id: "p:" + mn, name, icon: "👤", about: "Your whispers and beeps with " + name + " #" + mn, person: mn });
+    if (dm) for (const [mn, name] of dm) if (!shut.has(mn)) list.push({ id: "p:" + mn, name, icon: "👤", about: T("Your whispers and beeps with {0} #{1}", name, mn), person: mn });
     list.push(...srv.tabs());
     return list;
   }
-  const describe = (c) => [c.people && c.people.length ? "from " + c.people.map((n) => "#" + n).join(", ") : "", c.words && c.words.length ? "saying " + c.words.join(", ") : ""].filter(Boolean).join(" or ");
+  const describe = (c) => {
+    const from = c.people && c.people.length ? c.people.map((n) => "#" + n).join(", ") : "", saying = c.words && c.words.length ? c.words.join(", ") : "";
+    return from && saying ? T("from {0} or saying {1}", from, saying) : from ? T("from {0}", from) : saying ? T("saying {0}", saying) : "";
+  };
   const chanOf = (id) => channels().find((c) => c.id === id) || C.CHANNELS[0];
   // (v0.9.1) people whose lines you've hidden here, and comings and goings if you'd rather not see them
   const shown = (m, p) => !(m.from && !m.mine && (p.muted || []).includes(m.from)) && !(m.k === "enter" && p.enter === false);
@@ -132,7 +135,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
       const n = srv.isSrv(c.id) ? (c.unread || 0) : c.id === st.ch || c.id === "all" || c.id === "system" ? 0 : d.msgs.reduce((k, m) => k + (nOf(m) > seen && !m.mine && !m.old && fits(m, c) ? 1 : 0), 0);
       return h("button", { class: "chat-chan" + (c.id === st.ch ? " on" : "") + (c.person ? " person" : ""), title: c.about || c.name, onclick: () => pickChan(c.id) },
         c.icon + " " + c.name, n ? h("b", null, n > 99 ? "99+" : String(n)) : null,
-        c.person || c.own ? h("i", { class: "x", title: c.person ? "Close this tab" : "Remove this channel", onclick: (e) => { e.stopPropagation(); closeChan(c); } }, "×") : null);
+        c.person || c.own ? h("i", { class: "x", title: c.person ? T("Close this tab") : T("Remove this channel"), onclick: (e) => { e.stopPropagation(); closeChan(c); } }, "×") : null);
     }));
   }
   function pickChan(id) {
@@ -156,7 +159,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   const URL_RX = /\bhttps:\/\/[^\s<>"']+/g;
   function text(t) {
     const out = []; let at = 0;
-    String(t || "").replace(URL_RX, (u, i) => { out.push(t.slice(at, i)); out.push(h("a", { href: "#", "data-link": u, title: "Opens in your browser: " + u }, u)); at = i + u.length; return u; });
+    String(t || "").replace(URL_RX, (u, i) => { out.push(t.slice(at, i)); out.push(h("a", { href: "#", "data-link": u, title: T("Opens in your browser: {0}", u) }, u)); at = i + u.length; return u; });
     out.push(String(t || "").slice(at));
     return out;
   }
@@ -167,33 +170,33 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   function line(m, d, grp) {
     const p = prefs();
     const cls = "chat-line k-" + m.k + (C.isOoc(m) ? " ooc" : "") + (m.mine ? " mine" : "") + (C.mentions(m, d.me, p.words) ? " mention" : "") + (m.old ? " old" : "");
-    const nm = (n, mn, col) => (n ? h("span", { class: "chat-name", style: col ? "color:" + col : null, title: (mn ? "#" + mn + ". " : "") + "Click to whisper or beep them", onclick: (e) => personMenu(mn, n, e.currentTarget) }, n) : null);
-    const bs = !p.badges ? [] : C.badges(m, p.farm).map((b) => h("span", { class: "chat-badge", title: b.about }, b.icon));
+    const nm = (n, mn, col) => (n ? h("span", { class: "chat-name", style: col ? "color:" + col : null, title: (mn ? "#" + mn + ". " : "") + T("Click to whisper or beep them"), onclick: (e) => personMenu(mn, n, e.currentTarget) }, n) : null);
+    const bs = !p.badges ? [] : C.badges(m, p.farm).map((b) => h("span", { class: "chat-badge", title: T(b.about) }, b.icon));
     const nameCol = (mn, game) => { const mine = p.people && p.people[String(mn)]; return mine ? C.readable(mine, bgOf(p)) : p.nameColors === false ? "" : game ? C.readable(game, bgOf(p)) : ""; };
     const col = nameCol(m.from, m.color);
     const colorOf = (mn, dd) => { const x = (dd.people || []).find((q) => q.member === mn); return x ? x.color : ""; };
     const say = (t) => (m.mine ? (tr ? tr.mine(t, text) : text(t)) : words(t));
     let body;
-    if (grp) body = ["🤫 to ", grp.map((x, i) => [i ? ", " : "", x.k === "beep" ? "🔔" : "", nm(x.toName, x.to, nameCol(x.to, colorOf(x.to, d)))]), ": ", say(m.text)];
+    if (grp) body = ["🤫 ", T.parts("to {0}", grp.map((x, i) => [i ? ", " : "", x.k === "beep" ? "🔔" : "", nm(x.toName, x.to, nameCol(x.to, colorOf(x.to, d)))])), ": ", say(m.text)];
     else switch (m.k) {
       case "chat": body = [bs, nm(m.name, m.from, col), ": ", say(m.text)]; break;
-      case "whisper": body = m.mine ? ["🤫 to ", bs, nm(m.toName, m.to, nameCol(m.to, colorOf(m.to, d))), ": ", say(m.text)] : ["🤫 ", bs, nm(m.name, m.from, col), ": ", say(m.text)]; break;
-      case "beep": body = m.mine ? ["🔔 to ", bs, nm(m.toName, m.to, nameCol(m.to, "")), ": ", m.text ? say(m.text) : h("i", null, "a beep")]
-        : ["🔔 ", bs, nm(m.name, m.from, nameCol(m.from, "")), m.room ? h("span", { class: "chat-where" }, " in " + m.room) : null, ": ", m.text ? say(m.text) : h("i", null, "a beep")]; break;
+      case "whisper": body = m.mine ? ["🤫 ", T.parts("to {0}", [bs, nm(m.toName, m.to, nameCol(m.to, colorOf(m.to, d)))]), ": ", say(m.text)] : ["🤫 ", bs, nm(m.name, m.from, col), ": ", say(m.text)]; break;
+      case "beep": body = m.mine ? ["🔔 ", T.parts("to {0}", [bs, nm(m.toName, m.to, nameCol(m.to, ""))]), ": ", m.text ? say(m.text) : h("i", null, T("a beep"))]
+        : ["🔔 ", bs, nm(m.name, m.from, nameCol(m.from, "")), m.room ? h("span", { class: "chat-where" }, " " + T("in {0}", m.room)) : null, ": ", m.text ? say(m.text) : h("i", null, T("a beep"))]; break;
       case "emote": body = [bs, h("span", { class: "chat-emote", style: col && !(p.colors && p.colors.emote) ? "color:" + col : null }, say(m.text))]; break;
       case "action": case "activity": body = [bs, text(m.text)]; break;
-      case "room": body = ["── ", m.text || "a room", " ──"]; break;
+      case "room": body = ["── ", m.text || T("a room"), " ──"]; break;
       default: body = [text(m.text)];
     }
     return h("div", { class: cls, "data-id": m.id },
       p.times ? h("span", { class: "chat-time", title: new Date(m.t).toLocaleString() }, C.hhmm(m.t, p.clock === "12")) : null,
       h("span", { class: "chat-body" }, body),
-      m.orig ? h("div", { class: "chat-orig", title: "What was typed before the game changed it" }, "[" + m.orig + "]") : null);
+      m.orig ? h("div", { class: "chat-orig", title: T("What was typed before the game changed it") }, "[" + m.orig + "]") : null);
   }
   function emptyText() {
-    if (!openAccts().length) return "Open an account's game, and its chat shows here.";
-    if (!st.acct) return "Pick an account up top.";
-    return st.ch === "all" ? "Nothing yet. Lines show here as the game shows them." : "Nothing in " + chanOf(st.ch).name + " yet.";
+    if (!openAccts().length) return T("Open an account's game, and its chat shows here.");
+    if (!st.acct) return T("Pick an account up top.");
+    return st.ch === "all" ? T("Nothing yet. Lines show here as the game shows them.") : T("Nothing in {0} yet.", chanOf(st.ch).name);
   }
   function drawList() {
     if (srv.isSrv(st.ch)) { st.tail = null; srv.draw(el.list); return; }
@@ -230,7 +233,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   function drawFoot0() {
     if (srv.isSrv(st.ch)) {
       const f = srv.foot();
-      toBtn.textContent = f.label; input.placeholder = f.placeholder; input.title = "Enter sends. Up arrow: what you sent before.";
+      toBtn.textContent = f.label; input.placeholder = f.placeholder; input.title = T("Enter sends. Up arrow: what you sent before.");
       input.disabled = !st.acct || !!f.disabled; sendBtn.disabled = input.disabled || !!st.sending;
       return;
     }
@@ -238,19 +241,20 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     if (lock) {
       const away = lock.members.filter((x) => !inRoomNow(x.member));
       toBtn.textContent = "🔒 " + (lock.group ? "👥 " + lock.label : (away.length ? "🔔 " : "🤫 ") + lock.label);
-      input.placeholder = !st.acct ? "Open a game first" : lock.group ? "Whisper to " + lock.members.map((x) => x.name).join(", ") + (away.length ? " (a beep to " + away.map((x) => x.name).join(", ") + ")" : "") + "…"
-        : (away.length ? "Beep " : "Whisper to ") + lock.label + "… (only them)";
-      input.title = "This channel only ever sends to " + lock.members.map((x) => x.name).join(", ") + ". Open Room or All to talk to the room.";
+      const names = lock.members.map((x) => x.name).join(", ");
+      input.placeholder = !st.acct ? T("Open a game first") : lock.group ? (away.length ? T("Whisper to {0} (a beep to {1})…", names, away.map((x) => x.name).join(", ")) : T("Whisper to {0}…", names))
+        : away.length ? T("Beep {0}… (only them)", lock.label) : T("Whisper to {0}… (only them)", lock.label);
+      input.title = T("This channel only ever sends to {0}. Open Room or All to talk to the room.", names);
       input.disabled = !st.acct; sendBtn.disabled = input.disabled || !!st.sending;
       return;
     }
     // a beep while they're out of the room, and (0.12.2) a whisper again when they come back in (a pick of "Beep them" stays a beep)
     if (st.to && st.to.auto) st.to.kind = inRoomNow(st.to.member) ? "whisper" : "beep";
     else if (st.to && st.to.kind === "whisper" && !inRoomNow(st.to.member)) st.to.kind = "beep";
-    toBtn.textContent = st.to ? (st.to.kind === "whisper" ? "🤫 " : "🔔 ") + st.to.name : live.room ? "🗨️ Room" : "🔔 Beep…";
-    input.placeholder = !st.acct ? "Open a game first" : st.to ? (st.to.kind === "whisper" ? "Whisper to " : "Beep ") + st.to.name + "…  (Esc: the room)"
-      : live.room ? "Say something…  (* emote, ( OOC)" : "Not in a room: pick someone to beep";
-    input.title = st.to ? "Enter sends. Esc goes back to the room. Up arrow: what you sent before." : "Enter sends. * starts an emote, ( out of character, / a command. Up arrow: what you sent before.";
+    toBtn.textContent = st.to ? (st.to.kind === "whisper" ? "🤫 " : "🔔 ") + st.to.name : live.room ? "🗨️ " + T("Room") : "🔔 " + T("Beep…");
+    input.placeholder = !st.acct ? T("Open a game first") : st.to ? (st.to.kind === "whisper" ? T("Whisper to {0}…  (Esc: the room)", st.to.name) : T("Beep {0}…  (Esc: the room)", st.to.name))
+      : live.room ? T("Say something…  (* emote, ( OOC)") : T("Not in a room: pick someone to beep");
+    input.title = st.to ? T("Enter sends. Esc goes back to the room. Up arrow: what you sent before.") : T("Enter sends. * starts an emote, ( out of character, / a command. Up arrow: what you sent before.");
     input.disabled = !st.acct || (!st.to && !live.room);
     sendBtn.disabled = input.disabled;
   }
@@ -266,7 +270,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     if (st.to) return { key: "p:" + st.to.member, name: st.to.name, recent: from(st.to.member), one: true };
     const room = liveOf(st.acct).room || "";
     let at = 0; for (let i = ms.length - 1; i >= 0; i--) if (ms[i].k === "room") { at = i; break; }
-    return { key: "room:" + room.slice(0, 60), name: room ? "the room (" + room + ")" : "the room", recent: ms.slice(at).filter((m) => said(m) && (m.k === "chat" || m.k === "emote")).slice(-20).map((m) => m.text) };
+    return { key: "room:" + room.slice(0, 60), name: room ? T("the room ({0})", room) : T("the room"), recent: ms.slice(at).filter((m) => said(m) && (m.k === "chat" || m.k === "emote")).slice(-20).map((m) => m.text) };
   }
   const langName = (c) => (window.BccLangs ? BccLangs.full(c) : c);
   const shortName = (c) => (window.BccLangs ? BccLangs.name(c) : c);
@@ -277,12 +281,12 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     const on = !!(tr && c.on && st.acct && (tr.online() || (L && L.length)));
     trBtn.hidden = !on;
     if (!on) return;
-    const T = sendTarget(), lang = c.sendIn[T.key] || "", g = lang ? "" : tr.guess(T.recent, T.one ? 1 : 2);
+    const tg = sendTarget(), lang = c.sendIn[tg.key] || "", g = lang ? "" : tr.guess(tg.recent, tg.one ? 1 : 2);
     trBtn.classList.toggle("on", !!lang); trBtn.classList.toggle("hint", !!g);
     trBtn.textContent = lang ? "🌐 " + codeOf(lang) : g ? "🌐 " + codeOf(g) + "?" : "🌐";
-    trBtn.title = lang ? "What you type to " + T.name + " goes in " + shortName(lang) + " (translated here, on this computer). Click to change."
-      : g ? T.name.replace(/^./, (x) => x.toUpperCase()) + " writes in " + shortName(g) + ". Click to send yours in " + shortName(g) + "."
-        : "What you type goes as you type it. Click to send it to " + T.name + " in another language.";
+    trBtn.title = lang ? T("What you type to {0} goes in {1} (translated here, on this computer). Click to change.", tg.name, shortName(lang))
+      : g ? T("{0} writes in {1}. Click to send yours in {1}.", tg.name.replace(/^./, (x) => x.toUpperCase()), shortName(g))
+        : T("What you type goes as you type it. Click to send it to {0} in another language.", tg.name);
   }
   function setSend(key, lang) {
     const t = prefs().translate || {}, c = tr.conf(), sendIn = { ...c.sendIn };
@@ -297,48 +301,51 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     const L = tr.langs() || [], pairs = new Map(); for (const x of L) { pairs.set(x.into.pair, x.into); pairs.set(x.out.pair, x.out); }
     const need = (tr.route(tr.conf().to, lang) || []).map((p) => pairs.get(p)).filter((x) => x && !x.got);
     if (!need.length) return;
-    for (const x of need) { trGets.set(x.pair, { pair: x.pair, done: 0, size: x.size }); bcc.ask("tr-get", x.pair).then((r) => { if (!r || !r.ok || r.got) { trGets.delete(x.pair); if (r && !r.ok) toast("🌐 " + (r.why || "It couldn't be got"), 5000); tr.refresh(); } }, () => { trGets.delete(x.pair); tr.refresh(); }); }
-    toast("🌐 Getting " + shortName(lang) + " (" + Math.round(need.reduce((n, x) => n + x.size, 0) / 1048576) + " MB, once)" + (why || "") + ". The ⚙ → 🌐 Translate list shows how far it is.", 6000);
+    for (const x of need) { trGets.set(x.pair, { pair: x.pair, done: 0, size: x.size }); bcc.ask("tr-get", x.pair).then((r) => { if (!r || !r.ok || r.got) { trGets.delete(x.pair); if (r && !r.ok) toast("🌐 " + (r.why || T("It couldn't be got")), 5000); tr.refresh(); } }, () => { trGets.delete(x.pair); tr.refresh(); }); }
+    const megs = Math.round(need.reduce((n, x) => n + x.size, 0) / 1048576);
+    toast("🌐 " + (why ? T("Getting {0} ({1} MB, once): {2}. The ⚙ → 🌐 Translate list shows how far it is.", shortName(lang), megs, why) : T("Getting {0} ({1} MB, once). The ⚙ → 🌐 Translate list shows how far it is.", shortName(lang), megs)), 6000);
   }
   function pickSendLang(anchor) {
-    const c = tr.conf(), T = sendTarget(), lang = c.sendIn[T.key] || "", g = tr.guess(T.recent, T.one ? 1 : 2), mineL = c.to;
-    const pick = (L) => { setSend(T.key, L); if (L && !tr.can(mineL, L)) getFor(L, ": what you send waits until it's here"); input.focus(); };
-    const row = (L) => item((L === lang ? "✓ " : "　") + langName(L) + (tr.can(mineL, L) ? "" : "  · get it first") + (L === g ? "  (they write in it)" : ""), () => pick(L));
+    const c = tr.conf(), tg = sendTarget(), lang = c.sendIn[tg.key] || "", g = tr.guess(tg.recent, tg.one ? 1 : 2), mineL = c.to;
+    const pick = (L) => { setSend(tg.key, L); if (L && !tr.can(mineL, L)) getFor(L, T("what you send waits until it's here")); input.focus(); };
+    const row = (L) => item((L === lang ? "✓ " : "　") + langName(L) + (tr.can(mineL, L) ? "" : "  · " + T("get it first")) + (L === g ? "  " + T("(they write in it)") : ""), () => pick(L));
     // (v0.17) the ones you use (or have) first, and the rest in a list: 57 rows would bury them
     const all = window.BccLangs ? BccLangs.CODES : [], LGs = tr.langs() || [];
     const near = [...new Set([lang, ...Object.values(c.sendIn), ...c.keep, ...LGs.filter((x) => x.into.got || x.out.got).map((x) => x.code)])].filter((L) => L && all.includes(L) && L !== mineL && L !== g);
     const rest = all.filter((L) => L !== mineL && L !== g && !near.includes(L)).sort((a, b) => shortName(a).localeCompare(shortName(b)));
     popup(anchor, [
-      h("div", { class: "chat-menu-head" }, "What you type to " + T.name + " goes in…"),
-      item((lang ? "　" : "✓ ") + "As you type it (" + shortName(mineL) + ")", () => pick("")),
+      h("div", { class: "chat-menu-head" }, T("What you type to {0} goes in…", tg.name)),
+      item((lang ? "　" : "✓ ") + T("As you type it ({0})", shortName(mineL)), () => pick("")),
       g && g !== lang ? row(g) : null,
       near.map(row),
       rest.length ? h("select", { class: "chat-menu-select", onchange: (e) => { const v = e.target.value; if (v) { closeMenu(); pick(v); } } },
-        h("option", { value: "" }, "Another language…"), rest.map((L) => h("option", { value: L }, langName(L)))) : null,
-      h("div", { class: "chat-menu-head" }, "Lines that go translated"),
-      item((c.mark ? "☑ " : "☐ ") + "End them with 🌐 (so they know)", () => act(bcc.ask("chat-prefs", { translate: { ...(prefs().translate || {}), mark: !c.mark } }))),
-      h("div", { class: "muted small chat-menu-note" }, "Translated " + (tr.online() ? "by Google" : "here, on this computer") + ", from " + shortName(mineL) + " (your language, in ⚙ → 🌐 Translate). Commands (/…) go as they are; an emote's * and (OOC) brackets stay."),
+        h("option", { value: "" }, T("Another language…")), rest.map((L) => h("option", { value: L }, langName(L)))) : null,
+      h("div", { class: "chat-menu-head" }, T("Lines that go translated")),
+      item((c.mark ? "☑ " : "☐ ") + T("End them with 🌐 (so they know)"), () => act(bcc.ask("chat-prefs", { translate: { ...(prefs().translate || {}), mark: !c.mark } }))),
+      h("div", { class: "muted small chat-menu-note" }, tr.online()
+        ? T("Translated by Google, from {0} (your language, in ⚙ → 🌐 Translate). Commands (/…) go as they are; an emote's * and (OOC) brackets stay.", shortName(mineL))
+        : T("Translated here, on this computer, from {0} (your language, in ⚙ → 🌐 Translate). Commands (/…) go as they are; an emote's * and (OOC) brackets stay.", shortName(mineL))),
     ], true);
   }
   function pickTarget(anchor) {
     if (srv.isSrv(st.ch)) return;
     const lock = locked();
     if (lock) {
-      popup(anchor, [h("div", { class: "chat-menu-head" }, "This channel sends only to"), lock.members.map((x) => h("div", { class: "chat-menu-item" }, (inRoomNow(x.member) ? "🤫 " : "🔔 ") + x.name + "  #" + x.member)),
-        item("🗨️ Talk to the room instead (opens Room)", () => pickChan("room"))], true);
+      popup(anchor, [h("div", { class: "chat-menu-head" }, T("This channel sends only to")), lock.members.map((x) => h("div", { class: "chat-menu-item" }, (inRoomNow(x.member) ? "🤫 " : "🔔 ") + x.name + "  #" + x.member)),
+        item("🗨️ " + T("Talk to the room instead (opens Room)"), () => pickChan("room"))], true);
       return;
     }
     const d = cur(), dm = st.dms.get(st.acct) || new Map();
     const away = [...dm].filter(([mn]) => !inRoomNow(mn)).reverse();
-    const num = h("input", { type: "number", min: "1", placeholder: "member number", class: "chat-num" });
+    const num = h("input", { type: "number", min: "1", placeholder: T("member number"), class: "chat-num" });
     popup(anchor, [
-      liveOf(st.acct).room ? item("🗨️ The room", () => aim(0)) : null,
-      (d.people || []).length ? h("div", { class: "chat-menu-head" }, "Whisper to") : null,
+      liveOf(st.acct).room ? item("🗨️ " + T("The room"), () => aim(0)) : null,
+      (d.people || []).length ? h("div", { class: "chat-menu-head" }, T("Whisper to")) : null,
       (d.people || []).map((p) => item(p.name + "  #" + p.member, () => aim(p.member, p.name), C.readable(p.color))),
-      away.length ? h("div", { class: "chat-menu-head" }, "Beep") : null,
+      away.length ? h("div", { class: "chat-menu-head" }, T("Beep")) : null,
       away.map(([mn, name]) => item(name + "  #" + mn, () => aim(mn, name))),
-      h("div", { class: "chat-menu-head" }, "Beep someone by number"),
-      h("div", { class: "row" }, num, h("button", { class: "btn sm", onclick: () => { const mn = Number(num.value); if (Number.isInteger(mn) && mn > 0) { closeMenu(); st.to = { kind: "beep", member: mn, name: "#" + mn }; drawFoot(); input.focus(); } } }, "Beep")),
+      h("div", { class: "chat-menu-head" }, T("Beep someone by number")),
+      h("div", { class: "row" }, num, h("button", { class: "btn sm", onclick: () => { const mn = Number(num.value); if (Number.isInteger(mn) && mn > 0) { closeMenu(); st.to = { kind: "beep", member: mn, name: "#" + mn }; drawFoot(); input.focus(); } } }, T("Beep"))),
     ], true);
   }
   function personMenu(mn, name, anchor) {
@@ -346,19 +353,19 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     const p = prefs();
     popup(anchor, [
       h("div", { class: "chat-menu-head" }, name + "  #" + mn),
-      inRoomNow(mn) ? item("🤫 Whisper to them", () => { aim(mn, name); input.focus(); }) : null,
-      item("🔔 Beep them", () => { st.to = { kind: "beep", member: mn, name }; drawFoot(); input.focus(); }),
-      item("👤 Their own tab", () => { let dm = st.dms.get(st.acct); if (!dm) st.dms.set(st.acct, dm = new Map()); dm.set(mn, name); const s = st.shut.get(st.acct); if (s) s.delete(mn); pickChan("p:" + mn); }),
-      (p.channels || []).filter((c) => c.priv && !c.people.includes(mn) && c.people.length < 10).map((c) => item("👥 Add them to " + c.name, () => act(bcc.ask("chat-prefs", { channels: p.channels.map((x) => (x.id === c.id ? { ...x, people: [...x.people, mn] } : x)) })))),
-      item("👥 A new private group with them", () => { const id = "g" + Date.now().toString(36); act(bcc.ask("chat-prefs", { channels: [...(p.channels || []), { id, name: ("Group: " + name).slice(0, 30), people: [mn], words: [], priv: true }] })).then(() => setTimeout(() => pickChan("c:" + id), 300)); }),
+      inRoomNow(mn) ? item("🤫 " + T("Whisper to them"), () => { aim(mn, name); input.focus(); }) : null,
+      item("🔔 " + T("Beep them"), () => { st.to = { kind: "beep", member: mn, name }; drawFoot(); input.focus(); }),
+      item("👤 " + T("Their own tab"), () => { let dm = st.dms.get(st.acct); if (!dm) st.dms.set(st.acct, dm = new Map()); dm.set(mn, name); const s = st.shut.get(st.acct); if (s) s.delete(mn); pickChan("p:" + mn); }),
+      (p.channels || []).filter((c) => c.priv && !c.people.includes(mn) && c.people.length < 10).map((c) => item("👥 " + T("Add them to {0}", c.name), () => act(bcc.ask("chat-prefs", { channels: p.channels.map((x) => (x.id === c.id ? { ...x, people: [...x.people, mn] } : x)) })))),
+      item("👥 " + T("A new private group with them"), () => { const id = "g" + Date.now().toString(36); act(bcc.ask("chat-prefs", { channels: [...(p.channels || []), { id, name: ("Group: " + name).slice(0, 30), people: [mn], words: [], priv: true }] })).then(() => setTimeout(() => pickChan("c:" + id), 300)); }),
       (p.channels || []).some((c) => !c.priv && c.people.length === 1 && c.people[0] === mn) ? null
-        : item("📌 A channel for everything they say", () => act(bcc.ask("chat-prefs", { channels: [...(p.channels || []), { id: "m" + mn, name: String(name).slice(0, 30), people: [mn], words: [] }] }))),
-      h("div", { class: "chat-menu-head" }, "Their name here"),
-      h("div", { class: "row" }, h("input", { type: "color", value: (p.people && p.people[String(mn)]) || colorNow(mn) || "#e0609e", title: "A colour of your own for their name (only here)",
+        : item("📌 " + T("A channel for everything they say"), () => act(bcc.ask("chat-prefs", { channels: [...(p.channels || []), { id: "m" + mn, name: String(name).slice(0, 30), people: [mn], words: [] }] }))),
+      h("div", { class: "chat-menu-head" }, T("Their name here")),
+      h("div", { class: "row" }, h("input", { type: "color", value: (p.people && p.people[String(mn)]) || colorNow(mn) || "#e0609e", title: T("A colour of your own for their name (only here)"),
         onchange: (e) => act(bcc.ask("chat-prefs", { people: { ...(p.people || {}), [String(mn)]: e.target.value } })) }),
-        p.people && p.people[String(mn)] ? h("button", { class: "btn sm", onclick: () => { closeMenu(); const o = { ...p.people }; delete o[String(mn)]; act(bcc.ask("chat-prefs", { people: o })); } }, "Their own colour") : h("span", { class: "muted small" }, " a colour just for them")),
-      (p.muted || []).includes(mn) ? item("👁️ Show their lines again", () => act(bcc.ask("chat-prefs", { muted: p.muted.filter((x) => x !== mn) })))
-        : item("🙈 Hide their lines here", () => act(bcc.ask("chat-prefs", { muted: [...(p.muted || []), mn] }))),
+        p.people && p.people[String(mn)] ? h("button", { class: "btn sm", onclick: () => { closeMenu(); const o = { ...p.people }; delete o[String(mn)]; act(bcc.ask("chat-prefs", { people: o })); } }, T("Their own colour")) : h("span", { class: "muted small" }, " " + T("a colour just for them"))),
+      (p.muted || []).includes(mn) ? item("👁️ " + T("Show their lines again"), () => act(bcc.ask("chat-prefs", { muted: p.muted.filter((x) => x !== mn) })))
+        : item("🙈 " + T("Hide their lines here"), () => act(bcc.ask("chat-prefs", { muted: [...(p.muted || []), mn] }))),
     ]);
   }
   function colorNow(mn) { const x = (cur().people || []).find((q) => q.member === mn); const c = x && String(x.color || ""); return /^#[0-9a-f]{6}$/i.test(c) ? c : ""; }
@@ -394,11 +401,11 @@ function createChatPanel(root, { mode = "dock" } = {}) {
       let r;
       try { r = await tr.out(t, lang); } finally { st.sending = false; }
       if (!r.ok) {
-        if (r.need && r.need.length) getFor(lang, ": your line is still here, to send when it's come");
-        else toast("🌐 Couldn't put it in " + shortName(lang) + ": " + r.why + ". It wasn't sent.", 6000);
+        if (r.need && r.need.length) getFor(lang, T("your line is still here, to send when it's come"));
+        else toast("🌐 " + T("Couldn't put it in {0}: {1}. It wasn't sent.", shortName(lang), r.why), 6000);
         drawFoot(); input.focus(); return;
       }
-      if (r.text.length > 1000) { toast("🌐 It's too long once it's in " + shortName(lang) + " (" + r.text.length + " letters; the game takes 1000). It wasn't sent."); drawFoot(); input.focus(); return; }
+      if (r.text.length > 1000) { toast("🌐 " + T("It's too long once it's in {0} ({1} letters; the game takes 1000). It wasn't sent.", shortName(lang), r.text.length)); drawFoot(); input.focus(); return; }
       say = r.text;
     }
     if (srv.isSrv(st.ch)) {
@@ -406,8 +413,8 @@ function createChatPanel(root, { mode = "dock" } = {}) {
       try {
         const r = await srv.send(say);
         if (r && r.ok) { st.history.push(t); if (st.history.length > 50) st.history.shift(); st.hi = -1; input.value = ""; grow(); }
-        else toast("Didn't go: " + ((r && r.why) || "no answer"));
-      } catch (e) { toast("Didn't go: " + String(e && e.message || e)); }
+        else toast(T("Didn't go: {0}", (r && r.why) || T("no answer")));
+      } catch (e) { toast(T("Didn't go: {0}", String(e && e.message || e))); }
       finally { drawFoot(); input.focus(); }
       return;
     }
@@ -418,8 +425,8 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     try {
       const r = await bcc.ask("chat-send", st.acct, o);
       if (r && r.ok) { st.history.push(t); if (st.history.length > 50) st.history.shift(); st.hi = -1; input.value = ""; grow(); }
-      else toast("Didn't go: " + ((r && r.why) || "no answer"));
-    } catch (e) { toast("Didn't go: " + String(e && e.message || e)); }
+      else toast(T("Didn't go: {0}", (r && r.why) || T("no answer")));
+    } catch (e) { toast(T("Didn't go: {0}", String(e && e.message || e))); }
     finally { drawFoot(); input.focus(); }
   }
 
@@ -433,11 +440,11 @@ function createChatPanel(root, { mode = "dock" } = {}) {
         if (i) await new Promise((r) => setTimeout(r, 350));
         try {
           const r = await bcc.ask("chat-send", st.acct, { kind: inRoomNow(x.member) ? "whisper" : "beep", to: x.member, text: say });
-          if (r && r.ok) went++; else bad.push(x.name + ": " + ((r && r.why) || "no answer"));
+          if (r && r.ok) went++; else bad.push(x.name + ": " + ((r && r.why) || T("no answer")));
         } catch (e) { bad.push(x.name + ": " + String(e && e.message || e)); }
       }
       if (went) { st.history.push(t); if (st.history.length > 50) st.history.shift(); st.hi = -1; input.value = ""; grow(); }
-      if (bad.length) toast((went ? "Didn't reach " : "Didn't go: ") + bad.join("; "));
+      if (bad.length) toast(went ? T("Didn't reach {0}", bad.join("; ")) : T("Didn't go: {0}", bad.join("; ")));
     } finally { st.sending = false; drawFoot(); input.focus(); }
   }
 
@@ -454,10 +461,10 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     el.search.hidden = !st.searching;
     if (!st.searching) return;
     const d = cur(), f = st.found;
-    put(el.search, h("div", { class: "row" }, findBox, h("button", { class: "icon", title: "Close the search", onclick: () => { st.searching = false; drawSearch(); drawHead(); } }, "×")),
-      f == null ? h("div", { class: "muted small" }, "Two letters or more. Finds names and words, in what's here and in the chat log (if it's on).")
+    put(el.search, h("div", { class: "row" }, findBox, h("button", { class: "icon", title: T("Close the search"), onclick: () => { st.searching = false; drawSearch(); drawHead(); } }, "×")),
+      f == null ? h("div", { class: "muted small" }, T("Two letters or more. Finds names and words, in what's here and in the chat log (if it's on)."))
         : f.length ? h("div", { class: "chat-results" }, f.map((m) => { const x = line(m, d); x.prepend(h("span", { class: "chat-date" }, new Date(m.t).toLocaleDateString() + " ")); return x; }))
-          : h("div", { class: "muted small" }, "Nothing found."));
+          : h("div", { class: "muted small" }, T("Nothing found.")));
   }
 
   // ── settings (v0.9.1: in parts, with the look, the channels and the people; Laynie, Dec 27: "additional settings like
@@ -468,79 +475,79 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     const p = prefs(), set = (o) => act(bcc.ask("chat-prefs", o));
     const tick = (on, label, o) => h("label", { class: "tick" }, h("input", { type: "checkbox", checked: !!on, onchange: (e) => set(o(e.target.checked)) }), " " + label);
     const part = (id, title, kids) => h("details", { class: "chat-part", "data-part": id, open: st.parts.has(id) || null, ontoggle: (e) => { if (e.target.open) st.parts.add(id); else st.parts.delete(id); } }, h("summary", null, title), h("div", { class: "chat-part-body" }, kids));
-    const cName = h("input", { placeholder: "Channel name", maxlength: "30" }), cWords = h("input", { placeholder: "#numbers (and words), commas between" });
-    const cKind = h("select", { title: "What kind of channel" }, h("option", { value: "priv" }, "🔒 Private group"), h("option", { value: "watch" }, "📌 Watch"));
+    const cName = h("input", { placeholder: T("Channel name"), maxlength: "30" }), cWords = h("input", { placeholder: T("#numbers (and words), commas between") });
+    const cKind = h("select", { title: T("What kind of channel") }, h("option", { value: "priv" }, "🔒 " + T("Private group")), h("option", { value: "watch" }, "📌 " + T("Watch")));
     const colors = p.colors || {};
     const theme = Object.entries(C.THEMES).find(([, t]) => C.COLOR_KEYS.every(([k]) => (t[k] || "") === (colors[k] || "")));
     const swatch = (k, label) => h("div", { class: "chat-swatch" },
       h("input", { type: "color", value: colors[k] || defaultColor(k), title: label, onchange: (e) => set({ colors: { ...colors, [k]: e.target.value } }) }),
       h("span", { class: "grow" }, label),
-      colors[k] ? h("button", { class: "icon", title: "Back to the usual", onclick: () => { const o = { ...colors }; delete o[k]; set({ colors: o }); } }, "↺") : null);
+      colors[k] ? h("button", { class: "icon", title: T("Back to the usual"), onclick: () => { const o = { ...colors }; delete o[k]; set({ colors: o }); } }, "↺") : null);
     const hidden = new Set(p.hidden || []);
     const muted = p.muted || [], named = Object.entries(p.people || {});
     const keep = el.gear.scrollTop;   // (drawn again where you were)
     setTimeout(() => { el.gear.scrollTop = keep; }, 0);
     const nameOf = (mn) => { const x = (cur().people || []).find((q) => q.member === mn); if (x) return x.name; for (const dm of st.dms.values()) if (dm.has(mn)) return dm.get(mn); return ""; };
     put(el.gear,
-      part("look", "🎨 Look", [
-        h("div", { class: "row" }, "Theme ", h("select", { onchange: (e) => { const t = C.THEMES[e.target.value]; if (t) set({ colors: { ...t } }); } },
-          !theme ? h("option", { value: "", selected: true }, "Your own colours") : null,
-          Object.keys(C.THEMES).map((n) => h("option", { value: n, selected: theme && theme[0] === n }, n)))),
-        h("div", { class: "chat-swatches" }, C.COLOR_KEYS.map(([k, label]) => swatch(k, label))),
-        h("div", { class: "row" }, "Text size ", h("select", { onchange: (e) => set({ font: Number(e.target.value) }) }, [12, 13, 14, 15, 16, 18, 20, 22].map((n) => h("option", { value: String(n), selected: p.font === n }, String(n))))),
-        tick(p.nameColors !== false, "Names in each person's own colour from the game", (v) => ({ nameColors: v })),
-        tick(!!p.badges, "Badges by names (owner 👑, lover 💞, keyholder 🔑, yours ⛓️, friend ⭐, the farm girl 🌾)", (v) => ({ badges: v })),
-        tick(p.times, "The time of each line", (v) => ({ times: v })),
-        p.times ? h("div", { class: "row" }, "Clock ", h("select", { onchange: (e) => set({ clock: e.target.value }) }, h("option", { value: "24", selected: p.clock !== "12" }, "24 hours (21:05)"), h("option", { value: "12", selected: p.clock === "12" }, "12 hours (9:05pm)"))) : null,
-        tick(p.compact, "Compact lines (more on the screen)", (v) => ({ compact: v })),
+      part("look", "🎨 " + T("Look"), [
+        h("div", { class: "row" }, T("Theme") + " ", h("select", { onchange: (e) => { const t = C.THEMES[e.target.value]; if (t) set({ colors: { ...t } }); } },
+          !theme ? h("option", { value: "", selected: true }, T("Your own colours")) : null,
+          Object.keys(C.THEMES).map((n) => h("option", { value: n, selected: theme && theme[0] === n }, T(n))))),
+        h("div", { class: "chat-swatches" }, C.COLOR_KEYS.map(([k, label]) => swatch(k, T(label)))),
+        h("div", { class: "row" }, T("Text size") + " ", h("select", { onchange: (e) => set({ font: Number(e.target.value) }) }, [12, 13, 14, 15, 16, 18, 20, 22].map((n) => h("option", { value: String(n), selected: p.font === n }, String(n))))),
+        tick(p.nameColors !== false, T("Names in each person's own colour from the game"), (v) => ({ nameColors: v })),
+        tick(!!p.badges, T("Badges by names (owner 👑, lover 💞, keyholder 🔑, yours ⛓️, friend ⭐, the farm girl 🌾)"), (v) => ({ badges: v })),
+        tick(p.times, T("The time of each line"), (v) => ({ times: v })),
+        p.times ? h("div", { class: "row" }, T("Clock") + " ", h("select", { onchange: (e) => set({ clock: e.target.value }) }, h("option", { value: "24", selected: p.clock !== "12" }, T("24 hours (21:05)")), h("option", { value: "12", selected: p.clock === "12" }, T("12 hours (9:05pm)")))) : null,
+        tick(p.compact, T("Compact lines (more on the screen)"), (v) => ({ compact: v })),
       ]),
-      part("chans", "🗂️ Channels", [
-        h("div", { class: "muted small" }, "Which channel buttons show (All always does; the lines still come in, and All still has them):"),
-        h("div", { class: "chat-ticks" }, C.CHANNELS.filter((c) => c.id !== "all").map((c) => tick(!hidden.has(c.id), c.icon + " " + c.name, (v) => ({ hidden: v ? [...hidden].filter((x) => x !== c.id) : [...hidden, c.id] })))),
-        tick(p.enter !== false, "Show comings and goings (someone entered, left)", (v) => ({ enter: v })),
-        h("div", { class: "chat-menu-head" }, "Your own channels"),
-        h("div", { class: "muted small" }, "🔒 A private group: what you send in it is whispered to each of its people (a beep to anyone not in the room), and it shows only your whispers and beeps with them. 📌 A watch channel: lines from some people, or saying some words; you talk to the room from it."),
+      part("chans", "🗂️ " + T("Channels"), [
+        h("div", { class: "muted small" }, T("Which channel buttons show (All always does; the lines still come in, and All still has them):")),
+        h("div", { class: "chat-ticks" }, C.CHANNELS.filter((c) => c.id !== "all").map((c) => tick(!hidden.has(c.id), c.icon + " " + T(c.name), (v) => ({ hidden: v ? [...hidden].filter((x) => x !== c.id) : [...hidden, c.id] })))),
+        tick(p.enter !== false, T("Show comings and goings (someone entered, left)"), (v) => ({ enter: v })),
+        h("div", { class: "chat-menu-head" }, T("Your own channels")),
+        h("div", { class: "muted small" }, T("🔒 A private group: what you send in it is whispered to each of its people (a beep to anyone not in the room), and it shows only your whispers and beeps with them. 📌 A watch channel: lines from some people, or saying some words; you talk to the room from it.")),
         (p.channels || []).map((c) => h("div", { class: "row" }, (c.priv ? "🔒 " : "📌 ") + c.name + " ",
-          c.priv ? h("span", { class: "grow" }, c.people.map((mn) => h("span", { class: "chat-who" }, nameFor(mn), c.people.length > 1 ? h("i", { class: "x", title: "Take them out of this group", onclick: () => set({ channels: p.channels.map((x) => (x.id === c.id ? { ...x, people: x.people.filter((n) => n !== mn) } : x)) }) }, "×") : null)))
+          c.priv ? h("span", { class: "grow" }, c.people.map((mn) => h("span", { class: "chat-who" }, nameFor(mn), c.people.length > 1 ? h("i", { class: "x", title: T("Take them out of this group"), onclick: () => set({ channels: p.channels.map((x) => (x.id === c.id ? { ...x, people: x.people.filter((n) => n !== mn) } : x)) }) }, "×") : null)))
             : h("span", { class: "muted small grow" }, describe(c)),
-          h("button", { class: "btn sm", onclick: () => set({ channels: p.channels.filter((x) => x.id !== c.id) }) }, "Remove"))),
+          h("button", { class: "btn sm", onclick: () => set({ channels: p.channels.filter((x) => x.id !== c.id) }) }, T("Remove")))),
         h("div", { class: "row" }, cKind, cName, cWords, h("button", { class: "btn sm", onclick: () => {
           const name = cName.value.trim(), bits = cWords.value.split(",").map((x) => x.trim()).filter(Boolean), priv = cKind.value === "priv";
           const people = bits.filter((b) => /^#?\d+$/.test(b)).map((b) => Number(b.replace("#", ""))), words = bits.filter((b) => !/^#?\d+$/.test(b));
-          if (priv && !people.length) { toast("A private group needs #member numbers (or click a name in the chat: A new private group with them)"); return; }
-          if (!name || !(people.length || words.length)) { toast("A name, and some words or #member numbers"); return; }
+          if (priv && !people.length) { toast(T("A private group needs #member numbers (or click a name in the chat: A new private group with them)")); return; }
+          if (!name || !(people.length || words.length)) { toast(T("A name, and some words or #member numbers")); return; }
           set({ channels: [...(p.channels || []), { id: "c" + Date.now().toString(36), name, people: people.slice(0, 10), words: priv ? [] : words, priv }] });
-        } }, "Add")),
-        h("label", null, "Light up lines with these words (your name always does), commas between:", h("input", { value: (p.words || []).join(", "), onchange: (e) => set({ words: e.target.value.split(",") }) })),
+        } }, T("Add"))),
+        h("label", null, T("Light up lines with these words (your name always does), commas between:"), h("input", { value: (p.words || []).join(", "), onchange: (e) => set({ words: e.target.value.split(",") }) })),
       ]),
-      part("people", "👥 People", [
-        h("div", { class: "muted small" }, "Click a name in the chat for these: a colour just for them, or hiding their lines here (only here; it changes nothing in the game)."),
-        named.length ? h("div", { class: "chat-menu-head" }, "Names in your colours") : null,
+      part("people", "👥 " + T("People"), [
+        h("div", { class: "muted small" }, T("Click a name in the chat for these: a colour just for them, or hiding their lines here (only here; it changes nothing in the game).")),
+        named.length ? h("div", { class: "chat-menu-head" }, T("Names in your colours")) : null,
         named.map(([mn, c]) => h("div", { class: "row" }, h("span", { class: "chat-dot", style: "background:" + c }), h("span", { class: "grow" }, (nameOf(Number(mn)) || "") + " #" + mn),
-          h("button", { class: "btn sm", onclick: () => { const o = { ...p.people }; delete o[mn]; set({ people: o }); } }, "Their own colour"))),
-        muted.length ? h("div", { class: "chat-menu-head" }, "Lines hidden here") : null,
-        muted.map((mn) => h("div", { class: "row" }, h("span", { class: "grow" }, "🙈 " + (nameOf(mn) || "") + " #" + mn), h("button", { class: "btn sm", onclick: () => set({ muted: muted.filter((x) => x !== mn) }) }, "Show again"))),
-        !named.length && !muted.length ? h("div", { class: "muted small" }, "Nobody yet.") : null,
+          h("button", { class: "btn sm", onclick: () => { const o = { ...p.people }; delete o[mn]; set({ people: o }); } }, T("Their own colour")))),
+        muted.length ? h("div", { class: "chat-menu-head" }, T("Lines hidden here")) : null,
+        muted.map((mn) => h("div", { class: "row" }, h("span", { class: "grow" }, "🙈 " + (nameOf(mn) || "") + " #" + mn), h("button", { class: "btn sm", onclick: () => set({ muted: muted.filter((x) => x !== mn) }) }, T("Show again")))),
+        !named.length && !muted.length ? h("div", { class: "muted small" }, T("Nobody yet.")) : null,
       ]),
-      part("game", "🖥️ The game and sending", [
-        mode === "phone" ? null : tick(p.hideGame !== false, "While this is open, hide the game's own chat and give the room its space (its buttons stay, above the room)", (v) => ({ hideGame: v })),
-        mode === "dock" ? tick(p.follow, "Show the chat of the tab I'm on", (v) => ({ follow: v })) : null,
-        tick(p.withRoom, "Beeps I send from here say which room I'm in", (v) => ({ withRoom: v })),
-        tick(p.farWhisper !== false, "Whisper and be whispered across a map room, with others on the BC Client who have this on too (gags and rules still apply; being deafened still counts)", (v) => ({ farWhisper: v })),
+      part("game", "🖥️ " + T("The game and sending"), [
+        mode === "phone" ? null : tick(p.hideGame !== false, T("While this is open, hide the game's own chat and give the room its space (its buttons stay, above the room)"), (v) => ({ hideGame: v })),
+        mode === "dock" ? tick(p.follow, T("Show the chat of the tab I'm on"), (v) => ({ follow: v })) : null,
+        tick(p.withRoom, T("Beeps I send from here say which room I'm in"), (v) => ({ withRoom: v })),
+        tick(p.farWhisper !== false, T("Whisper and be whispered across a map room, with others on the BC Client who have this on too (gags and rules still apply; being deafened still counts)"), (v) => ({ farWhisper: v })),
       ]),
-      tr ? part("tr", "🌐 Translate", trPart(p, set, tick)) : null,
-      part("srv", "🏠 Servers", [
-        h("label", null, "Pictures and films from links on chat servers", h("select", { onchange: (e) => set({ media: e.target.value }) },
-          [["trusted", "Show them from sites people share on (Imgur, Giphy, Tenor, RedGIFs, Discord…); the rest on a click"], ["all", "Show them from any site"], ["click", "Only when I click"]]
+      tr ? part("tr", "🌐 " + T("Translate"), trPart(p, set, tick)) : null,
+      part("srv", "🏠 " + T("Servers"), [
+        h("label", null, T("Pictures and films from links on chat servers"), h("select", { onchange: (e) => set({ media: e.target.value }) },
+          [["trusted", T("Show them from sites people share on (Imgur, Giphy, Tenor, RedGIFs, Discord…); the rest on a click")], ["all", T("Show them from any site")], ["click", T("Only when I click")]]
             .map(([v, t]) => h("option", { value: v, selected: (p.media || "trusted") === v }, t)))),
-        h("div", { class: "muted small" }, "Showing a picture tells the site it's on that someone's looking (like opening it in a browser would)."),
+        h("div", { class: "muted small" }, T("Showing a picture tells the site it's on that someone's looking (like opening it in a browser would).")),
       ]),
-      mode === "phone" ? h("p", { class: "muted small" }, "On a phone the chat keeps the last lines while the game is open (no log on the phone; the computer client keeps one).") : part("log", "📜 Chat log", [
-        tick(p.log, "Keep a chat log on this computer (a file a day, for search; never sent anywhere)", (v) => ({ log: v })),
-        h("div", { class: "row" }, "Keep it ", h("select", { onchange: (e) => set({ keepDays: Number(e.target.value) }) }, [7, 30, 90, 365].map((n) => h("option", { value: String(n), selected: p.keepDays === n }, n + " days"))),
-          h("button", { class: "btn sm", onclick: () => act(bcc.ask("chat-folder", st.acct)) }, "Open the log folder")),
+      mode === "phone" ? h("p", { class: "muted small" }, T("On a phone the chat keeps the last lines while the game is open (no log on the phone; the computer client keeps one).")) : part("log", "📜 " + T("Chat log"), [
+        tick(p.log, T("Keep a chat log on this computer (a file a day, for search; never sent anywhere)"), (v) => ({ log: v })),
+        h("div", { class: "row" }, T("Keep it") + " ", h("select", { onchange: (e) => set({ keepDays: Number(e.target.value) }) }, [7, 30, 90, 365].map((n) => h("option", { value: String(n), selected: p.keepDays === n }, T.n(n, "{0} day", "{0} days")))),
+          h("button", { class: "btn sm", onclick: () => act(bcc.ask("chat-folder", st.acct)) }, T("Open the log folder"))),
       ]),
-      h("p", { class: "muted small" }, "Lines are read from what your game shows, so a gagged voice stays garbled and a name the game hides stays hidden. What you send goes through the game's own chat box or beep, so gags and rules still apply."));
+      h("p", { class: "muted small" }, T("Lines are read from what your game shows, so a gagged voice stays garbled and a name the game hides stays hidden. What you send goes through the game's own chat box or beep, so gags and rules still apply.")));
   }
   // (v0.15) the 🌐 Translate part of the settings: on or off, your language, and the languages on this computer
   // (v0.17) and how: online (Google, the default; nothing to get) or on this computer (the languages you have or
@@ -561,26 +568,27 @@ function createChatPanel(root, { mode = "dock" } = {}) {
       bcc.ask("tr-others", st.acct).then((l) => { const list = Array.isArray(l) ? l.map(String) : [], ch = JSON.stringify(list) !== JSON.stringify(was.list); was.list = list; if (ch && st.gear) drawGear(); }, () => {});
     }
     const out = [
-      h("div", { class: "muted small" }, "Lines people write in another language, shown in yours (🌐 by them; click it for what they wrote), and a 🌐 by Send to write to someone in theirs."),
-      tick(t.on, "Translate chat", (v) => ({ translate: { ...t, on: v, to } })),
-      h("div", { class: "row" }, "My language ", h("select", { onchange: (e) => { e.target.blur(); conf({ to: e.target.value }); } },
+      h("div", { class: "muted small" }, T("Lines people write in another language, shown in yours (🌐 by them; click it for what they wrote), and a 🌐 by Send to write to someone in theirs.")),
+      tick(t.on, T("Translate chat"), (v) => ({ translate: { ...t, on: v, to } })),
+      h("div", { class: "row" }, T("My language") + " ", h("select", { onchange: (e) => { e.target.blur(); conf({ to: e.target.value }); } },
         codes.map((c) => h("option", { value: c, selected: c === to }, LG ? LG.full(c) : c)))),
-      phone ? null : h("div", { class: "row" }, "Translate with ", h("select", { onchange: (e) => { e.target.blur(); conf({ how: e.target.value }); } },
-        h("option", { value: "online", selected: how === "online" }, "Google, online (nothing to download)"),
-        h("option", { value: "deepl", selected: how === "deepl" }, "DeepL, with your own key"),
-        h("option", { value: "microsoft", selected: how === "microsoft" }, "Microsoft, with your own key"),
-        h("option", { value: "local", selected: how === "local" }, "This computer (private; a download a language)"))),
+      phone ? null : h("div", { class: "row" }, T("Translate with") + " ", h("select", { onchange: (e) => { e.target.blur(); conf({ how: e.target.value }); } },
+        h("option", { value: "online", selected: how === "online" }, T("Google, online (nothing to download)")),
+        h("option", { value: "deepl", selected: how === "deepl" }, T("DeepL, with your own key")),
+        h("option", { value: "microsoft", selected: how === "microsoft" }, T("Microsoft, with your own key")),
+        h("option", { value: "local", selected: how === "local" }, T("This computer (private; a download a language)")))),
       h("div", { class: "muted small" }, how === "local" && !phone
-        ? "Mozilla's translator (the one Firefox uses) does it here, on this computer: the chat never goes anywhere to be translated. Each language is a download, once, from Firefox's own files, only when you click Get."
-        : how === "deepl" || how === "microsoft" ? "Only lines in another language go (Firefox's language spotter tells which, right here), so chat in your own language never leaves. A language " + (how === "deepl" ? "DeepL" : "Microsoft") + " can't do, and lines once its month's allowance is used up, go to Google instead (the 🌐 on the line says who did it)."
-        : "Only lines in another language go to Google to be translated (Firefox's language spotter tells which, right here), so chat in your own language never leaves. It's Google's free route, the one most BC translator add-ons use; if Google asks for a rest, lines are translated again a minute later."),
+        ? T("Mozilla's translator (the one Firefox uses) does it here, on this computer: the chat never goes anywhere to be translated. Each language is a download, once, from Firefox's own files, only when you click Get.")
+        : how === "deepl" || how === "microsoft" ? T("Only lines in another language go (Firefox's language spotter tells which, right here), so chat in your own language never leaves. A language {0} can't do, and lines once its month's allowance is used up, go to Google instead (the 🌐 on the line says who did it).", how === "deepl" ? "DeepL" : "Microsoft")
+        : T("Only lines in another language go to Google to be translated (Firefox's language spotter tells which, right here), so chat in your own language never leaves. It's Google's free route, the one most BC translator add-ons use; if Google asks for a rest, lines are translated again a minute later.")),
       phone ? null : trKeyRows(how),
-      tick(t.auto !== false, "Translate them as they come (off: a 🌐 button by each, to translate it when you want)", (v) => ({ translate: { ...t, to, auto: v } })),
-      tick(t.mark !== false, "End lines I send translated with 🌐, so they know it's a translation", (v) => ({ translate: { ...t, to, mark: v } })),
+      tick(t.auto !== false, T("Translate them as they come (off: a 🌐 button by each, to translate it when you want)"), (v) => ({ translate: { ...t, to, auto: v } })),
+      tick(t.mark !== false, T("End lines I send translated with 🌐, so they know it's a translation"), (v) => ({ translate: { ...t, to, mark: v } })),
     ];
-    if (trOthers.acct === st.acct && trOthers.list.length) out.push(h("div", { class: "chat-trwarn small" }, "⚠ " + trOthers.list.join(" and ") + (trOthers.list.length > 1 ? " also translate" : " also translates") + " chat on this account. What you send translated from here goes through the game's chat box, where it can be translated again: turn its sending translation off while you use the 🌐 by Send."));
+    if (trOthers.acct === st.acct && trOthers.list.length) out.push(h("div", { class: "chat-trwarn small" }, "⚠ " + T.n(trOthers.list.length, "{1} also translates chat on this account. What you send translated from here goes through the game's chat box, where it can be translated again: turn its sending translation off while you use the 🌐 by Send.",
+      "{1} also translate chat on this account. What you send translated from here goes through the game's chat box, where it can be translated again: turn its sending translation off while you use the 🌐 by Send.", trOthers.list.join(" " + T("and") + " "))));
     if (online) return out;
-    if (L === null) { tr.refresh(); out.push(h("div", { class: "muted small" }, "Looking at what's on this computer…")); return out; }
+    if (L === null) { tr.refresh(); out.push(h("div", { class: "muted small" }, T("Looking at what's on this computer…"))); return out; }
     // a row a language you have (or added): reading it (its lines in yours) and writing it (yours in it), through English
     const pairs = new Map(); for (const x of L) { pairs.set(x.into.pair, x.into); pairs.set(x.out.pair, x.out); }
     const said = new Set(Object.values(t.sendIn || {}));
@@ -589,35 +597,35 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     const rows = (to === "en" ? [] : ["en"]).concat(listed.sort((x, y) => shortName(x).localeCompare(shortName(y)))).filter((c) => c !== to);
     const via = (from, into) => (tr.route(from, into) || []).map((k) => pairs.get(k)).filter(Boolean);
     const own = (c) => (c === "en" ? ["en_" + to, to + "_en"] : [c + "_en", "en_" + c]).map((k) => pairs.get(k)).filter((x) => x && (x.got || x.old));
-    out.push(h("div", { class: "chat-menu-head" }, "Languages (read: their lines in " + shortName(to) + "; write: yours in theirs, with 🌐 by Send)"));
+    out.push(h("div", { class: "chat-menu-head" }, T("Languages (read: their lines in {0}; write: yours in theirs, with 🌐 by Send)", shortName(to))));
     let used = 0; for (const x of pairs.values()) if (x.got) used += x.size;
     const cell = (ps, word) => {
       const miss = ps.filter((x) => !x.got), busy = ps.filter(busyP), old = miss.some((x) => x.old);
-      if (busy.length) return h("span", { class: "muted small chat-trcell", "data-trget": busy.map((x) => x.pair).join(" ") }, "Getting…");
+      if (busy.length) return h("span", { class: "muted small chat-trcell", "data-trget": busy.map((x) => x.pair).join(" ") }, T("Getting…"));
       if (!miss.length) return h("span", { class: "muted small chat-trcell" }, "✓ " + word);
-      return h("button", { class: "btn sm chat-trcell", title: (old ? "A newer, better version. " : "") + "Downloads " + miss.map((x) => x.pair.split("_").map(shortName).join(" → ")).join(" and ") + " from Firefox's own files (Mozilla), checked against its fingerprint", onclick: () => {
+      return h("button", { class: "btn sm chat-trcell", title: (old ? T("A newer, better version.") + " " : "") + T("Downloads {0} from Firefox's own files (Mozilla), checked against its fingerprint", miss.map((x) => x.pair.split("_").map(shortName).join(" → ")).join(" " + T("and") + " ")), onclick: () => {
         for (const x of miss) {
           trGets.set(x.pair, { pair: x.pair, done: 0, size: x.size });
-          bcc.ask("tr-get", x.pair).then((r) => { if (!r || !r.ok || r.got) { trGets.delete(x.pair); if (r && !r.ok) toast("🌐 " + (r.why || "It couldn't be got"), 5000); tr.refresh(); } },
+          bcc.ask("tr-get", x.pair).then((r) => { if (!r || !r.ok || r.got) { trGets.delete(x.pair); if (r && !r.ok) toast("🌐 " + (r.why || T("It couldn't be got")), 5000); tr.refresh(); } },
             (e) => { trGets.delete(x.pair); toast("🌐 " + ((e && e.message) || e), 5000); tr.refresh(); });
         }
         drawGear();
-      } }, (old ? "Update " + word : word.replace(/^./, (x) => x.toUpperCase())) + " · " + MB(miss.reduce((n, x) => n + x.size, 0)));
+      } }, (old ? T("Update {0}", word) : word.replace(/^./, (x) => x.toUpperCase())) + " · " + MB(miss.reduce((n, x) => n + x.size, 0)));
     };
     for (const c of rows) {
       const rd = via(c, to), wr = via(to, c), all = [...rd, ...wr], busy = all.filter(busyP), mine = own(c);
       const unkeep = () => { if (keep.includes(c)) conf({ keep: keep.filter((k) => k !== c) }); };
       out.push(h("div", { class: "row chat-trrow" }, h("span", { class: "grow" }, langName(c)),
-        cell(rd, "read"), cell(wr, "write"),
-        busy.length ? h("button", { class: "btn sm", onclick: () => { for (const x of busy) act(bcc.ask("tr-cancel", x.pair)); } }, "Stop") : null,
-        mine.length && !busy.length ? h("button", { class: "icon", title: "Remove it from this computer (" + MB(mine.filter((x) => x.got).reduce((n, x) => n + x.size, 0)) + ")" + (c === "en" ? ": every other language needs it too" : ""), onclick: () => { for (const x of mine) act(bcc.ask("tr-drop", x.pair)); unkeep(); } }, "🗑")
-          : !busy.length && keep.includes(c) ? h("button", { class: "icon", title: "Take it off this list", onclick: unkeep }, "✕") : h("span", { class: "chat-trbin" })));
+        cell(rd, T("read")), cell(wr, T("write")),
+        busy.length ? h("button", { class: "btn sm", onclick: () => { for (const x of busy) act(bcc.ask("tr-cancel", x.pair)); } }, T("Stop")) : null,
+        mine.length && !busy.length ? h("button", { class: "icon", title: c === "en" ? T("Remove it from this computer ({0}): every other language needs it too", MB(mine.filter((x) => x.got).reduce((n, x) => n + x.size, 0))) : T("Remove it from this computer ({0})", MB(mine.filter((x) => x.got).reduce((n, x) => n + x.size, 0))), onclick: () => { for (const x of mine) act(bcc.ask("tr-drop", x.pair)); unkeep(); } }, "🗑")
+          : !busy.length && keep.includes(c) ? h("button", { class: "icon", title: T("Take it off this list"), onclick: unkeep }, "✕") : h("span", { class: "chat-trbin" })));
     }
     const more = codes.filter((c) => c !== to && c !== "en" && !rows.includes(c));
     if (more.length) out.push(h("div", { class: "row" }, h("select", { onchange: (e) => { const v = e.target.value; e.target.blur(); if (v) conf({ keep: [...keep, v] }); } },
-      h("option", { value: "" }, "Add a language…"), more.map((c) => h("option", { value: c }, LG ? LG.full(c) : c)))));
-    if (to !== "en") out.push(h("div", { class: "muted small" }, "Every language goes through English, so the others also take English ↔ " + shortName(to) + " (got once, for all of them)."));
-    out.push(h("div", { class: "muted small" }, used ? "On this computer: " + MB(used) + ". A language holds 150-450 MB of memory while it's in use; the translator lets go of it after 10 quiet minutes." : "None on this computer yet."));
+      h("option", { value: "" }, T("Add a language…")), more.map((c) => h("option", { value: c }, LG ? LG.full(c) : c)))));
+    if (to !== "en") out.push(h("div", { class: "muted small" }, T("Every language goes through English, so the others also take English ↔ {0} (got once, for all of them).", shortName(to))));
+    out.push(h("div", { class: "muted small" }, used ? T("On this computer: {0}. A language holds 150-450 MB of memory while it's in use; the translator lets go of it after 10 quiet minutes.", MB(used)) : T("None on this computer yet.")));
     return out;
   }
   // (v0.18) your own key for DeepL or Microsoft: kept locked by the client (never shown again in full), a Test button
@@ -629,24 +637,25 @@ function createChatPanel(root, { mode = "dock" } = {}) {
       bcc.ask("tr-key-info").then((i) => { const was = JSON.stringify(trKeyInfo); trKeyInfo = i && typeof i === "object" ? i : {}; if (was !== JSON.stringify(trKeyInfo) && st.gear) drawGear(); }, () => {});
     }
     const NAME = how === "deepl" ? "DeepL" : "Microsoft", ki = trKeyInfo && trKeyInfo[how];
-    const keyIn = h("input", { type: "password", class: "chat-trkey", placeholder: "Paste your " + NAME + " key", autocomplete: "off", spellcheck: "false" });
-    const regIn = how === "microsoft" ? h("input", { type: "text", class: "chat-trregion", placeholder: "Region (like westeurope)", value: (ki && ki.region) || "", autocomplete: "off", spellcheck: "false" }) : null;
+    const SAMPLE = "Good morning, how are you?";   // (Test's own line, which goes in English)
+    const keyIn = h("input", { type: "password", class: "chat-trkey", placeholder: T("Paste your {0} key", NAME), autocomplete: "off", spellcheck: "false" });
+    const regIn = how === "microsoft" ? h("input", { type: "text", class: "chat-trregion", placeholder: T("Region (like westeurope)"), value: (ki && ki.region) || "", autocomplete: "off", spellcheck: "false" }) : null;
     const save = (key, region) => bcc.ask("tr-key-set", how, key, region).then((r) => {
-      if (r && r.ok) { trKeyInfo = r.info || trKeyInfo; toast("🌐 " + (key ? "Your " + NAME + " key is kept, locked on this computer. Try Test." : "Your " + NAME + " key is gone from this computer."), 5000); drawGear(); }
-      else toast("🌐 " + ((r && r.why) || "It wasn't kept"), 6000);
+      if (r && r.ok) { trKeyInfo = r.info || trKeyInfo; toast("🌐 " + (key ? T("Your {0} key is kept, locked on this computer. Try Test.", NAME) : T("Your {0} key is gone from this computer.", NAME)), 5000); drawGear(); }
+      else toast("🌐 " + ((r && r.why) || T("It wasn't kept")), 6000);
     }, (e) => toast("🌐 " + ((e && e.message) || e), 6000));
     return [
-      h("div", { class: "row chat-trkeyrow" }, h("span", { class: "grow" }, ki ? "Your " + NAME + " key: ••••" + ki.tail + (how === "deepl" ? (ki.free ? " (free plan)" : " (Pro)") : ki.region ? " (" + ki.region + ")" : "") : "No " + NAME + " key yet: lines go to Google till there is."),
-        ki ? h("button", { class: "btn sm", title: "Sends one made-up line (Good morning, how are you?) to " + NAME + " alone, into German", onclick: (e) => {
-          const b = e.currentTarget; b.disabled = true; b.textContent = "Testing…";
-          bcc.ask("tr-key-test", how).then((r) => toast(r && r.ok ? "🌐 ✓ " + NAME + " works: “Good morning, how are you?” → “" + r.text + "”" : "🌐 ✗ " + ((r && r.why) || "it didn't answer"), 7000), (er) => toast("🌐 ✗ " + ((er && er.message) || er), 7000))
-            .then(() => { b.disabled = false; b.textContent = "Test"; });
-        } }, "Test") : null,
-        ki ? h("button", { class: "btn sm", onclick: () => save("", "") }, "Remove") : null),
-      h("div", { class: "row" }, keyIn, regIn, h("button", { class: "btn sm", onclick: () => { const k = keyIn.value.trim(); if (!k) { keyIn.focus(); return; } save(k, regIn ? regIn.value.trim() : ""); keyIn.value = ""; } }, ki ? "Replace" : "Save")),
+      h("div", { class: "row chat-trkeyrow" }, h("span", { class: "grow" }, ki ? T("Your {0} key: ••••{1}", NAME, ki.tail) + (how === "deepl" ? (ki.free ? " " + T("(free plan)") : " (Pro)") : ki.region ? " (" + ki.region + ")" : "") : T("No {0} key yet: lines go to Google till there is.", NAME)),
+        ki ? h("button", { class: "btn sm", title: T("Sends one made-up line ({0}) to {1} alone, into German", SAMPLE, NAME), onclick: (e) => {
+          const b = e.currentTarget; b.disabled = true; b.textContent = T("Testing…");
+          bcc.ask("tr-key-test", how).then((r) => toast(r && r.ok ? "🌐 ✓ " + T("{0} works: “{1}” → “{2}”", NAME, SAMPLE, r.text) : "🌐 ✗ " + ((r && r.why) || T("it didn't answer")), 7000), (er) => toast("🌐 ✗ " + ((er && er.message) || er), 7000))
+            .then(() => { b.disabled = false; b.textContent = T("Test"); });
+        } }, T("Test")) : null,
+        ki ? h("button", { class: "btn sm", onclick: () => save("", "") }, T("Remove")) : null),
+      h("div", { class: "row" }, keyIn, regIn, h("button", { class: "btn sm", onclick: () => { const k = keyIn.value.trim(); if (!k) { keyIn.focus(); return; } save(k, regIn ? regIn.value.trim() : ""); keyIn.value = ""; } }, ki ? T("Replace") : T("Save"))),
       h("div", { class: "muted small" }, how === "deepl"
-        ? "DeepL's free API plan gives 500,000 characters a month (a lot of chat). Make one at deepl.com/pro-api (DeepL asks for a card to check it's you), then copy the key from your account's API Keys page. It's kept locked on this computer and only ever goes to DeepL. On the free plan, DeepL may keep what it translates for a while; its paid plan doesn't."
-        : "Microsoft's free tier gives 2 million characters a month. In the Azure portal, make a Translator resource on the free (F0) plan; its Keys and Endpoint page has the key and its region (put the region in too). It's kept locked on this computer and only ever goes to Microsoft."),
+        ? T("DeepL's free API plan gives 500,000 characters a month (a lot of chat). Make one at deepl.com/pro-api (DeepL asks for a card to check it's you), then copy the key from your account's API Keys page. It's kept locked on this computer and only ever goes to DeepL. On the free plan, DeepL may keep what it translates for a while; its paid plan doesn't.")
+        : T("Microsoft's free tier gives 2 million characters a month. In the Azure portal, make a Translator resource on the free (F0) plan; its Keys and Endpoint page has the key and its region (put the region in too). It's kept locked on this computer and only ever goes to Microsoft.")),
     ];
   }
   // the usual colour of each kind, for the colour pickers (the stylesheet has the same)
@@ -665,15 +674,15 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     // open list was swapped out from under the pick (it then never took)
     const fa = document.activeElement; if (fa && fa.classList && fa.classList.contains("chat-acct") && el.head.contains(fa)) return;
     const accts = openAccts();
-    const sel = h("select", { class: "chat-acct", title: "Whose chat", onchange: (e) => { e.target.blur(); switchAcct(e.target.value); st.pinned = true; loadAndDraw(); } },
-      accts.length ? accts.map((a) => h("option", { value: a.id, selected: a.id === st.acct }, a.label + (a.live.room ? " · " + a.live.room : ""))) : h("option", { value: "" }, "No game open"));
+    const sel = h("select", { class: "chat-acct", title: T("Whose chat"), onchange: (e) => { e.target.blur(); switchAcct(e.target.value); st.pinned = true; loadAndDraw(); } },
+      accts.length ? accts.map((a) => h("option", { value: a.id, selected: a.id === st.acct }, a.label + (a.live.room ? " · " + a.live.room : ""))) : h("option", { value: "" }, T("No game open")));
     // (v0.14) on a phone the chat covers the game: the way back to it comes first
-    put(el.head, mode === "phone" ? h("button", { class: "icon chat-back", title: "Back to the game", onclick: () => act(bcc.ask("chat-hide")) }, "⬅") : null, sel, h("span", { class: "grow" }),
-      h("button", { class: "icon" + (st.searching ? " on" : ""), title: "Search this account's chat (and its log)", onclick: () => { st.searching = !st.searching; drawSearch(); drawHead(); if (st.searching) findBox.focus(); } }, "🔍"),
-      h("button", { class: "icon" + (st.gear ? " on" : ""), title: "Chat settings", onclick: () => { st.gear = !st.gear; drawGear(); drawHead(); } }, "⚙"),
-      mode === "phone" ? null : mode === "dock" ? h("button", { class: "icon", title: "Into a window of its own", onclick: () => act(bcc.ask("chat-pop", st.acct)) }, "⇱")
-        : h("button", { class: "icon", title: "Back beside the game, in the client's window", onclick: () => act(bcc.ask("chat-dock")) }, "⇲"),
-      mode === "dock" ? h("button", { class: "icon", title: "Hide the chat", onclick: () => act(bcc.ask("chat-prefs", { dock: false })) }, "×") : null);
+    put(el.head, mode === "phone" ? h("button", { class: "icon chat-back", title: T("Back to the game"), onclick: () => act(bcc.ask("chat-hide")) }, "⬅") : null, sel, h("span", { class: "grow" }),
+      h("button", { class: "icon" + (st.searching ? " on" : ""), title: T("Search this account's chat (and its log)"), onclick: () => { st.searching = !st.searching; drawSearch(); drawHead(); if (st.searching) findBox.focus(); } }, "🔍"),
+      h("button", { class: "icon" + (st.gear ? " on" : ""), title: T("Chat settings"), onclick: () => { st.gear = !st.gear; drawGear(); drawHead(); } }, "⚙"),
+      mode === "phone" ? null : mode === "dock" ? h("button", { class: "icon", title: T("Into a window of its own"), onclick: () => act(bcc.ask("chat-pop", st.acct)) }, "⇱")
+        : h("button", { class: "icon", title: T("Back beside the game, in the client's window"), onclick: () => act(bcc.ask("chat-dock")) }, "⇲"),
+      mode === "dock" ? h("button", { class: "icon", title: T("Hide the chat"), onclick: () => act(bcc.ask("chat-prefs", { dock: false })) }, "×") : null);
   }
 
   // ── data ──
@@ -724,7 +733,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     root.style.setProperty("--chat-font", (p.font || 14) + "px");
     applyLook(p);
     // (a change to how lines look, or which show, draws them again)
-    const look = JSON.stringify([p.hidden, p.colors, p.people, p.muted, p.nameColors, p.enter, p.badges, p.clock, p.times, p.words, p.farm, p.channels, p.media, p.translate]);
+    const look = JSON.stringify([p.hidden, p.colors, p.people, p.muted, p.nameColors, p.enter, p.badges, p.clock, p.times, p.words, p.farm, p.channels, p.media, p.translate, T.lang()]);
     const relook = look !== st.look; st.look = look;
     const open = openAccts().map((a) => a.id), active = S.tabs && S.tabs.active;
     if (active !== st.lastTab) { st.lastTab = active; st.pinned = false; }
