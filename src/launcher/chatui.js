@@ -555,7 +555,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   // add-on is on for this account, since it would translate what's sent from here again
   let trOthers = { acct: "", list: [], at: 0 }, trKeyInfo = null, trKeyAsked = 0;
   function trPart(p, set, tick) {
-    const t = p.translate || {}, to = t.to || "en", LG = window.BccLangs, L = tr.langs(), how = ["local", "deepl", "microsoft"].includes(t.how) ? t.how : "online";
+    const t = p.translate || {}, to = t.to || (window.BccI18n && BccI18n.lang()) || "en", LG = window.BccLangs, L = tr.langs(), how = ["local", "deepl", "microsoft"].includes(t.how) ? t.how : "online";
     const keep = Array.isArray(t.keep) ? t.keep : [];
     const MB = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB";
     const conf = (o) => set({ translate: { ...t, to, ...o } });
@@ -578,7 +578,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
         h("option", { value: "microsoft", selected: how === "microsoft" }, T("Microsoft, with your own key")),
         h("option", { value: "local", selected: how === "local" }, T("This computer (private; a download a language)")))),
       h("div", { class: "muted small" }, how === "local" && !phone
-        ? T("Mozilla's translator (the one Firefox uses) does it here, on this computer: the chat never goes anywhere to be translated. Each language is a download, once, from Firefox's own files, only when you click Get.")
+        ? T("Mozilla's translator (the one Firefox uses) does it here, on this computer: the chat never goes anywhere to be translated. Each language is a download, once, from Firefox's own files, only when you click Read or Write.")
         : how === "deepl" || how === "microsoft" ? T("Only lines in another language go (Firefox's language spotter tells which, right here), so chat in your own language never leaves. A language {0} can't do, and lines once its month's allowance is used up, go to Google instead (the 🌐 on the line says who did it).", how === "deepl" ? "DeepL" : "Microsoft")
         : T("Only lines in another language go to Google to be translated (Firefox's language spotter tells which, right here), so chat in your own language never leaves. It's Google's free route, the one most BC translator add-ons use; if Google asks for a rest, lines are translated again a minute later.")),
       phone ? null : trKeyRows(how),

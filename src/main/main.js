@@ -15,7 +15,10 @@ process.env.ELECTRON_DISABLE_SECURITY_WARNINGS = "true";
 const SMOKE = process.argv.includes("--smoke");
 const DEMO = process.argv.includes("--demo") ? (process.argv[process.argv.indexOf("--demo") + 1] || path.join(os.tmpdir(), "bc-client-demo")) : "";
 const GUIDE = process.argv.includes("--guide") ? (process.argv[process.argv.indexOf("--guide") + 1] || path.join(os.tmpdir(), "bc-client-guide")) : "";
-const THROWAWAY = SMOKE || !!DEMO || !!GUIDE;
+// (v0.18) electron . --langshots <folder>: pictures of every Home page in each of the client's languages, in a throwaway
+// data folder, with the window never shown (for checking the words fit)
+const LANGSHOTS = process.argv.includes("--langshots") ? (process.argv[process.argv.indexOf("--langshots") + 1] || path.join(os.tmpdir(), "bc-client-langshots")) : "";
+const THROWAWAY = SMOKE || !!DEMO || !!GUIDE || !!LANGSHOTS;
 // never let a background window slow the game down (the game's timers, its drawing, its connection)
 app.commandLine.appendSwitch("disable-renderer-backgrounding");
 app.commandLine.appendSwitch("disable-background-timer-throttling");
@@ -98,7 +101,8 @@ app.whenReady().then(async () => {
         // (v0.17) how: "online" (Google, the default) or "local" (on this computer), (v0.18) or "deepl" / "microsoft" with
         // the player's own key; keep: languages listed in the settings
         const keep = [...new Set((Array.isArray(t.keep) ? t.keep : []).filter((c) => L.includes(c)))].slice(0, 60);
-        return { on: !!t.on, to: L.includes(t.to) ? t.to : "en", auto: t.auto !== false, mark: t.mark !== false, how: ["local", "deepl", "microsoft"].includes(t.how) ? t.how : "online", keep, sendIn }; })(),
+        // (v0.18) to: "" = the client's own language, till one's picked
+        return { on: !!t.on, to: L.includes(t.to) ? t.to : "", auto: t.auto !== false, mark: t.mark !== false, how: ["local", "deepl", "microsoft"].includes(t.how) ? t.how : "online", keep, sendIn }; })(),
       // (v0.9.1) the look: channels left out, colours, a colour of your own for some names, people whose lines are hidden here
       hidden: (Array.isArray(o.hidden) ? o.hidden : []).filter((c) => CHAT_CHANS.includes(c)),
       colors: Object.fromEntries(CHAT_COLORS.filter((k) => o.colors && /^#[0-9a-f]{6}$/i.test(String(o.colors[k]))).map((k) => [k, String(o.colors[k]).toLowerCase()])),
@@ -344,7 +348,7 @@ app.whenReady().then(async () => {
       if (chatWin && !chatWin.isDestroyed()) chatWin.close();
     });
     me.on("closed", () => { if (home === me) home = null; });
-    me.once("ready-to-show", () => me.show());
+    me.once("ready-to-show", () => { if (!LANGSHOTS) me.show(); });
     return home;
   }
   function showHome(tab, acct) {
@@ -962,7 +966,10 @@ app.whenReady().then(async () => {
   setInterval(powerTick, 3000);
 
   // ── timers ───────────────────────────────────────────────────────
-  if (GUIDE) {
+  if (LANGSHOTS) {
+    require("./langshots").run({ app, accounts, makeHome, home: () => home, outDir: LANGSHOTS, dataDir, langs: I18N.LANGS,
+      setLang: (c) => { settings.uiLang = c; uiLangNow(); changed(); } });
+  } else if (GUIDE) {
     require("./guide").run({ app, games, accounts, gameCheck, showHome, home: () => home, dataDir, outDir: GUIDE, tabs });
   } else if (DEMO) {
     require("./demo").run({ app, games, accounts, addons, logbook, runCompat, gameCheck, showHome, home: () => home, dataDir, outDir: DEMO, tabs, tools, settings: () => settings });

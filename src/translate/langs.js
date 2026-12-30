@@ -25,8 +25,20 @@
   // (a language outside the list, which the online translator can still do: its name as the system knows it)
   let dn = null; try { dn = new Intl.DisplayNames(["en"], { type: "language" }); } catch (e) { /* none */ }
   const other = (c) => { try { const n = dn && dn.of(c); return n && n !== c ? n : String(c); } catch (e) { return String(c); } };
-  const name = (c) => (L[c] ? L[c][0] : other(c));
-  const full = (c) => (L[c] ? (L[c][0] === L[c][1] ? L[c][0] : L[c][0] + " (" + L[c][1] + ")") : other(c));
+  // (v0.18) in the client's own language when that isn't English, as the system names them ("Allemand" in French);
+  // "Chinesisch (vereinfacht)" becomes "Chinesisch, vereinfacht", so it reads well with the own name after it
+  const dns = {};
+  const g = typeof self !== "undefined" ? self : typeof globalThis !== "undefined" ? globalThis : {};
+  const inUi = (c) => {
+    const I = g.BccI18n, ui = I && typeof I.lang === "function" ? I.lang() : "en";
+    if (ui === "en") return "";
+    try {
+      const n = (dns[ui] || (dns[ui] = new Intl.DisplayNames([ui], { type: "language" }))).of(c);
+      return n && n !== c ? n.replace(/\s*\((.+)\)$/, ", $1").replace(/^./, (x) => x.toLocaleUpperCase(ui)) : "";
+    } catch (e) { return ""; }
+  };
+  const name = (c) => inUi(c) || (L[c] ? L[c][0] : other(c));
+  const full = (c) => { const n = name(c), own = L[c] ? L[c][1] : ""; return own && own !== n ? n + " (" + own + ")" : n; };
   const short = (c) => (c === "zh-Hans" || c === "zh-Hant" ? "ZH" + (c === "zh-Hant" ? "-TW" : "") : String(c).toUpperCase());
   const ok = (c) => Object.prototype.hasOwnProperty.call(L, c);
   return { CODES, name, full, short, ok, L };

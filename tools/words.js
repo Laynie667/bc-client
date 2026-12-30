@@ -67,6 +67,12 @@ function scan() {
       while ((m = re2.exec(s))) add(m[1].replace(/\\(.)/g, "$1"), line(m.index));
     }
   }
+  // (the add-on list's words: each add-on's about, its group, a clash rule's why. Marked "list": a list that hasn't got
+  // them yet shows them in English, so a new add-on on the list never has to wait for its translations)
+  const cat = JSON.parse(fs.readFileSync(path.join(ROOT, "src/catalog.json"), "utf8"));
+  for (const a of cat.addons || []) for (const f of ["about", "group"]) if (typeof a[f] === "string" && a[f].trim()) add(a[f], "src/catalog.json:" + a.id + "." + f);
+  for (const c of cat.clashes || []) if (typeof c.why === "string" && c.why.trim()) add(c.why, "src/catalog.json:clash " + (c.ids || []).join("+"));
+  for (const [k, e] of keys) if ([...e.where].every((w) => w.startsWith("src/catalog.json:"))) e.list = true;
   return { keys, bad };
 }
 
@@ -80,13 +86,13 @@ function load(code) {
 const holes = (s) => [...String(s).matchAll(/\{(\d+)\}/g)].map((x) => x[1]).sort().join(",");
 
 function check(code, keys) {
-  const w = load(code), out = { code, missing: [], wrongHoles: [], wrongForms: [], extra: [], have: 0 };
-  if (!w) { out.missing = [...keys.keys()]; return out; }
+  const w = load(code), out = { code, missing: [], listMissing: [], wrongHoles: [], wrongForms: [], extra: [], have: 0 };
+  if (!w) { for (const [k, e] of keys) (e.list ? out.listMissing : out.missing).push(k); return out; }
   let cats = ["one", "other"];
   try { cats = new Intl.PluralRules(code).resolvedOptions().pluralCategories; } catch (e) { /* the usual */ }
   for (const [k, e] of keys) {
     const v = w[k];
-    if (v == null || v === "") { out.missing.push(k); continue; }
+    if (v == null || v === "") { (e.list ? out.listMissing : out.missing).push(k); continue; }
     out.have++;
     if (e.plural) {
       const [one, other] = k.split("|"), want = holes(other) || holes(one);
@@ -112,7 +118,7 @@ if (require.main === module) {
   for (const b of bad) console.log("  ✗ " + b);
   for (const code of I18N.LANGS.filter((c) => c !== "en")) {
     const r = check(code, keys);
-    console.log(code + ": " + r.have + " of " + keys.size + (r.missing.length ? ", " + r.missing.length + " missing" : "") + (r.wrongHoles.length ? ", " + r.wrongHoles.length + " with the wrong {n}" : "") + (r.wrongForms.length ? ", " + r.wrongForms.length + " counts without their forms" : "") + (r.extra.length ? ", " + r.extra.length + " no longer used" : ""));
+    console.log(code + ": " + r.have + " of " + keys.size + (r.missing.length ? ", " + r.missing.length + " missing" : "") + (r.listMissing.length ? ", " + r.listMissing.length + " of the add-on list's words not yet (shown in English)" : "") + (r.wrongHoles.length ? ", " + r.wrongHoles.length + " with the wrong {n}" : "") + (r.wrongForms.length ? ", " + r.wrongForms.length + " counts without their forms" : "") + (r.extra.length ? ", " + r.extra.length + " no longer used" : ""));
     if (process.argv.includes("-v")) for (const k of [...r.wrongHoles, ...r.wrongForms].slice(0, 20)) console.log("    " + k);
   }
 }

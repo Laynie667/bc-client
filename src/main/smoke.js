@@ -88,6 +88,14 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       ok(!addons.all().some((x) => /Dispensary/.test(x.name)), "Cancel: nothing put in");
       if (pasted) addons.remove(pasted.id);
       await hx("show('accounts'); 0");
+      // (v0.18) the client's own words: the game says its language, and a language picked in Settings comes in at once
+      ok(await waitFor(() => /^[A-Z]{2}$/.test(String(w.status.lang || "")), 10000), "the game says which language it's in", w.status.lang);
+      const sideSettings = "[...document.querySelectorAll('#side > button')].find((b) => b.dataset.tab === 'settings').textContent.trim()";
+      await hx("bcc.ask('settings', { uiLang: 'de' }).then(() => 0)");
+      const de = await waitFor(() => hx("document.documentElement.lang === 'de' && " + sideSettings + " !== 'Settings' ? " + sideSettings + " : ''"), 8000);
+      ok(!!de, "German picked in Settings: Home is in German straight away (" + de + ")", de);
+      await hx("bcc.ask('settings', { uiLang: '' }).then(() => 0)");
+      ok(await waitFor(() => hx("document.documentElement.lang === 'en' && " + sideSettings + " === 'Settings'"), 8000), "back to the game's language (English) when the choice goes back to the game's");
     }
 
     // 4. the add-on and its GM_ functions

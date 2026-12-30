@@ -256,12 +256,12 @@
     let group = "";
     for (const c of core.addons.catalog()) {
       if (c.gone && !c.installed) continue;
-      if (c.group && c.group !== group) { group = c.group; v.append(h("h2", { style: "margin-top:12px;text-transform:none;letter-spacing:0" }, group)); }
+      if (c.group && c.group !== group) { group = c.group; v.append(h("h2", { style: "margin-top:12px;text-transform:none;letter-spacing:0" }, T(group))); }
       v.append(h("div", { class: "card" },
         h("div", { class: "row" },
           h("div", { class: "grow" },
             h("div", { class: "title" }, c.name, c.botOnly ? h("span", { class: "tag pink" }, T("bot")) : null),
-            c.about ? h("details", null, h("summary", null, T("What it is")), h("small", null, c.about)) : null),
+            c.about ? h("details", null, h("summary", null, T("What it is")), h("small", null, T(c.about))) : null),
           c.installed ? h("span", { class: "tag" }, T("added")) : h("button", { class: "small", onclick: (e) => busy(e.currentTarget, T("Adding…"), async () => {
             try { await core.addons.installKnown(c.id); toast(T("{0} added. Switch it on for an account in its Settings.", c.name)); render(); } catch (x) { toast(why(x), true); }
           }) }, T("Add")))));

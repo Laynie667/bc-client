@@ -25,7 +25,9 @@
     let langs = null, loading = false, n = 0, spotting = false;
     const done = new Map(), asking = new Map(), shown = new Set(), ids = new Map(), makers = new Map(), renders = new Map();
     const sent = new Map();   // what went, translated -> { text: what you typed, to }
-    const conf = () => { const t = (prefs() || {}).translate || {}; return { on: !!t.on, to: t.to || "en", auto: t.auto !== false, mark: t.mark !== false, how: ["local", "deepl", "microsoft"].includes(t.how) ? t.how : "online", keep: Array.isArray(t.keep) ? t.keep : [], sendIn: t.sendIn && typeof t.sendIn === "object" ? t.sendIn : {} }; };
+    // (v0.18) your language for the chat, till you pick one: the client's own (its menus' language), else English
+    const mineByDefault = () => (window.BccI18n && typeof window.BccI18n.lang === "function" && window.BccI18n.lang()) || "en";
+    const conf = () => { const t = (prefs() || {}).translate || {}; return { on: !!t.on, to: t.to || mineByDefault(), auto: t.auto !== false, mark: t.mark !== false, how: ["local", "deepl", "microsoft"].includes(t.how) ? t.how : "online", keep: Array.isArray(t.keep) ? t.keep : [], sendIn: t.sendIn && typeof t.sendIn === "object" ? t.sendIn : {} }; };
     const LG = window.BccLangs;
     const nameOf = (c) => (LG ? LG.name(c) : c);
     const online = () => conf().how !== "local";

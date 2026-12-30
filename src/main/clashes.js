@@ -5,6 +5,11 @@
 "use strict";
 
 const plain = (u) => String(u || "").split(/[?#]/)[0].replace(/^http:/, "https:");
+// (v0.18) in the client's language: its i18n.js on a computer, the page's T on a phone (the rule's "why" is in the lists too)
+const I18N = (() => { try { return require("../launcher/i18n.js"); } catch (e) { return null; } })();
+const T = (s, ...a) => (I18N ? I18N.T(s, ...a) : typeof globalThis.T === "function" ? globalThis.T(s, ...a) : String(s).replace(/\{(\d+)\}/g, (m, i) => (a[i] !== undefined ? a[i] : m)));
+// "A and B and C", "A or B"
+const joined = (xs, how) => xs.reduce((acc, x) => (acc === null ? String(x) : how === "or" ? T("{0} or {1}", acc, x) : T("{0} and {1}", acc, x)), null) || "";
 
 // on: the account's add-ons as the client has them ([{ id, name, url }]); fusam: what it picked in FUSAM (FUSAM's own
 // names); catalog: { addons, clashes }. Back: [{ level: "clash" | "watch" | "needs" | "twice", ids, text }]
@@ -27,19 +32,19 @@ function check(on, fusam, catalog) {
   // the same add-on put in twice in the client (FUSAM plus the client is fine: the client leaves its own copy off)
   for (const [id, hows] of have) {
     const mine = hows.filter((h) => h.by === "client");
-    if (mine.length > 1) out.push({ level: "twice", ids: [id], text: `${nameOf(id)} is in twice (${mine.map((h) => h.name).join(" and ")}), so it runs twice. Keep one.` });
+    if (mine.length > 1) out.push({ level: "twice", ids: [id], text: T("{0} is in twice ({1}), so it runs twice. Keep one.", nameOf(id), joined(mine.map((h) => h.name), "and")) });
   }
   for (const r of (catalog && catalog.clashes) || []) {
     const hit = (r.ids || []).filter((id) => have.has(id));
     if (r.anchor ? !have.has(r.anchor) || !hit.length : hit.length < 2) continue;
     const ids = r.anchor ? [r.anchor].concat(hit) : hit;
-    out.push({ level: r.level === "watch" ? "watch" : "clash", ids, text: ids.map(nameOf).join(" + ") + ": " + r.why });
+    out.push({ level: r.level === "watch" ? "watch" : "clash", ids, text: ids.map(nameOf).join(" + ") + ": " + T(r.why) });
   }
   for (const id of have.keys()) {
     const c = known.get(id);
     for (const n of (c && c.needs) || []) {
       const any = Array.isArray(n) ? n : [n];
-      if (!any.some((x) => have.has(x))) out.push({ level: "needs", ids: [id].concat(any), text: `${nameOf(id)} needs ${any.map(nameOf).join(" or ")}, which isn't on for this account.` });
+      if (!any.some((x) => have.has(x))) out.push({ level: "needs", ids: [id].concat(any), text: T("{0} needs {1}, which isn't on for this account.", nameOf(id), joined(any.map(nameOf), "or")) });
     }
   }
   return out;

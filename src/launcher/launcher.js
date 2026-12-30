@@ -375,9 +375,9 @@ function drawAddons() {
   const groups = new Map();
   for (const c of S.catalog) { const g = groups.get(c.group) || []; g.push(c); groups.set(c.group, g); }
   for (const [g, list] of groups) {
-    out.push(h("h2", null, g), h("div", { class: "addon-pick" }, list.map((c) => h("div", { class: "card" },
+    out.push(h("h2", null, T(g)), h("div", { class: "addon-pick" }, list.map((c) => h("div", { class: "card" },
       h("div", { class: "row" }, h("b", { class: "grow" }, c.name), c.installed ? chip(T("in"), "good") : h("button", { class: "btn sm main", onclick: () => act(bcc.ask("addon-known", c.id), T("{0} is in. Tick the accounts that should use it.", c.name)) }, T("Add"))),
-      h("div", { class: "small muted", style: "margin-top:4px" }, c.about),
+      h("div", { class: "small muted", style: "margin-top:4px" }, T(c.about)),
       c.needs && c.needs.length ? h("div", { class: "small", style: "margin-top:4px" }, T("Needs {0}.", c.needs.map((n) => (Array.isArray(n) ? n : [n]).map((x) => (S.catalog.find((k) => k.id === x) || { name: x }).name).join(" " + T("or") + " ")).join(", "))) : null,
       h("div", { class: "small", style: "margin-top:4px" }, h("a", { href: "#", onclick: (e) => { e.preventDefault(); bcc.ask("open-external", c.home); } }, hostOf(c.home)))))));
   }
