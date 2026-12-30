@@ -9,7 +9,7 @@ const ASKS = ["state", "acct-add", "acct-update", "acct-password", "acct-remove"
   "stage", "tab", "cover", "show-home", "tab-menu", "pop-out", "pop-in", "tab-close", "open-menu", "quick", "quick-config", "quick-kinds",
   "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-pop", "chat-dock", "chat-folder", "chat-showing",
   "srv-list", "srv-get", "srv-host", "srv-stop", "srv-join", "srv-do", "srv-dm", "media-find", "srv-share", "srv-fetch", "srv-door",
-  "tr-langs", "tr-get", "tr-cancel", "tr-drop", "tr-text"];
+  "tr-langs", "tr-get", "tr-cancel", "tr-drop", "tr-text", "tr-spotter", "tr-others"];
 
 contextBridge.exposeInMainWorld("bcc", {
   ask(name, ...args) { if (!ASKS.includes(name)) return Promise.reject(new Error("no such ask: " + name)); return ipcRenderer.invoke("L:" + name, ...args); },

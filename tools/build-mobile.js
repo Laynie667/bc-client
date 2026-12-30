@@ -84,7 +84,10 @@ ${wrapModule("clashes", "src/main/clashes.js")}
   // (v0.14) the phone's chat page (mobile/src/chat.html): the desktop's chat panel, and its chat and server code, run
   // in the page with nodeshim.js standing in for Node
   for (const f of ["common.js", "chatcore.js", "media.js", "players.js", "chatsrv.js", "chattr.js", "chatui.js", "launcher.css"]) fs.copyFileSync(path.join(root, "src", "launcher", f), path.join(www, f));
-  fs.copyFileSync(path.join(root, "src", "translate", "detect.js"), path.join(www, "detect.js"));
+  // (v0.17) translating online: the language names, the spotter (Firefox's fastText: its script, engine and model,
+  // about 2 MB) and the online translator; the on-computer translator itself stays on computers
+  for (const f of ["detect.js", "langs.js", "online.js"]) fs.copyFileSync(path.join(root, "src", "translate", f), path.join(www, f));
+  for (const f of ["fasttext_wasm.js", "fasttext_wasm.wasm", "lid.176.ftz"]) fs.copyFileSync(path.join(root, "src", "translate", "fasttext", f), path.join(www, f));
   fs.copyFileSync(path.join(root, "src", "net", "net.js"), path.join(www, "net.js"));
   fs.writeFileSync(path.join(www, "chatnode.js"), chatNode());
 

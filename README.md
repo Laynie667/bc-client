@@ -46,19 +46,21 @@ and everyone on it can be right-clicked); close it and the game's chat, and your
   name the game hides stays hidden.
 - **Search** this account's chat, and its chat log: a file a day on this computer (on by default, kept 30 days; switch
   it off or open its folder in the chat's ⚙). The log is never sent anywhere and never goes in bug reports.
-- **Translated lines** (chat ⚙ → 🌐 Translate, off to start with): lines in German, French, Spanish, Italian,
-  Portuguese, Czech, Estonian, Russian, Ukrainian or Bulgarian shown in yours (any of those, or English), with 🌐 by
-  them; click it for what they wrote. Mozilla's translator (the one Firefox uses) does it on this computer, so the chat
-  never goes anywhere to be translated. Each language is a download, once, of about 20-35 MB from the Bergamot
-  project, only when you click Get, checked against its fingerprint before it's kept; remove it with 🗑. A line in a
-  language you haven't got has a faint 🌐 that takes you there. Room lines, whispers, beeps, emotes, chat-server lines
-  and private messages. (Computers only for now.)
+- **Translated lines** (chat ⚙ → 🌐 Translate, off to start with): lines in other languages shown in yours (58 to
+  pick yours from), with 🌐 by them; click it for what they wrote. (v0.17) Online by default, through Google, the way
+  most BC translator add-ons do it: nothing to download, and any language Google knows. Only lines in another language
+  are sent: Firefox's own language spotter, which comes with the client and runs right here, tells which, so chat in
+  your language never leaves. Or pick "This computer": Mozilla's translator (the one Firefox uses) does it here and
+  nothing goes anywhere, but each language is a download (35-67 MB a direction, from Firefox's own files, only when you
+  click Get, checked against its fingerprint) and holds 150-450 MB of memory while it's in use. Room lines, whispers,
+  beeps, emotes, chat-server lines and private messages, on computers and phones (phones translate online). If another
+  translator add-on (CATS, Messages Auto Translator) is on for the account, the settings say so.
 - **Writing in their language** (v0.16, the 🌐 by Send, while translating's on): pick a language for whoever you're
   talking to (the room you're in, a person, a group, a chat-server channel or private message; each is remembered),
   type in yours, and it goes in theirs, ending with 🌐 so they know it's a translation (that can be turned off). When
   someone writes to you in another language the button suggests it (🌐 RU?). An emote keeps its *, (OOC) keeps its
   brackets, and commands (/…) go as they are. Your own lines that went translated have 🌐 by them: click for what you
-  typed. Each language you write in is its own download (Write, in the list).
+  typed. Online there's nothing to get; on "This computer" each language you write in is its own download (Write).
 
 **Chat servers players host themselves** (🏠 in the chat's channel bar). Any account can host one, right from the
 client: channels, private messages, and the lines kept for whoever was away (30 days unless the host picks otherwise).
@@ -309,8 +311,8 @@ npm start
 | `src/main/door.js` | (v0.14) the second way in: the host's door (a small locked web socket server) and a member's knock |
 | `src/main/upnp.js` | (v0.14) asking the router to open the door's port (UPnP), and this home's address (STUN) |
 | `src/net/` | the hidden window the direct connections live in (WebRTC), and `seal.js`, the second way in's lock |
-| `src/main/translate.js` | (v0.15) translating chat on this computer: getting a language (checked by its fingerprint), the engine in a worker thread, lines through English |
-| `src/translate/` | (v0.15) Mozilla's Bergamot translator, unchanged (`engine/`, MPL-2.0, see its [NOTICE](src/translate/NOTICE.md)), our starter for it, the language list, and the language spotter |
+| `src/main/translate.js` | (v0.15) translating chat on this computer: getting a language (checked by its fingerprint), the engine in a worker thread (at most three languages loaded), lines through English |
+| `src/translate/` | (v0.15) Mozilla's Bergamot translator, unchanged (`engine/`, MPL-2.0, see its [NOTICE](src/translate/NOTICE.md)), our starter for it, the language list (Firefox's, made by `tools/models.js`) and names (`langs.js`); (v0.17) the language spotter (`detect.js`, with Firefox's fastText in `fasttext/`) and the online translator (`online.js`) |
 | `src/launcher/chattr.js` | (v0.15) translated lines in the chat panel |
 | `src/main/mediafind.js` | a film's own file from a RedGIFs, Pixeldrain or archive.org link |
 | `src/launcher/media.js` | what a link is (picture, film, a tube site's player), and which sites show at once |

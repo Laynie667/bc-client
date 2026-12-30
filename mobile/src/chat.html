@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; frame-src https:; connect-src ws: wss:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; frame-src https:; connect-src 'self' ws: wss: https://translate.googleapis.com">
 <title>BC Client chat</title>
 <link rel="stylesheet" href="launcher.css">
 <link rel="stylesheet" href="chatphone.css">
@@ -17,7 +17,10 @@
 <script src="media.js"></script>
 <script src="players.js"></script>
 <script src="chatsrv.js"></script>
+<script src="langs.js"></script>
+<script src="fasttext_wasm.js"></script>
 <script src="detect.js"></script>
+<script src="online.js"></script>
 <script src="chattr.js"></script>
 <script src="chatui.js"></script>
 <script src="nodeshim.js"></script>

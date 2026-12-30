@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; frame-src https:; connect-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; frame-src https:; connect-src 'none'">
 <title>BC Client chat</title>
 <link rel="stylesheet" href="launcher.css">
 </head>
@@ -14,6 +14,8 @@
 <script src="media.js"></script>
 <script src="players.js"></script>
 <script src="chatsrv.js"></script>
+<script src="../translate/langs.js"></script>
+<script src="../translate/fasttext/fasttext_wasm.js"></script>
 <script src="../translate/detect.js"></script>
 <script src="chattr.js"></script>
 <script src="chatui.js"></script>

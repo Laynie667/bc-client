@@ -87,4 +87,7 @@ join with the host's OK, talk in channels and private messages, share pictures a
 **Done in 0.15.0 (Dec 29-30):** lines in other languages shown in yours, on your own computer (Mozilla's Bergamot
 translator, 10 languages to and from English, each one fetched only when you click Get; a click on 🌐 shows the
 original). **0.16.0 (Dec 30):** what you type, in the language picked for whoever it goes to (suggested from what they
-write). Still to come: online services with your own key, the client's own words in other languages, and phones.
+write). **0.17.0 (Dec 30):** online by default (Google; Laynie: "since BC is a online game, why would we need it to work
+offline for the chat?"), Firefox's language spotter (58 languages to pick from, any language Google knows read), the
+on-computer choice moved to Firefox's own newer files, and phones. Still to come: your own DeepL or Microsoft key, and
+the client's own words in the game's seven languages.

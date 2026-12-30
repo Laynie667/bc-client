@@ -961,62 +961,130 @@ fs.rmSync(tmp, { recursive: true, force: true });
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
-// ── (v0.15) translating chat: which language a line is in, getting a language (checked by its fingerprint), the engine ──
+// ── (v0.15/v0.17) translating chat: which language a line is in, getting a language (checked by its fingerprint), the engine ──
 {
-  const { detect, LANGS } = require("../src/translate/detect.js");
+  const D = require("../src/translate/detect.js"), LG = require("../src/translate/langs.js");
+  const { detect, LANGS } = D;
+  // the word lists (before the spotter's started, and where it isn't: phones without it, this part of the tests)
   const said = [["de", "Guten Morgen, wie geht es dir heute? Ich bin noch müde."], ["de", "*lächelt und umarmt Moo ganz fest"], ["fr", "Bonjour à tous, je suis très contente de vous voir"], ["es", "No sé qué hacer con esto"],
     ["it", "Ciao a tutti, come state? Io sono molto stanca"], ["pt", "Olá, tudo bem? Eu estou muito cansada hoje"], ["cs", "Ahoj, jak se máš? Já jsem dobře, děkuji"],
-    ["et", "Tere, kuidas läheb? Mul on väga hea meel"], ["ru", "Привет, как дела? Я очень устала сегодня"], ["uk", "Привіт, як справи? Я дуже втомилася сьогодні"], ["bg", "Здравей, как си? Аз съм много уморена днес"]];
-  const wrong = said.filter(([l, t]) => { const r = detect(t); return !(r.sure && r.lang === l); });
-  ok(!wrong.length, "each language is told apart", wrong.map(([l, t]) => [l, detect(t)]));
+    ["et", "Tere, kuidas läheb? Mul on väga hea meel"], ["ru", "Привет, как дела? Я очень устала сегодня"], ["uk", "Привіт, як справи? Я дуже втомилася сьогодні"], ["bg", "Здравей, как си? Аз съм много уморена днес"],
+    ["ja", "首輪をはずしてくれる？お願い"], ["ko", "목걸이 좀 풀어줄래? 제발"], ["zh-Hans", "你能帮我把项圈摘下来吗？"], ["zh-Hant", "你們今天好嗎？"], ["th", "สวัสดีค่ะ วันนี้เป็นยังไงบ้าง"], ["el", "Μπορείς να μου βγάλεις το κολάρο;"], ["he", "אתה יכול להוריד לי את הקולר?"]];
   const plain = ["Good morning everyone, is the trough full yet?", "lol", "ok", "brb, getting coffee", "*smiles and hugs Moo tightly", "Moo: see you all tomorrow", "She said the café was nice", "https://example.com/a-long-link-here",
-    "put it in the bin over there", "the war was over by then", "I will be back soon", "Hallo"];
-  const moved = plain.filter((t) => { const r = detect(t); return r.sure && r.lang !== "en"; });
-  ok(!moved.length, "English (and short chat, links, names) is never taken for another language", moved.map((t) => [t, detect(t)]));
-  ok(LANGS.length === 11 && LANGS.includes("en"), "eleven languages");
+    "put it in the bin over there", "the war was over by then", "I will be back soon", "Hallo", "hey there pet", "Moo", "hi", "omg yes please", "*giggles softly", "thank you so much!! <3"];
+  const check = (who) => {
+    const wrong = said.filter(([l, t]) => { const r = detect(t); return !(r.sure && r.lang === l); });
+    ok(!wrong.length, who + ": each language is told apart", wrong.map(([l, t]) => [l, detect(t)]));
+    const moved = plain.filter((t) => { const r = detect(t); return r.sure && r.lang !== "en"; });
+    ok(!moved.length, who + ": English (and short chat, links, names) is never taken for another language", moved.map((t) => [t, detect(t)]));
+  };
+  ok(!D.ready(), "the spotter isn't started till it's asked to be");
+  check("the word lists");
+  ok(LANGS.length === 58 && LANGS.includes("en") && LANGS.includes("zh-Hant") && LANGS.every((c) => LG.full(c) && LG.name(c)), "58 languages, each with its name");
+  ok(LG.full("pl") === "Polish (Polski)" && LG.short("zh-Hant") === "ZH-TW" && LG.name("sw") === "Swahili", "names: in English and their own, short codes, and others by the system's names");
+  // Firefox's spotter (fastText): its files as they came, started the way the panel starts it
+  {
+    const vm = require("node:vm");
+    const fdir = new URL("../src/translate/fasttext/", import.meta.url);
+    const ctx = { console, WebAssembly, TextDecoder, TextEncoder, setTimeout, clearTimeout, Promise, Uint8Array, Float32Array, URL, importScripts: () => {}, location: { href: "file:///ft/fasttext_wasm.js" } };
+    ctx.self = ctx; ctx.globalThis = ctx;
+    vm.createContext(ctx);
+    vm.runInContext(fs.readFileSync(new URL("fasttext_wasm.js", fdir), "utf8"), ctx, { filename: "fasttext_wasm.js" });
+    const t0 = Date.now();
+    await D.start({ wasm: fs.readFileSync(new URL("fasttext_wasm.wasm", fdir)), model: fs.readFileSync(new URL("lid.176.ftz", fdir)) }, ctx.loadFastTextModule);
+    ok(D.ready(), "Firefox's language spotter starts (" + (Date.now() - t0) + " ms)");
+    check("the spotter");
+    const more = [["pl", "Czy możesz zdjąć mi obrożę? Proszę."], ["nl", "Kan je mijn halsband afdoen?"], ["tr", "Tasmamı çıkarabilir misin?"], ["ar", "هل يمكنك نزع طوقي؟"], ["sv", "Kan du ta av mig halsbandet?"],
+      ["vi", "Bạn có thể tháo vòng cổ cho tôi không?"], ["hu", "Le tudnád venni rólam a nyakörvet?"], ["ro", "Poți să-mi scoți zgarda, te rog?"], ["fi", "Voisitko ottaa kaulapannan pois?"], ["da", "Kan du tage mit halsbånd af?"]];
+    const wrong = more.filter(([l, t]) => { const r = detect(t); return !(r.sure && r.lang === l); });
+    ok(!wrong.length, "...and tells the languages the word lists don't know", wrong.map(([l, t]) => [l, detect(t)]));
+    const eo = detect("Saluton, kiel vi fartas? Mi estas tre laca hodiaŭ.");
+    ok(eo.sure && eo.other && eo.lang === "eo", "a language outside the list, when it's very sure (for the online translator)", eo);
+    const sw = detect("Habari yako? Mimi ni mzima, asante sana. Ninapenda kucheza na marafiki zangu.");
+    ok(!sw.sure && sw.p < 0.6, "...and one it can't place says it isn't sure", sw);
+  }
 
-  const { createTranslate, MODELS } = require("../src/main/translate.js");
-  ok(Object.keys(MODELS).length === 20 && Object.values(MODELS).every((m) => Object.entries(m).every(([k, f]) => k === "config" || (/^https:\/\/bergamot\.s3\.amazonaws\.com\/models\/[a-z]{4}\//.test(f.url) && f.size > 0 && /^[0-9a-f]{64}$/.test(f.sha256)))),
-    "the language list: 20 pairs, each file from the Bergamot project with its size and fingerprint");
-  // a pretend list and server (the real files are 20-35 MB a language)
+  const { createTranslate, LIST } = require("../src/main/translate.js");
+  const pairsL = Object.entries(LIST.pairs);
+  ok(LIST.base === "https://firefox-settings-attachments.cdn.mozilla.net/" && pairsL.length === 114 && pairsL.every(([k, m]) => /^\d+\.\d+$/.test(m.v) && m.files.model && m.files.lex && Object.values(m.files).every((f) => /^main-workspace\/translations-models\/[0-9a-f-]+\.\w+$/.test(f.path) && f.size > 0 && /^[0-9a-f]{64}$/.test(f.sha256))),
+    "the language list: Firefox's 114 pairs, each file on Mozilla's server with its size and fingerprint");
+  ok(LANGS.filter((c) => c !== "en").every((c) => LIST.pairs[c + "_en"] && LIST.pairs["en_" + c]), "every language both ways");
+  // a pretend list and server (the real files are 35-67 MB a language)
   const crypto = require("node:crypto");
   const bytes = { model: Buffer.alloc(70000, 7), lex: Buffer.from("lex-bytes"), vocab: Buffer.from("vocab-bytes") };
   const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
-  const fake = (pair, over = {}) => Object.fromEntries(Object.entries(bytes).map(([k, b]) => [k, { url: "https://bergamot.s3.amazonaws.com/models/" + pair + "/" + k + (k === "vocab" ? ".spm" : ".bin"), size: b.length, sha256: over[k] || sha(b) }]));
-  const models = { deen: fake("deen"), ende: fake("ende"), esen: fake("esen", { lex: sha(Buffer.from("something else")) }), fren: fake("fren") };
+  const NAME = { model: "model.xxyy.intgemm.alphas.bin", lex: "lex.50.50.xxyy.s2t.bin", vocab: "vocab.xxyy.spm" };
+  const fake = (pair, over = {}, v = "2.0") => ({ v, files: Object.fromEntries(Object.entries(bytes).map(([k, b]) => [k, { name: NAME[k], path: "x/" + pair + "-" + k + (k === "vocab" ? ".spm" : ".bin"), size: b.length, sha256: over[k] || sha(b) }])) });
+  const BASE = "https://firefox-settings-attachments.cdn.mozilla.net/";
+  const models = { base: BASE, pairs: { de_en: fake("de_en"), en_de: fake("en_de"), es_en: fake("es_en", { lex: sha(Buffer.from("something else")) }), fr_en: fake("fr_en"), en_fr: fake("en_fr"), ru_en: fake("ru_en"), en_ru: fake("en_ru") } };
   const fetched = [];
-  const serve = (u, o) => { fetched.push(u); const k = u.split("/").pop().split(".")[0]; const b = u.includes("/fren/") && k === "model" ? Buffer.alloc(90000, 1) : bytes[k]; return Promise.resolve(new Response(b, { status: 200 })); };
+  const serve = (u, o) => { fetched.push(u); const [pair, rest] = u.split("/").pop().split("-"); const k = rest.split(".")[0]; const b = pair === "fr_en" && k === "model" ? Buffer.alloc(90000, 1) : bytes[k]; return Promise.resolve(new Response(b, { status: 200 })); };
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-tr-"));
+  // (a German one got with 0.15/0.16: its old folder)
+  fs.mkdirSync(path.join(dir, "deen")); fs.writeFileSync(path.join(dir, "deen", "model.bin"), "old");
   const news = [];
   const T = createTranslate({ dir, models, fetchImpl: serve, emit: (d) => news.push(d.tr) });
   const until = async (f, ms = 4000) => { const end = Date.now() + ms; while (Date.now() < end) { if (f()) return true; await new Promise((r) => setTimeout(r, 20)); } return !!f(); };
-  ok(!T.has("deen") && T.langs().find((l) => l.code === "de").into.size === 70000 + 9 + 11, "nothing got yet; each language says its size");
-  const g = await T.get("deen");
+  const deIn = () => T.langs().find((l) => l.code === "de").into;
+  ok(!fs.existsSync(path.join(dir, "deen")) && !T.has("de_en") && deIn().old && deIn().size === 70000 + 9 + 11, "an old version's folder goes, and the language is offered as an update", deIn());
+  ok(T.langs().length === 57 && !T.langs().find((l) => l.code === "fr").into.old, "...the others as new");
+  const g = await T.get("de_en");
   ok(g.ok && g.busy, "getting German starts", g);
-  ok(await until(() => news.some((n) => n.pair === "deen" && n.got)), "...and comes", news);
-  ok(T.has("deen") && ["model.bin", "lex.bin", "vocab.spm"].every((f) => fs.existsSync(path.join(dir, "deen", f))) && !fs.readdirSync(path.join(dir, "deen")).some((f) => f.endsWith(".part")), "...kept in its own folder, whole");
-  ok(fetched.every((u) => u.startsWith("https://bergamot.s3.amazonaws.com/models/deen/")) && fetched.length === 3, "only its own three files were fetched", fetched);
-  await T.get("esen");
-  ok(await until(() => news.some((n) => n.pair === "esen" && n.failed)), "a file that doesn't match its fingerprint...");
-  ok(/fingerprint/.test(news.find((n) => n.pair === "esen" && n.failed).failed) && !T.has("esen") && !fs.readdirSync(path.join(dir, "esen")).some((f) => /lex/.test(f)), "...isn't kept", news.filter((n) => n.pair === "esen"));
-  await T.get("fren");
-  ok(await until(() => news.some((n) => n.pair === "fren" && n.failed)) && /bigger/.test(news.find((n) => n.pair === "fren" && n.failed).failed) && !T.has("fren"), "one bigger than it should be is stopped and thrown away");
-  ok(!(await T.get("xxyy")).ok && !(await T.get("../x")).ok, "a language not on the list can't be asked for");
-  ok(JSON.stringify(T.route("es", "de")) === '["esen","ende"]' && JSON.stringify(T.route("de", "en")) === '["deen"]' && T.route("en", "en") === null, "other languages go through English");
+  ok(await until(() => news.some((n) => n.pair === "de_en" && n.got)), "...and comes", news);
+  ok(T.has("de_en") && ["model.bin", "lex.bin", "vocab.spm", "version"].every((f) => fs.existsSync(path.join(dir, "de_en", f))) && !fs.readdirSync(path.join(dir, "de_en")).some((f) => f.endsWith(".part")) && !deIn().old, "...kept in its own folder, whole, with its version");
+  ok(fetched.every((u) => u.startsWith(BASE + "x/de_en-")) && fetched.length === 3, "only its own three files were fetched, from Mozilla's server", fetched);
+  // a newer list's version: the files are got again
+  fs.writeFileSync(path.join(dir, "de_en", "version"), "1.0");
+  ok(!T.has("de_en") && deIn().old, "another version on this computer isn't taken for this one");
+  fetched.length = 0; await T.get("de_en");
+  ok(await until(() => news.filter((n) => n.pair === "de_en" && n.got).length === 2) && T.has("de_en") && fetched.length === 3, "...it's got again, all of it", fetched);
+  await T.get("es_en");
+  ok(await until(() => news.some((n) => n.pair === "es_en" && n.failed)), "a file that doesn't match its fingerprint...");
+  ok(/fingerprint/.test(news.find((n) => n.pair === "es_en" && n.failed).failed) && !T.has("es_en") && !fs.readdirSync(path.join(dir, "es_en")).some((f) => /lex|version/.test(f)), "...isn't kept", news.filter((n) => n.pair === "es_en"));
+  await T.get("fr_en");
+  ok(await until(() => news.some((n) => n.pair === "fr_en" && n.failed)) && /bigger/.test(news.find((n) => n.pair === "fr_en" && n.failed).failed) && !T.has("fr_en"), "one bigger than it should be is stopped and thrown away");
+  ok(!(await T.get("xx_yy")).ok && !(await T.get("../x")).ok, "a language not on the list can't be asked for");
+  ok(JSON.stringify(T.route("es", "de")) === '["es_en","en_de"]' && JSON.stringify(T.route("de", "en")) === '["de_en"]' && T.route("en", "en") === null, "other languages go through English");
   const miss = await T.translate("No sé qué hacer con esto", "", "de");
-  ok(!miss.ok && miss.from === "es" && /isn't on this computer/.test(miss.why) && miss.missing.includes("esen"), "a line needing a language not got says so", miss);
+  ok(!miss.ok && miss.from === "es" && /isn't on this computer/.test(miss.why) && miss.missing.includes("es_en"), "a line needing a language not got says so", miss);
   ok((await T.translate("Good morning everyone, is the trough full yet?", "", "en")).same, "a line already in yours is left as it is");
   ok(!(await T.translate("lol ok", "", "en")).ok, "a line too short to tell isn't translated");
-  await T.drop("deen");
-  ok(!T.has("deen") && !fs.existsSync(path.join(dir, "deen")), "removing a language takes its folder away");
+  await T.drop("de_en");
+  ok(!T.has("de_en") && !fs.existsSync(path.join(dir, "de_en")), "removing a language takes its folder away");
   T.stop();
   fs.rmSync(dir, { recursive: true, force: true });
 
-  // Mozilla's files, as they came (their fingerprints are in the notice that goes with them)
+  // at most three languages loaded at once (the one used longest ago lets go), with a stand-in engine
+  {
+    const dir2 = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-tr2-"));
+    const wf = path.join(dir2, "worker.js");
+    fs.writeFileSync(wf, `const { parentPort } = require("node:worker_threads"); const loaded = new Set(); let most = 0;
+parentPort.on("message", ({ id, name, args }) => { let result = null;
+  if (name === "loadTranslationModel") { loaded.add(args[0].from + ">" + args[0].to); most = Math.max(most, loaded.size); }
+  if (name === "freeTranslationModel") loaded.delete(args[0].from + ">" + args[0].to);
+  if (name === "translate") result = args[0].texts.map((t) => ({ target: { text: "[" + args[0].models.map((m) => m.from + ">" + m.to).join(",") + "] " + t.text } }));
+  if (name === "hasTranslationModel") result = { loaded: [...loaded], most };
+  parentPort.postMessage({ id, result }); });`);
+    const T2 = createTranslate({ dir: path.join(dir2, "m"), models: { base: BASE, pairs: { de_en: fake("de_en"), en_de: fake("en_de"), ru_en: fake("ru_en"), en_ru: fake("en_ru") } }, fetchImpl: serve, workerFile: wf, maxLoaded: 3 });
+    for (const p of ["de_en", "en_de", "ru_en", "en_ru"]) await T2.get(p);
+    ok(await until(() => ["de_en", "en_de", "ru_en", "en_ru"].every((p) => T2.has(p))), "four languages got");
+    const a = await T2.translate("Guten Morgen", "de", "en"), b = await T2.translate("Привет", "ru", "en"), c = await T2.translate("Ich bin müde", "de", "ru");
+    ok(a.ok && a.text === "[de>en] Guten Morgen" && b.ok && c.ok && c.text === "[de>en,en>ru] Ich bin müde", "lines through the engine, one way and through English", [a, b, c]);
+    ok(T2.loadedNow().length === 3, "three loaded", T2.loadedNow());
+    const d = await T2.translate("Good morning", "en", "de");
+    ok(d.ok && T2.loadedNow().length === 3 && T2.loadedNow().includes("en_de") && T2.loadedNow().includes("de_en") && !T2.loadedNow().includes("ru_en"), "...a fourth: three loaded at most, the one used longest ago let go", T2.loadedNow());
+    const both = await Promise.all([T2.translate("eins", "de", "en"), T2.translate("два", "ru", "en"), T2.translate("drei", "de", "ru")]);
+    ok(both.every((x) => x.ok), "lines through different languages at the same time all come back", both);
+    T2.stop();
+    fs.rmSync(dir2, { recursive: true, force: true });
+  }
+
+  // Mozilla's and Firefox's files, as they came (their fingerprints are in the notice that goes with them)
   const notice = fs.readFileSync(new URL("../src/translate/NOTICE.md", import.meta.url), "utf8");
-  const listed = [...notice.matchAll(/\| `([\w.-]+)` \| `([0-9a-f]{64})` \|/g)];
-  const changed = listed.filter(([, f, h]) => sha(fs.readFileSync(new URL("../src/translate/engine/" + f, import.meta.url))) !== h).map(([, f]) => f);
-  ok(listed.length === 3 && !changed.length, "the translator's own files are just as they came (MPL-2.0, its notice)", changed);
+  const listed = [...notice.matchAll(/\| `([\w./-]+)` \| `([0-9a-f]{64})` \|/g)];
+  const fileOfN = (f) => new URL("../src/translate/" + (f.includes("/") ? f : "engine/" + f), import.meta.url);
+  const changed = listed.filter(([, f, h]) => sha(fs.readFileSync(fileOfN(f))) !== h).map(([, f]) => f);
+  ok(listed.length === 6 && listed.filter(([, f]) => f.startsWith("fasttext/")).length === 3 && !changed.length, "the translator's and the spotter's own files are just as they came (their notice)", changed);
   // the engine itself, on this computer: it starts in its worker thread, with its files found the right way here
   const { Worker } = require("node:worker_threads");
   const w = new Worker(path.join(path.dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, "$1")), "..", "src", "translate", "start.js"));
@@ -1027,32 +1095,71 @@ fs.rmSync(tmp, { recursive: true, force: true });
   ok(!init.error, "the translator's engine starts here (" + (Date.now() - t0) + " ms)", init.error);
   const hasM = await ask("hasTranslationModel", { from: "de", to: "en" });
   ok(hasM.result === false, "...with no language in it until one's given", hasM);
-  // a whole translation, when German is on this computer (BCC_TR_DIR: a folder with deen/ in it)
-  const real = process.env.BCC_TR_DIR && fs.existsSync(path.join(process.env.BCC_TR_DIR, "deen")) ? process.env.BCC_TR_DIR : "";
   await w.terminate();
+  // a whole translation with Firefox's files, when Polish is on this computer (BCC_TR_DIR: a folder with pl_en/ in it)
+  const real = process.env.BCC_TR_DIR && fs.existsSync(path.join(process.env.BCC_TR_DIR, "pl_en")) ? process.env.BCC_TR_DIR : "";
   if (real) {
     const R = createTranslate({ dir: real });
-    const r = await R.translate("Guten Morgen! Wie geht es dir heute?", "", "en");
-    ok(r.ok && /morning/i.test(r.text) && r.from === "de", "German into English, for real: " + JSON.stringify(r.text), r);
-    const both = await Promise.all(["Ich bin müde.", "Das ist sehr schön, danke!"].map((t) => R.translate(t, "de", "en")));
+    const r = await R.translate("Czy możesz zdjąć mi obrożę? Proszę.", "", "en");
+    ok(r.ok && /collar/i.test(r.text) && r.from === "pl", "Polish into English, for real, with Firefox's files: " + JSON.stringify(r.text), r);
+    const both = await Promise.all(["Jestem dziś bardzo zmęczona.", "Dziękuję, to bardzo miłe!"].map((t) => R.translate(t, "pl", "en")));
     ok(both.every((x) => x.ok && x.text), "two lines at once", both);
     R.stop();
+  }
+}
+
+// ── (v0.17) translating online (Google's free route), with a stand-in Google ──
+{
+  const { createOnline } = require("../src/translate/online.js");
+  const seen = [];
+  let status = 200, slow = 0, open = 0, most = 0;
+  const google = async (u, o) => {
+    seen.push({ u, o }); open++; most = Math.max(most, open);
+    await new Promise((r) => setTimeout(r, slow));
+    open--;
+    if (status !== 200) return new Response("no", { status });
+    const q = new URLSearchParams(o.body);
+    return new Response(JSON.stringify([[["[" + q.get("tl") + "] " + q.get("q"), q.get("q")]], null, q.get("sl") === "auto" ? "ru" : q.get("sl")]), { status: 200 });
+  };
+  const G = createOnline({ fetchImpl: google });
+  const r1 = await G.translate("Привет, как дела?", "", "en");
+  ok(r1.ok && r1.text === "[en] Привет, как дела?" && r1.from === "ru", "a line goes to Google and comes back in yours, with its language", r1);
+  ok(seen[0].o.method === "POST" && !/Привет|%D0/.test(seen[0].u) && /q=%D0%9F/.test(seen[0].o.body) && seen[0].o.credentials === "omit", "the words go in the request's body, never its address, and no cookies", seen[0]);
+  ok((await G.translate("Привет, как дела?", "", "en")).ok && seen.length === 1, "a line seen again isn't asked again");
+  await G.translate("hello", "en", "zh-Hant"); await G.translate("hello", "en", "nb");
+  ok(/tl=zh-TW/.test(seen[1].o.body) && /tl=no/.test(seen[2].o.body), "our names for languages become Google's", seen.slice(1).map((x) => x.o.body));
+  ok((await G.translate("hello", "en", "en")).same && seen.length === 3, "nothing to do when it's in yours already");
+  slow = 30; const many = await Promise.all(Array.from({ length: 8 }, (_, i) => G.translate("line " + i, "de", "en")));
+  ok(many.every((x) => x.ok) && most <= 3, "a busy room: all come back, at most three asked at once", { most });
+  slow = 0; status = 429;
+  const tired = await G.translate("noch eine Zeile", "de", "en");
+  ok(!tired.ok && /429/.test(tired.why), "Google saying no is said plainly", tired);
+  const n = seen.length, rest = await G.translate("und noch eine", "de", "en");
+  ok(!rest.ok && rest.resting && seen.length === n && G.resting() > 50000, "...and it rests a minute rather than keep knocking", rest);
+  // for real, with a made-up line (BCC_TR_ONLINE=1)
+  if (process.env.BCC_TR_ONLINE) {
+    const R = createOnline();
+    const r = await R.translate("Guten Morgen, wie geht es dir? *lächelt", "", "en");
+    ok(r.ok && /morning/i.test(r.text) && r.from === "de", "German into English through Google, for real: " + JSON.stringify(r.text), r);
+    const z = await R.translate("Can you take my collar off, please?", "en", "zh-Hant");
+    ok(z.ok && /[\u4e00-\u9fff]/.test(z.text), "...and into traditional Chinese: " + JSON.stringify(z.text), z);
   }
 }
 
 // ── (v0.16) what you type, in someone else's language: the panel's part (chattr.js) with a stand-in translator ──
 {
   const vm = require("node:vm");
-  const win = { BccDetect: require("../src/translate/detect.js") };
-  vm.runInNewContext(fs.readFileSync(new URL("../src/launcher/chattr.js", import.meta.url), "utf8"), { window: win, Node: class {}, document: { querySelectorAll: () => [] } });
-  const prefs = { translate: { on: true, to: "en", mark: true, sendIn: {} } };
+  const win = { BccLangs: require("../src/translate/langs.js"), BccDetect: require("../src/translate/detect.js") };
+  vm.runInNewContext(fs.readFileSync(new URL("../src/launcher/chattr.js", import.meta.url), "utf8"), { window: win, Node: class {}, document: { querySelectorAll: () => [] }, console });
+  const prefs = { translate: { on: true, to: "en", mark: true, how: "local", sendIn: {} } };
   const asked = [];
-  const langs = ["de", "fr", "es", "it", "pt", "cs", "et", "ru", "uk", "bg"].map((c) => ({ code: c, into: { pair: c + "en", got: c === "ru" || c === "de" }, out: { pair: "en" + c, got: c === "ru" } }));
-  const ask = async (name, ...a) => { asked.push([name, ...a]); if (name === "tr-langs") return langs; if (name === "tr-text") return { ok: true, text: "[" + a[2] + "] " + a[0] }; return null; };
+  const langs = win.BccLangs.CODES.filter((c) => c !== "en").map((c) => ({ code: c, into: { pair: c + "_en", got: c === "ru" || c === "de" }, out: { pair: "en_" + c, got: c === "ru" } }));
+  let say = (a) => ({ ok: true, text: "[" + a[2] + "] " + a[0] });
+  const ask = async (name, ...a) => { asked.push([name, ...a]); if (name === "tr-langs") return langs; if (name === "tr-text") return say(a); return null; };
   const h = (tag, attrs, ...kids) => ({ tag, attrs, kids });
   const T = win.BccTr.createTr({ ask, prefs: () => prefs, h });
   T.refresh(); await new Promise((r) => setTimeout(r, 10));
-  ok(T.langs() && T.langs().length === 10 && T.can("en", "ru") && !T.can("en", "fr"), "the panel knows which languages it can write in");
+  ok(T.langs() && T.langs().length === 57 && T.can("en", "ru") && !T.can("en", "fr") && !T.online(), "on this computer, the panel knows which languages it can write in");
   const o1 = await T.out("hello there, my friend", "ru");
   ok(o1.ok && o1.text === "[ru] hello there, my friend 🌐" && o1.orig === "hello there, my friend", "a line goes in their language, ending with 🌐", o1);
   ok((await T.out("*smiles at you warmly", "ru")).text === "*[ru] smiles at you warmly 🌐", "an emote keeps its star");
@@ -1064,7 +1171,7 @@ fs.rmSync(tmp, { recursive: true, force: true });
   ok((await T.out("https://example.com/x.png", "ru")).same && (await T.out(":) <3", "ru")).same, "a link or a smiley alone goes as it is");
   ok(asked.length === n0, "...without asking the translator");
   const miss = await T.out("good morning everyone", "fr");
-  ok(!miss.ok && JSON.stringify(miss.need) === '["enfr"]' && /French/.test(miss.why), "a language not on the computer yet: nothing goes, and it says what's needed", miss);
+  ok(!miss.ok && JSON.stringify(miss.need) === '["en_fr"]' && /French/.test(miss.why), "a language not on the computer yet: nothing goes, and it says what's needed", miss);
   prefs.translate.mark = false;
   ok((await T.out("see you tomorrow", "ru")).text === "[ru] see you tomorrow", "the 🌐 at the end can be left off");
   prefs.translate.mark = true;
@@ -1082,9 +1189,36 @@ fs.rmSync(tmp, { recursive: true, force: true });
   ok(T.guess(["Guten Morgen, wie geht es dir heute?", "Das ist sehr schön, danke!", "Привет, как дела? Я очень устала сегодня"], 2) === "de", "the language most of their lines are in");
   // a German speaker writing to someone in Russian goes German → English → Russian
   prefs.translate.to = "de";
-  ok(JSON.stringify(T.route("de", "ru")) === '["deen","enru"]' && T.can("de", "ru"), "from another language of your own, through English");
+  ok(JSON.stringify(T.route("de", "ru")) === '["de_en","en_ru"]' && T.can("de", "ru"), "from another language of your own, through English");
   ok((await T.out("Ich bin gleich wieder da", "ru")).text === "[ru] Ich bin gleich wieder da 🌐" && asked.some((x) => x[0] === "tr-text" && x[2] === "de" && x[3] === "ru"), "...asked from German into Russian");
   prefs.translate.to = "en";
+  // (v0.17) online: any language, nothing to get; Google tells the language of a line it's sent
+  prefs.translate.how = "online";
+  ok(T.online() && T.can("en", "fr") && T.can("en", "ja") && T.can("en", "sw"), "online, it can write in any language");
+  ok((await T.out("good morning everyone", "fr")).text === "[fr] good morning everyone 🌐", "...a line goes in French with nothing got");
+  say = (a) => ({ ok: true, text: "Hello, how are you? I'm very tired today", from: "ru" });
+  const line = "Привет, как дела? Я очень устала сегодня";
+  T.words(line, mk); await new Promise((r) => setTimeout(r, 20));
+  const w2 = JSON.stringify(T.words(line, mk));
+  ok(w2.includes("Hello, how are you?") && w2.includes("by Google") && w2.includes("Russian"), "a line in Russian comes in in English, translated by Google", w2.slice(0, 300));
+  const q = asked.filter((x) => x[0] === "tr-text" && x[1] === line);
+  ok(q.length === 1 && q[0][2] === "", "...Google told its language itself (online, the line goes without one)", q);
+  ok(T.words("Good morning everyone, is the trough full yet?", mk) === "TEXT:Good morning everyone, is the trough full yet?" && !asked.some((x) => x[1] === "Good morning everyone, is the trough full yet?"), "English chat never goes to Google");
+  say = (a) => ({ ok: true, text: a[0], from: "en" });
+  const odd = "Guten Morgen, wie geht es dir heute? Ich bin noch müde.";
+  T.words(odd, mk); await new Promise((r) => setTimeout(r, 20));
+  const w3 = JSON.stringify(T.words(odd, mk));
+  ok(w3.includes("TEXT:" + odd) && !w3.includes("🌐"), "a line Google says is in yours already is shown as it is", w3);
+  // a longer line the spotter can't place goes online too (Google tells); English never does
+  say = (a) => ({ ok: true, text: "How are you? I am fine, thank you very much.", from: "sw" });
+  const swl = "Habari yako? Mimi ni mzima, asante sana. Ninapenda kucheza na marafiki zangu.";
+  T.words(swl, mk); await new Promise((r) => setTimeout(r, 20));
+  const w4 = JSON.stringify(T.words(swl, mk));
+  ok(w4.includes("How are you?") && w4.includes("Swahili"), "a line in Swahili (which the spotter can't place) is translated, and named by what Google says", w4.slice(0, 300));
+  for (const t of ["I think she went to the barn a few minutes ago", "Could somebody please refill the water trough when you get a chance?"]) T.words(t, mk);
+  await new Promise((r) => setTimeout(r, 20));
+  ok(!asked.some((x) => /barn a few|water trough/.test(x[1] || "")), "...longer English lines still never go");
+  prefs.translate.how = "local";
 }
 
 console.log(`${pass} passed, ${fail} failed`);

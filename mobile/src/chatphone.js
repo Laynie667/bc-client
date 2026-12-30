@@ -45,6 +45,9 @@
   Shim.persist.save = (p, text) => native.post({ t: "save", name: p.slice(ROOT.length + 1), text });
 
   let acct = "", label = "", prefs = {}, shown = true, gameUp = true, chat = null, servers = null, panel = null;
+  const online = W.BccOnline ? W.BccOnline.createOnline() : null;
+  // (v0.17) a phone translates online only (the on-computer translator is the computer client's)
+  const phoneTr = () => { if (prefs.translate && typeof prefs.translate === "object" && prefs.translate.how !== "online") prefs.translate = { ...prefs.translate, how: "online" }; };
   const chatFns = [], srvFns = [], changeFns = [], picked = new Map();
 
   // asking the game's page something (through the app), and its answer
@@ -112,6 +115,7 @@
     const files = b.files && typeof b.files === "object" ? b.files : {};
     try { prefs = typeof files["prefs.json"] === "string" ? JSON.parse(files["prefs.json"]) || {} : {}; } catch (e) { prefs = {}; }
     if (typeof prefs !== "object" || Array.isArray(prefs)) prefs = {};
+    phoneTr();
     shown = b.shown !== false;
     for (const [name, text] of Object.entries(files)) if (typeof text === "string" && /^servers\/(joined|keys)-[^/]+\.json$/.test(name)) Shim.load(ROOT + "/" + name, text);
     chat = createChat(ROOT);
@@ -170,7 +174,7 @@
         return r && typeof r === "object" ? { ok: !!r.ok, why: String(r.why || "").slice(0, 200) } : { ok: false, why: gameUp ? "the game didn't answer" : "the game isn't open" };
       }
       case "chat-search": return chat ? chat.search(acct, String(a[1] || "").slice(0, 100), { days: 0 }) : [];
-      case "chat-prefs": prefs = { ...prefs, ...(a[0] && typeof a[0] === "object" ? a[0] : {}) }; Shim.fs.writeFileSync(ROOT + "/prefs.json", JSON.stringify(prefs)); changed(); return prefs;
+      case "chat-prefs": prefs = { ...prefs, ...(a[0] && typeof a[0] === "object" ? a[0] : {}) }; phoneTr(); Shim.fs.writeFileSync(ROOT + "/prefs.json", JSON.stringify(prefs)); changed(); return prefs;
       case "chat-showing": case "chat-pop": case "chat-dock": case "chat-folder": return { ok: true };
       case "chat-hide": native.post({ t: "hide" }); return { ok: true };
       case "srv-list": return { list: servers.list(acct), hosting: null };
@@ -199,8 +203,16 @@
       }
       case "srv-door": return { conf: {}, info: {}, hosting: false };
       case "media-find": return null;   // (looking inside a film site's page needs the computer client)
-      case "tr-langs": return [];   // (v0.15) translating is on computers for now: the translator is heavy for a phone
-      case "tr-text": case "tr-get": case "tr-drop": case "tr-cancel": return { ok: false, why: "translating is on the computer client for now" };
+      // (v0.17) on a phone, translating is online (Google, as on the computer's default): nothing to get, and the
+      // language spotter comes with the app (its two files, read from the app's own folder)
+      case "tr-langs": return [];
+      case "tr-text": return online ? online.translate(String(a[0] || "").slice(0, 1000), typeof a[1] === "string" ? a[1] : "", typeof a[2] === "string" ? a[2] : "en") : { ok: false, why: "the translator didn't load" };
+      case "tr-spotter": {
+        const get = async (f) => new Uint8Array(await (await fetch(f)).arrayBuffer());
+        return { wasm: await get("fasttext_wasm.wasm"), model: await get("lid.176.ftz") };
+      }
+      case "tr-others": return [];
+      case "tr-get": case "tr-drop": case "tr-cancel": return { ok: false, why: "on a phone, translating is online: there's nothing to get" };
       default: throw new Error("no such ask: " + name);
     }
   }

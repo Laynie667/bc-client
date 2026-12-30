@@ -36,6 +36,8 @@ else if (GPU === "off") app.disableHardwareAcceleration();
 const H = require("./hosts");
 const C = require("./compat");
 const { readJson, writeJson, writeJsonNow, flushAll } = require("./store");
+const TR_LANG = require("../translate/langs.js");
+const { PAIR: TR_PAIR } = require("./translate");
 const { createAccounts } = require("./accounts");
 const { createAddons } = require("./addons");
 const { createLogbook } = require("./logbook");
@@ -87,10 +89,12 @@ app.whenReady().then(async () => {
       // (v0.15) lines in other languages in yours: on, your language, by themselves or on a click; (v0.16) what you type,
       // in the language picked for whoever it goes to (the room, a person, a group, a server channel or private message),
       // ending with 🌐 unless that's off
-      translate: (() => { const t = o.translate && typeof o.translate === "object" ? o.translate : {}; const L = ["en", "de", "fr", "es", "it", "pt", "cs", "et", "ru", "uk", "bg"];
+      translate: (() => { const t = o.translate && typeof o.translate === "object" ? o.translate : {}; const L = TR_LANG.CODES;
         const sendIn = Object.fromEntries(Object.entries(t.sendIn && typeof t.sendIn === "object" ? t.sendIn : {})
           .filter(([k, v]) => typeof k === "string" && k.length <= 100 && /^(room:|p:\d{1,9}$|c:[a-z0-9_:-]{1,40}$|s:\d{1,9}\|)/i.test(k) && L.includes(v)).slice(-100));
-        return { on: !!t.on, to: L.includes(t.to) ? t.to : "en", auto: t.auto !== false, mark: t.mark !== false, sendIn }; })(),
+        // (v0.17) how: "online" (Google, the default) or "local" (on this computer); keep: languages listed in the settings
+        const keep = [...new Set((Array.isArray(t.keep) ? t.keep : []).filter((c) => L.includes(c)))].slice(0, 60);
+        return { on: !!t.on, to: L.includes(t.to) ? t.to : "en", auto: t.auto !== false, mark: t.mark !== false, how: t.how === "local" ? "local" : "online", keep, sendIn }; })(),
       // (v0.9.1) the look: channels left out, colours, a colour of your own for some names, people whose lines are hidden here
       hidden: (Array.isArray(o.hidden) ? o.hidden : []).filter((c) => CHAT_CHANS.includes(c)),
       colors: Object.fromEntries(CHAT_COLORS.filter((k) => o.colors && /^#[0-9a-f]{6}$/i.test(String(o.colors[k]))).map((k) => [k, String(o.colors[k]).toLowerCase()])),
@@ -612,7 +616,7 @@ app.whenReady().then(async () => {
   // the home window may ask anything below; a popped-out game's own bar only a few things, and only about its own game
   const BAR_ASKS = new Set(["state", "stage", "tab-menu", "pop-in", "quick", "show-home", "close", "reload", "tab"]);
   const CHAT_ASKS = new Set(["state", "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-dock", "chat-folder", "tab", "srv-list", "srv-get", "srv-host", "srv-stop", "srv-join", "srv-do", "srv-dm", "media-find",
-    "srv-ticket", "srv-share", "srv-fetch", "tr-langs", "tr-get", "tr-cancel", "tr-drop", "tr-text"]);
+    "srv-ticket", "srv-share", "srv-fetch", "tr-langs", "tr-get", "tr-cancel", "tr-drop", "tr-text", "tr-spotter", "tr-others"]);
   const L = (name, fn) => ipcMain.handle("L:" + name, async (e, ...a) => {
     if (home && !home.isDestroyed() && e.sender === home.webContents) return fn(...a);
     if (chatWin && !chatWin.isDestroyed() && e.sender === chatWin.webContents) { if (CHAT_ASKS.has(name)) return fn(...a); throw new Error("the chat window can't ask that"); }
@@ -781,12 +785,31 @@ app.whenReady().then(async () => {
   L("srv-dm", (acct, hostMn, to, text) => servers.sendDm(String(acct || ""), Number(hostMn), Number(to), String(text || "")));
   // (v0.14) the second way in, for every server this client hosts: on or off, its port, an address of the host's own
   // (v0.15) translating: the languages (got or not), getting or removing one, a line in another language in yours
-  const pairOk = (p) => (typeof p === "string" && /^[a-z]{4}$/.test(p) ? p : "");
+  const pairOk = (p) => (typeof p === "string" && TR_PAIR.test(p) ? p : "");
+  const online = require("../translate/online.js").createOnline();
   L("tr-langs", () => translator.langs());
   L("tr-get", (pair) => translator.get(pairOk(pair)));
   L("tr-cancel", (pair) => translator.cancel(pairOk(pair)));
   L("tr-drop", (pair) => translator.drop(pairOk(pair)));
-  L("tr-text", (text, from, to) => translator.translate(String(text || "").slice(0, 1000), /^[a-z]{2}$/.test(from) ? from : "", /^[a-z]{2}$/.test(to) ? to : "en"));
+  // (v0.17) online (Google) unless the player picked this computer; a line's language can be one outside the list online
+  L("tr-text", (text, from, to) => {
+    const t = String(text || "").slice(0, 1000), into = TR_LANG.ok(to) ? to : "en";
+    if ((settings.chat.translate || {}).how === "local") return translator.translate(t, TR_LANG.ok(from) ? from : "", into);
+    return online.translate(t, typeof from === "string" && /^[a-z]{2,3}(-[A-Za-z]{2,4})?$/.test(from) ? from : "", into);
+  });
+  // (v0.17) Firefox's language spotter, for the panel to start where it is: its two files, from the client's own folder
+  let spotter = null;
+  L("tr-spotter", () => { if (!spotter) { const d = path.join(__dirname, "../translate/fasttext"); spotter = { wasm: fs.readFileSync(path.join(d, "fasttext_wasm.wasm")), model: fs.readFileSync(path.join(d, "lid.176.ftz")) }; } return spotter; });
+  // (v0.17) other translators this account has on (the client's own add-ons, and its FUSAM picks): they translate what
+  // goes through the game's chat box too, so a line sent translated from here would be translated again
+  L("tr-others", (acctId) => {
+    const a = accounts.get(String(acctId || "")); if (!a) return [];
+    const ids = new Set(["cats", "liko-mat"]), urls = new Set(catalog.addons.filter((c) => ids.has(c.id)).map((c) => c.url));
+    const on = (a.addons || []).map((id) => addons.get(id)).filter((x) => x && (ids.has(x.id) || urls.has(x.url))).map((x) => x.name);
+    const w = games.get(a.id), f = (a.addons || []).includes("fusam") ? (w && w.fusam ? [...(w.fusam.account || []), ...(w.fusam.device || [])] : a.fusamAccount || []) : [];
+    if (f.includes("CATS") && !on.some((n) => /CATS/.test(n))) on.push("CATS (Chat Auto Translator, in FUSAM)");
+    return [...new Set(on)];
+  });
   L("srv-door", (o) => (o && typeof o === "object" ? servers.doorSet({ on: o.on, port: o.port, addr: o.addr }) : servers.doorGet()));
   // (v0.13) sharing your own files. The page never names a file on this computer: it gets a one-time ticket for one the
   // person picked in the file box or dropped (the preload makes that ticket from the real file, which a page's own

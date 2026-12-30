@@ -1,3 +1,5 @@
 android/gradlew text eol=lf
 # (v0.15) Mozilla's translator, kept byte for byte as it came (src/translate/NOTICE.md lists its fingerprints)
 src/translate/engine/** -text
+# (v0.17) Firefox's language spotter (fastText), byte for byte as it came (src/translate/NOTICE.md)
+src/translate/fasttext/** -text

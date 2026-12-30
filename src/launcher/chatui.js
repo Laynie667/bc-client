@@ -268,17 +268,18 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     let at = 0; for (let i = ms.length - 1; i >= 0; i--) if (ms[i].k === "room") { at = i; break; }
     return { key: "room:" + room.slice(0, 60), name: room ? "the room (" + room + ")" : "the room", recent: ms.slice(at).filter((m) => said(m) && (m.k === "chat" || m.k === "emote")).slice(-20).map((m) => m.text) };
   }
-  const langName = (c) => (window.BccDetect && BccDetect.NAMES[c]) || c;
-  const shortName = (c) => langName(c).replace(/ \(.*\)$/, "");
+  const langName = (c) => (window.BccLangs ? BccLangs.full(c) : c);
+  const shortName = (c) => (window.BccLangs ? BccLangs.name(c) : c);
+  const codeOf = (c) => (window.BccLangs ? BccLangs.short(c) : String(c).toUpperCase());
   function drawTrBtn() {
     const c = tr && tr.conf(), L = tr && tr.langs();
     if (tr && c.on && L === null) tr.refresh();
-    const on = !!(tr && c.on && L && L.length && st.acct);
+    const on = !!(tr && c.on && st.acct && (tr.online() || (L && L.length)));
     trBtn.hidden = !on;
     if (!on) return;
     const T = sendTarget(), lang = c.sendIn[T.key] || "", g = lang ? "" : tr.guess(T.recent, T.one ? 1 : 2);
     trBtn.classList.toggle("on", !!lang); trBtn.classList.toggle("hint", !!g);
-    trBtn.textContent = lang ? "🌐 " + lang.toUpperCase() : g ? "🌐 " + g.toUpperCase() + "?" : "🌐";
+    trBtn.textContent = lang ? "🌐 " + codeOf(lang) : g ? "🌐 " + codeOf(g) + "?" : "🌐";
     trBtn.title = lang ? "What you type to " + T.name + " goes in " + shortName(lang) + " (translated here, on this computer). Click to change."
       : g ? T.name.replace(/^./, (x) => x.toUpperCase()) + " writes in " + shortName(g) + ". Click to send yours in " + shortName(g) + "."
         : "What you type goes as you type it. Click to send it to " + T.name + " in another language.";
@@ -292,6 +293,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   }
   // get what a language needs, and say so
   function getFor(lang, why) {
+    if (tr.online()) return;
     const L = tr.langs() || [], pairs = new Map(); for (const x of L) { pairs.set(x.into.pair, x.into); pairs.set(x.out.pair, x.out); }
     const need = (tr.route(tr.conf().to, lang) || []).map((p) => pairs.get(p)).filter((x) => x && !x.got);
     if (!need.length) return;
@@ -302,14 +304,20 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     const c = tr.conf(), T = sendTarget(), lang = c.sendIn[T.key] || "", g = tr.guess(T.recent, T.one ? 1 : 2), mineL = c.to;
     const pick = (L) => { setSend(T.key, L); if (L && !tr.can(mineL, L)) getFor(L, ": what you send waits until it's here"); input.focus(); };
     const row = (L) => item((L === lang ? "✓ " : "　") + langName(L) + (tr.can(mineL, L) ? "" : "  · get it first") + (L === g ? "  (they write in it)" : ""), () => pick(L));
+    // (v0.17) the ones you use (or have) first, and the rest in a list: 57 rows would bury them
+    const all = window.BccLangs ? BccLangs.CODES : [], LGs = tr.langs() || [];
+    const near = [...new Set([lang, ...Object.values(c.sendIn), ...c.keep, ...LGs.filter((x) => x.into.got || x.out.got).map((x) => x.code)])].filter((L) => L && all.includes(L) && L !== mineL && L !== g);
+    const rest = all.filter((L) => L !== mineL && L !== g && !near.includes(L)).sort((a, b) => shortName(a).localeCompare(shortName(b)));
     popup(anchor, [
       h("div", { class: "chat-menu-head" }, "What you type to " + T.name + " goes in…"),
       item((lang ? "　" : "✓ ") + "As you type it (" + shortName(mineL) + ")", () => pick("")),
       g && g !== lang ? row(g) : null,
-      (window.BccDetect ? BccDetect.LANGS : []).filter((L) => L !== mineL && L !== g).map(row),
+      near.map(row),
+      rest.length ? h("select", { class: "chat-menu-select", onchange: (e) => { const v = e.target.value; if (v) { closeMenu(); pick(v); } } },
+        h("option", { value: "" }, "Another language…"), rest.map((L) => h("option", { value: L }, langName(L)))) : null,
       h("div", { class: "chat-menu-head" }, "Lines that go translated"),
       item((c.mark ? "☑ " : "☐ ") + "End them with 🌐 (so they know)", () => act(bcc.ask("chat-prefs", { translate: { ...(prefs().translate || {}), mark: !c.mark } }))),
-      h("div", { class: "muted small chat-menu-note" }, "Translated here, on this computer, from " + shortName(mineL) + " (your language, in ⚙ → 🌐 Translate). Commands (/…) go as they are; an emote's * and (OOC) brackets stay."),
+      h("div", { class: "muted small chat-menu-note" }, "Translated " + (tr.online() ? "by Google" : "here, on this computer") + ", from " + shortName(mineL) + " (your language, in ⚙ → 🌐 Translate). Commands (/…) go as they are; an emote's * and (OOC) brackets stay."),
     ], true);
   }
   function pickTarget(anchor) {
@@ -535,49 +543,77 @@ function createChatPanel(root, { mode = "dock" } = {}) {
       h("p", { class: "muted small" }, "Lines are read from what your game shows, so a gagged voice stays garbled and a name the game hides stays hidden. What you send goes through the game's own chat box or beep, so gags and rules still apply."));
   }
   // (v0.15) the 🌐 Translate part of the settings: on or off, your language, and the languages on this computer
+  // (v0.17) and how: online (Google, the default; nothing to get) or on this computer (the languages you have or
+  // added, with an "Add a language…" list rather than a row for each of the 57); and a warning when another translator
+  // add-on is on for this account, since it would translate what's sent from here again
+  let trOthers = { acct: "", list: [], at: 0 };
   function trPart(p, set, tick) {
-    const t = p.translate || {}, to = t.to || "en", D = window.BccDetect, L = tr.langs();
+    const t = p.translate || {}, to = t.to || "en", LG = window.BccLangs, L = tr.langs(), how = t.how === "local" ? "local" : "online";
+    const keep = Array.isArray(t.keep) ? t.keep : [];
     const MB = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB";
     const conf = (o) => set({ translate: { ...t, to, ...o } });
+    const codes = LG ? LG.CODES.slice().sort((a, b) => (a === "en" ? -1 : b === "en" ? 1 : LG.name(a).localeCompare(LG.name(b)))) : ["en"];
+    const phone = Array.isArray(L) && !L.length;   // (a phone: online only)
+    const online = how === "online" || phone;
+    if (st.acct && (trOthers.acct !== st.acct || Date.now() - trOthers.at > 30000)) {
+      trOthers = { acct: st.acct, list: trOthers.acct === st.acct ? trOthers.list : [], at: Date.now() };
+      const was = trOthers;
+      bcc.ask("tr-others", st.acct).then((l) => { const list = Array.isArray(l) ? l.map(String) : [], ch = JSON.stringify(list) !== JSON.stringify(was.list); was.list = list; if (ch && st.gear) drawGear(); }, () => {});
+    }
     const out = [
-      h("div", { class: "muted small" }, "Lines people write in another language, shown in yours. Mozilla's translator (the one Firefox uses) does it here, on this computer: the chat never goes anywhere to be translated. Each language is a download, once, from the Bergamot project's own files, only when you click Get."),
-      tick(t.on, "Show lines in other languages in mine (🌐 by them; click it for what they wrote), and a 🌐 by Send to send yours in theirs", (v) => ({ translate: { ...t, on: v, to } })),
+      h("div", { class: "muted small" }, "Lines people write in another language, shown in yours (🌐 by them; click it for what they wrote), and a 🌐 by Send to write to someone in theirs."),
+      tick(t.on, "Translate chat", (v) => ({ translate: { ...t, on: v, to } })),
       h("div", { class: "row" }, "My language ", h("select", { onchange: (e) => { e.target.blur(); conf({ to: e.target.value }); } },
-        (D ? D.LANGS : ["en"]).map((c) => h("option", { value: c, selected: c === to }, D ? D.NAMES[c] : c)))),
+        codes.map((c) => h("option", { value: c, selected: c === to }, LG ? LG.full(c) : c)))),
+      phone ? null : h("div", { class: "row" }, "Translate with ", h("select", { onchange: (e) => { e.target.blur(); conf({ how: e.target.value }); } },
+        h("option", { value: "online", selected: how === "online" }, "Google, online (nothing to download)"),
+        h("option", { value: "local", selected: how === "local" }, "This computer (private; a download a language)"))),
+      h("div", { class: "muted small" }, online
+        ? "Only lines in another language go to Google to be translated (Firefox's language spotter tells which, right here), so chat in your own language never leaves. It's Google's free route, the one most BC translator add-ons use; if Google asks for a rest, lines are translated again a minute later."
+        : "Mozilla's translator (the one Firefox uses) does it here, on this computer: the chat never goes anywhere to be translated. Each language is a download, once, from Firefox's own files, only when you click Get."),
       tick(t.auto !== false, "Translate them as they come (off: a 🌐 button by each, to translate it when you want)", (v) => ({ translate: { ...t, to, auto: v } })),
       tick(t.mark !== false, "End lines I send translated with 🌐, so they know it's a translation", (v) => ({ translate: { ...t, to, mark: v } })),
     ];
+    if (trOthers.acct === st.acct && trOthers.list.length) out.push(h("div", { class: "chat-trwarn small" }, "⚠ " + trOthers.list.join(" and ") + (trOthers.list.length > 1 ? " also translate" : " also translates") + " chat on this account. What you send translated from here goes through the game's chat box, where it can be translated again: turn its sending translation off while you use the 🌐 by Send."));
+    if (online) return out;
     if (L === null) { tr.refresh(); out.push(h("div", { class: "muted small" }, "Looking at what's on this computer…")); return out; }
-    if (!L.length) { out.push(h("div", { class: "muted small" }, "Translating isn't on this one yet (it's on the computer client).")); return out; }
-    // a row a language: reading it (its lines in yours) and writing it (yours in it); every language goes through English
+    // a row a language you have (or added): reading it (its lines in yours) and writing it (yours in it), through English
     const pairs = new Map(); for (const x of L) { pairs.set(x.into.pair, x.into); pairs.set(x.out.pair, x.out); }
-    const rows = (to === "en" ? [] : ["en"]).concat(L.map((x) => x.code)).filter((c) => c !== to);
-    const via = (from, into) => (from === into ? [] : from === "en" || into === "en" ? [from + into] : [from + "en", "en" + into]).map((k) => pairs.get(k)).filter(Boolean);
-    const own = (c) => (c === "en" ? ["en" + to, to + "en"] : [c + "en", "en" + c]).map((k) => pairs.get(k)).filter((x) => x && x.got);
+    const said = new Set(Object.values(t.sendIn || {}));
+    const busyP = (x) => x.busy || trGets.has(x.pair);
+    const listed = L.filter((x) => [x.into, x.out].some((y) => y.got || y.old || busyP(y)) || keep.includes(x.code) || said.has(x.code)).map((x) => x.code);
+    const rows = (to === "en" ? [] : ["en"]).concat(listed.sort((x, y) => shortName(x).localeCompare(shortName(y)))).filter((c) => c !== to);
+    const via = (from, into) => (tr.route(from, into) || []).map((k) => pairs.get(k)).filter(Boolean);
+    const own = (c) => (c === "en" ? ["en_" + to, to + "_en"] : [c + "_en", "en_" + c]).map((k) => pairs.get(k)).filter((x) => x && (x.got || x.old));
     out.push(h("div", { class: "chat-menu-head" }, "Languages (read: their lines in " + shortName(to) + "; write: yours in theirs, with 🌐 by Send)"));
     let used = 0; for (const x of pairs.values()) if (x.got) used += x.size;
     const cell = (ps, word) => {
-      const miss = ps.filter((x) => !x.got), busy = ps.filter((x) => x.busy || trGets.has(x.pair));
+      const miss = ps.filter((x) => !x.got), busy = ps.filter(busyP), old = miss.some((x) => x.old);
       if (busy.length) return h("span", { class: "muted small chat-trcell", "data-trget": busy.map((x) => x.pair).join(" ") }, "Getting…");
       if (!miss.length) return h("span", { class: "muted small chat-trcell" }, "✓ " + word);
-      return h("button", { class: "btn sm chat-trcell", title: "Downloads " + miss.map((x) => x.pair.slice(0, 2) + " → " + x.pair.slice(2)).join(" and ") + " from the Bergamot project, checked against its fingerprint", onclick: () => {
+      return h("button", { class: "btn sm chat-trcell", title: (old ? "A newer, better version. " : "") + "Downloads " + miss.map((x) => x.pair.split("_").map(shortName).join(" → ")).join(" and ") + " from Firefox's own files (Mozilla), checked against its fingerprint", onclick: () => {
         for (const x of miss) {
           trGets.set(x.pair, { pair: x.pair, done: 0, size: x.size });
           bcc.ask("tr-get", x.pair).then((r) => { if (!r || !r.ok || r.got) { trGets.delete(x.pair); if (r && !r.ok) toast("🌐 " + (r.why || "It couldn't be got"), 5000); tr.refresh(); } },
             (e) => { trGets.delete(x.pair); toast("🌐 " + ((e && e.message) || e), 5000); tr.refresh(); });
         }
         drawGear();
-      } }, word.replace(/^./, (x) => x.toUpperCase()) + " · " + MB(miss.reduce((n, x) => n + x.size, 0)));
+      } }, (old ? "Update " + word : word.replace(/^./, (x) => x.toUpperCase())) + " · " + MB(miss.reduce((n, x) => n + x.size, 0)));
     };
     for (const c of rows) {
-      const rd = via(c, to), wr = via(to, c), all = [...rd, ...wr], busy = all.filter((x) => x.busy || trGets.has(x.pair)), mine = own(c);
-      out.push(h("div", { class: "row chat-trrow" }, h("span", { class: "grow" }, c === "en" ? "English" : langName(c)),
+      const rd = via(c, to), wr = via(to, c), all = [...rd, ...wr], busy = all.filter(busyP), mine = own(c);
+      const unkeep = () => { if (keep.includes(c)) conf({ keep: keep.filter((k) => k !== c) }); };
+      out.push(h("div", { class: "row chat-trrow" }, h("span", { class: "grow" }, langName(c)),
         cell(rd, "read"), cell(wr, "write"),
         busy.length ? h("button", { class: "btn sm", onclick: () => { for (const x of busy) act(bcc.ask("tr-cancel", x.pair)); } }, "Stop") : null,
-        mine.length && !busy.length ? h("button", { class: "icon", title: "Remove it from this computer (" + MB(mine.reduce((n, x) => n + x.size, 0)) + ")" + (c === "en" ? ": every other language needs it too" : ""), onclick: () => { for (const x of mine) act(bcc.ask("tr-drop", x.pair)); } }, "🗑") : h("span", { class: "chat-trbin" })));
+        mine.length && !busy.length ? h("button", { class: "icon", title: "Remove it from this computer (" + MB(mine.filter((x) => x.got).reduce((n, x) => n + x.size, 0)) + ")" + (c === "en" ? ": every other language needs it too" : ""), onclick: () => { for (const x of mine) act(bcc.ask("tr-drop", x.pair)); unkeep(); } }, "🗑")
+          : !busy.length && keep.includes(c) ? h("button", { class: "icon", title: "Take it off this list", onclick: unkeep }, "✕") : h("span", { class: "chat-trbin" })));
     }
+    const more = codes.filter((c) => c !== to && c !== "en" && !rows.includes(c));
+    if (more.length) out.push(h("div", { class: "row" }, h("select", { onchange: (e) => { const v = e.target.value; e.target.blur(); if (v) conf({ keep: [...keep, v] }); } },
+      h("option", { value: "" }, "Add a language…"), more.map((c) => h("option", { value: c }, LG ? LG.full(c) : c)))));
     if (to !== "en") out.push(h("div", { class: "muted small" }, "Every language goes through English, so the others also take English ↔ " + shortName(to) + " (got once, for all of them)."));
-    out.push(h("div", { class: "muted small" }, used ? "On this computer: " + MB(used) + "." : "None on this computer yet."));
+    out.push(h("div", { class: "muted small" }, used ? "On this computer: " + MB(used) + ". A language holds 150-450 MB of memory while it's in use; the translator lets go of it after 10 quiet minutes." : "None on this computer yet."));
     return out;
   }
   // the usual colour of each kind, for the colour pickers (the stylesheet has the same)

@@ -29,6 +29,11 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       const tc = await translator.check().catch((e) => ({ error: String(e && e.message || e) }));
       ok(tc && tc.answered, "the chat translator's engine starts" + (tc && tc.ms ? " (" + tc.ms + " ms)" : ""), tc);
       translator.stop();
+      // (v0.17) the language spotter's files are in the app as built, whole (the panel gets them from here)
+      const crypto = require("node:crypto");
+      const fd = path.join(__dirname, "../translate/fasttext"), want = { "fasttext_wasm.wasm": "ef84129d43648c3f0bded0e7cc3cb03b8855f22c7a1ab9d5515474b62ff3110e", "lid.176.ftz": "8f3472cfe8738a7b6099e8e999c3cbfae0dcd15696aac7d7738a8039db603e83" };
+      const bad = Object.entries(want).filter(([f, h]) => { try { return crypto.createHash("sha256").update(fs.readFileSync(path.join(fd, f))).digest("hex") !== h; } catch (e) { return true; } }).map(([f]) => f);
+      ok(!bad.length && fs.existsSync(path.join(fd, "fasttext_wasm.js")), "the language spotter's files are here, whole", bad);
     }
     // 1. the game's site (asked up to three times: it drops out for a moment now and then, and once was enough to sink a
     // whole test run. If it's still gone, everything after this needs it, so the test stops here and says why)
