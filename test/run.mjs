@@ -1729,5 +1729,17 @@ createServer((req, res) => { if (req.url.startsWith("/__studio/fits/")) return r
   S.A.stop(); S.B.stop();
 }
 
+// ── (v0.21) a knock where the WebSocket gives only "error" (Node's own, on Linux, when nobody answers at the address) ──
+{
+  const { createDoor } = require("../src/main/door.js");
+  class ErrOnly { constructor() { this.readyState = 0; setTimeout(() => this.onerror && this.onerror({}), 5); } close() { this.readyState = 3; } send() {} }
+  const told = [];
+  const D = createDoor({ tell: (type, d) => told.push({ type, d }), WebSocket: ErrOnly });
+  const t0 = Date.now();
+  D.dial("m|x|1", { urls: ["ws://127.0.0.1:9/bcc", "ws://127.0.0.2:9/bcc"], cid: "c".repeat(16), mn: 5, k: new Uint8Array(32) });
+  const t1 = Date.now(); while (!told.length && Date.now() - t1 < 3000) await new Promise((r) => setTimeout(r, 20));
+  ok(told.length === 1 && told[0].type === "error" && told[0].d.door && Date.now() - t0 < 2000, "a knock where the connection only says \"error\": both addresses tried and given up on at once, not after the whole wait", { told, ms: Date.now() - t0 });
+}
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

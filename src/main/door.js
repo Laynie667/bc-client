@@ -111,7 +111,9 @@ function wsClientSide(url, WS) {
     ws.onopen = () => ev.open();
     ws.onmessage = (e) => ev.message(typeof e.data === "string" ? e.data : new Uint8Array(e.data));
     ws.onclose = (e) => { if (!done) { done = true; ev.close(e.code || 1006, e.reason || ""); } };
-    ws.onerror = () => { /* "close" comes next */ };
+    // "close" usually comes next; but Node's own WebSocket on Linux gives only "error" when nobody answers at the
+    // address, so if close hasn't come in a moment it's closed here (or the knock would wait out its whole time)
+    ws.onerror = () => { setTimeout(() => { if (!done) { done = true; try { ws.close(); } catch (e) { /* gone */ } ev.close(1006, ""); } }, 250).unref?.(); };
   }
   return {
     on(k, fn) { ev[k] = fn; },
