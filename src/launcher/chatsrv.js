@@ -126,8 +126,7 @@ function createSrvView(x) {
     if (d.status === "off") return [h("div", null, "⚪ " + (d.why ? T("Not connected ({0}). It tries again by itself every so often, while this account's game is open.", T(d.why)) : T("Not connected. It tries again by itself every so often, while this account's game is open."))),
       // (v0.20) two homes whose networks can't meet: what gets round it
       d.cant === "tunnel" ? h("div", { class: "srv-warn" }, T("The host's Cloudflare tunnel was still starting up: give it a minute or two."))
-        : d.cant === "nodoor" ? h("div", { class: "srv-warn" }, T("The host can turn on “A second way in” (with Cloudflare's tunnel, if their internet shares one address between homes). Or host a server yourself and have them join you."))
-        : d.cant ? h("div", { class: "srv-warn" }, T("The host's Cloudflare tunnel gets round this (under “A second way in”). Or host a server yourself and have them join you.")) : null,
+        : d.cant ? h("div", { class: "srv-warn" }, T("A relay gets round this, and only one of you needs one: 🏠＋ Servers → A relay, for long distances. Or the host can turn on “A second way in” with Cloudflare's tunnel.")) : null,
       d.cant ? null : h("div", { class: "muted small" }, T("The hello goes through the game: be in the same room as the host, or friends with them both ways.")),
       h("div", { class: "row" }, h("button", { class: "btn sm", onclick: () => doIt(d.host, { t: "retry" }) }, T("Try now")), h("button", { class: "btn sm", onclick: () => forget(d) }, T("Leave it")))];
     return h("div", null, (STATUS[d.status] || "") + " " + (ABOUT[d.status] ? T(ABOUT[d.status]) : d.status));
@@ -143,7 +142,8 @@ function createSrvView(x) {
     film.addEventListener("keydown", (e) => { if (e.key === "Enter") { film.blur(); startFilm(); } });
     const w = d.watch && d.watch[ch];
     return h("div", { class: "srv-bar" },
-      h("div", { class: "row" }, h("b", { class: "grow" }, (STATUS[d.status] || "") + " " + d.name), d.local ? h("span", { class: "muted small" }, T("your server")) : h("span", { class: "muted small", title: d.via === "door" ? T("Connected by the host's second way in (the direct way wouldn't come up from here). It's locked the same: only you and the host's client can read it.") : "" }, "#" + host + (d.via === "door" ? " · 🚪" : "")),
+      h("div", { class: "row" }, h("b", { class: "grow" }, (STATUS[d.status] || "") + " " + d.name), d.local ? h("span", { class: "muted small" }, T("your server")) : h("span", { class: "muted small", title: d.via === "door" ? T("Connected by the host's second way in (the direct way wouldn't come up from here). It's locked the same: only you and the host's client can read it.")
+          : d.via === "relay" ? T("Connected through a relay (the direct way wouldn't come up). It's locked the same: only you and the host's client can read it.") : "" }, "#" + host + (d.via === "door" ? " · 🚪" : d.via === "relay" ? " · 🛰️" : "")),
         d.status === "in" && !ch.startsWith("dm:") ? h("button", { class: "icon" + (st.watchBox ? " on" : ""), title: w ? (W.key === st.acct + "|" + host + "|" + ch ? T("A film's on in #{0}", ch) : T("A film's on in #{0}: join in", ch)) : T("Watch a film together in #{0}", ch),
           onclick: () => { if (w && W.key !== st.acct + "|" + host + "|" + ch) joinWatch(host, ch); else { st.watchBox = !st.watchBox; x.redraw(); } } }, w ? "📺•" : "📺") : null,
         d.status === "in" && !ch.startsWith("dm:") && filesOn(d) && canPost(host, d, ch) ? h("button", { class: "icon", title: T("Share a picture, film or sound from this computer (or drop one on the lines, or paste a picture in the box)"), onclick: () => pickFile(host) }, "📎") : null,
@@ -601,7 +601,7 @@ function createSrvView(x) {
       mod && d.knocks && d.knocks.length ? [h("div", { class: "chat-menu-head" }, T("Knocking")),
         d.knocks.map((k) => h("div", { class: "srv-knock" }, h("div", null, (k.name || "") + " #" + k.mn + " · ",
           h("span", { class: k.state === "failed" ? "" : "muted" }, k.state === "failed" ? "⚠ " + T("couldn't get in: {0}", T(k.why)) : k.state === "door" ? T("trying your second way in…") : T("connecting…"))))),
-        d.knocks.some((k) => k.state === "failed") ? h("div", { class: "muted small" }, T("When two homes' networks can't meet: tick “Reach me through Cloudflare's tunnel” under “A second way in” below (it's for when your internet shares one address between homes), or let them host and you join them.")) : null] : null,
+        d.knocks.some((k) => k.state === "failed") ? h("div", { class: "muted small" }, T("When two homes' networks can't meet: a relay gets round it, and only one of you needs one (🏠＋ Servers → A relay, for long distances). Or tick “Reach me through Cloudflare's tunnel” under “A second way in” below.")) : null] : null,
       h("div", { class: "chat-menu-head" }, T("People ({0} here, {1} in all)", people.filter((q) => q.on).length, people.length)),
       people.map((q) => h("div", { class: "row srv-person" }, h("span", { class: "srv-dot" + (q.on ? " on" : "") }),
         h("span", { class: "grow chat-name", style: "color:" + nameColor(q.member), onclick: (e) => personMenu(host, d, q.member, q.name, e.currentTarget) }, (q.name || "#" + q.member) + (q.member === me.member ? " " + T("(you)") : "")),
@@ -623,6 +623,60 @@ function createSrvView(x) {
         : !d.local ? h("div", { class: "row" }, h("button", { class: "btn sm", onclick: () => forget(d) }, T("Leave this server"))) : null);
   }
 
+  // ── (v0.21) a relay, for long distances: this client's own, for every connection it makes (host or member) ──
+  function relayPart() {
+    if (!st.relay) { st.relay = { loading: true }; bcc.ask("relay-get").then((r) => { st.relay = r || {}; x.redraw(); }, () => { st.relay = {}; }); }
+    const R = st.relay || {};
+    const head = h("div", { class: "chat-menu-head" }, "🛰️ " + T("A relay, for long distances"));
+    if (R.loading) return [head, h("div", { class: "muted small" }, "…")];
+    const show = st.relayShow || R.kind || "off";
+    const keep = (r) => { if (r && r.info) st.relay = { ...r.info }; x.redraw(); };
+    const save = async (o) => {
+      const r = await bcc.ask("relay-set", o).catch((e) => ({ ok: false, why: String(e && e.message || e) }));
+      if (r && !r.ok) { toast("🛰️ " + T(r.why || "?"), 7000); return false; }
+      toast("🛰️ " + (o.kind === "off" ? T("The relay's off.") : T("Saved. New connections use it."))); keep(r); return true;
+    };
+    const pick = (e) => {
+      const v = e.target.value; st.relayShow = v; st.relayTest = null;
+      if (v === "off" || (v === "cloudflare" && R.cf) || (v === "own" && R.own)) save({ kind: v }); else x.redraw();
+    };
+    const test = async () => {
+      st.relayTest = { busy: true }; x.redraw();
+      const r = await bcc.ask("relay-test").catch((e) => ({ ok: false, why: String(e && e.message || e) }));
+      st.relayTest = r || { ok: false, why: "?" }; if (r && r.info) st.relay = { ...r.info }; x.redraw();
+    };
+    const drop = async (kind) => {
+      if (!window.confirm(T("Take this relay's details off this computer?"))) return;
+      const r = await bcc.ask("relay-remove", kind).catch(() => null); st.relayShow = ""; st.relayTest = null; keep(r);
+    };
+    const field = (o) => h("input", { autocomplete: "off", spellcheck: "false", ...o });
+    let form = null;
+    if (show === "cloudflare") {
+      const id = field({ placeholder: T("TURN key ID"), value: R.cf ? R.cf.id : "", maxlength: "64" });
+      const secret = field({ type: "password", placeholder: R.cf ? T("Secret kept (ends …{0}): leave this blank to keep it", R.cf.tail) : T("The key's secret (Cloudflare shows it once, when the key's made)"), maxlength: "300" });
+      form = [h("div", { class: "row" }, id), h("div", { class: "row" }, secret, h("button", { class: "btn sm main", onclick: async () => { if (await save({ kind: "cloudflare", id: id.value, secret: secret.value })) secret.value = ""; } }, T("Save"))),
+        h("div", { class: "muted small" }, T("Make one in Cloudflare's dashboard: Realtime → TURN Server → Create TURN key. The first 1,000 GB each month are free, then $0.05 a GB (Cloudflare may ask for a card). The secret's kept locked on this computer and only ever sent to Cloudflare, which gives back passes good for a day."))];
+    } else if (show === "own") {
+      const urls = field({ placeholder: T("its address: turn:relay.example.net:3478 (more than one: spaces between)"), value: R.own ? R.own.urls.join(" ") : "", maxlength: "900" });
+      const user = field({ placeholder: T("user name"), value: R.own ? R.own.user : "", maxlength: "128" });
+      const pw = field({ type: "password", placeholder: R.own ? T("Password kept (ends …{0}): leave this blank to keep it", R.own.tail) : T("password"), maxlength: "256" });
+      form = [h("div", { class: "row" }, urls), h("div", { class: "row" }, user, pw, h("button", { class: "btn sm main", onclick: async () => { if (await save({ kind: "own", urls: urls.value, user: user.value, password: pw.value })) pw.value = ""; } }, T("Save"))),
+        h("div", { class: "muted small" }, T("A relay server of your own, or one you pay for (TURN, like coturn). The password's kept locked on this computer and only ever sent to that relay."))];
+    }
+    const RT = st.relayTest;
+    const on = R.kind !== "off" && R.kind === show;
+    return [head,
+      h("div", { class: "muted small" }, T("When two homes' networks can't connect directly (far apart, or an internet that shares one address between homes), a relay passes things along, still locked so only you and they can read them. Only one side needs one: with yours set, you reach anyone and anyone reaches you. The direct way is always tried too, and used when it works.")),
+      h("div", { class: "row" }, h("select", { onchange: pick }, [["off", T("Off")], ["cloudflare", T("Cloudflare's relay (your own key)")], ["own", T("Another relay server (TURN)")]].map(([v, t]) => h("option", { value: v, selected: show === v }, t)))),
+      form,
+      on && R.why ? h("div", { class: "srv-warn" }, "⚠ " + T(R.why)) : null,
+      on && R.kind === "cloudflare" && R.until ? h("div", { class: "muted small" }, T("A pass from Cloudflare, good till {0}.", new Date(R.until).toLocaleString(T.lang(), { weekday: "short", hour: "2-digit", minute: "2-digit" }))) : null,
+      on ? h("div", { class: "row" },
+        h("button", { class: "btn sm", disabled: !!(RT && RT.busy), onclick: test }, RT && RT.busy ? T("Testing…") : T("Test it")),
+        h("span", { class: "grow small" }, RT && !RT.busy ? (RT.ok ? "✅ " + T("The relay answered (this computer reached it by {0}).", String(RT.via || "udp").toUpperCase()) : "⚠ " + T("The relay didn't answer: {0}", T(RT.why || "?"))) : ""),
+        h("button", { class: "btn sm", onclick: () => drop(R.kind) }, T("Take it away"))) : null];
+  }
+
   // ── the Servers page ──
   function page() {
     const s = st.srv.get(st.acct) || { list: [], hosting: null };
@@ -642,7 +696,9 @@ function createSrvView(x) {
       h("div", { class: "muted small" }, T("Be in the same room as the host when you ask (or friends with them both ways). They see your name and member number, and let you in or not.")),
       s.list.length ? [h("div", { class: "chat-menu-head" }, T("This account's servers")),
         s.list.map((l) => h("div", { class: "row" }, h("span", { class: "grow" }, (STATUS[l.status] || "⚪") + " " + l.name + (l.local ? " " + T("(yours)") : " · #" + l.host) + (l.why ? " · " + l.why : "")),
-          h("button", { class: "btn sm", onclick: () => x.pick("s:" + l.host) }, T("Open"))))] : null);
+          h("button", { class: "btn sm", onclick: () => x.pick("s:" + l.host) }, T("Open"))))] : null,
+      // (v0.21) a phone joins through the host's relay, or its own later; setting one is on a computer for now
+      S && S.phone ? null : relayPart());
   }
 
   // ── doing things ──

@@ -68,7 +68,8 @@ const pieceLen = (size, i) => Math.min(CH, size - i * CH);
 // wait: how long a member waits for the direct connection, knockGap: how soon a host takes a member's next knock }
 // (v0.20) tunnel: tunnel.js's createTunnel (or the tests' stand-in): when the host turns it on, the door is reached through
 // Cloudflare instead of the home's address
-function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow, now = () => Date.now(), doorOpts = {}, tunnel = null }) {
+// (v0.21) relay: relay.js's createRelay (or a stand-in): its ice() goes to the connections window before each new one
+function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow, now = () => Date.now(), doorOpts = {}, tunnel = null, relay = null }) {
   const meSet = new Map();   // (the live test) accounts with a member number of their own, not from a signed-in game
   const me = (acct) => meSet.get(acct) || meGame(acct);
   const root = path.join(dir, "servers");
@@ -93,13 +94,37 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
     if (k && via.get(k) === "door") { door.act(type, d); return; }
     netRaw(type, d);
   }
+  // (v0.21) the relay, if this client has one: the connections window is given its servers before each new connection
+  // (a pass from Cloudflare lasts a day, so it's checked each time; the window's told only when they change)
+  let iceSent = "";
+  const probes = new Map();
+  async function withIce(fn) {
+    if (relay) {
+      let s = null; try { s = await relay.ice(); } catch (e) { s = null; }
+      if (Array.isArray(s) && s.length) { const j = JSON.stringify(s); if (j !== iceSent) { iceSent = j; netRaw("ice", { servers: s }); } }
+    }
+    fn();
+  }
+  // does the relay answer? (the connections window asks it for an address; nothing else is sent. What it can say back,
+  // listed so the panel can put it in the player's language: ...)
+  const NET_WHY = [T.k("the relay didn't accept the user name or password"), T.k("no answer from the relay")];
+  async function relayProbe() {
+    if (!relay) return { ok: false, why: T.k("no relay here") };
+    const servers = await relay.ice({ fresh: true }).catch(() => null);
+    if (!Array.isArray(servers) || !servers.some((s) => s && s.username)) return { ok: false, why: (relay.info() || {}).why || T.k("no relay set") };
+    const id = nodeCrypto.randomBytes(6).toString("hex");
+    const r = await new Promise((res) => { const t = setTimeout(() => { probes.delete(id); res({ ok: false, why: T.k("no answer from the relay") }); }, 20000); t.unref?.();
+      probes.set(id, (d) => { clearTimeout(t); res({ ok: !!d.ok, via: String(d.via || ""), why: String(d.why || "") }); }); netRaw("probe", { id, servers }); });
+    return r;
+  }
   function netRaw(type, d) {
     if (!net || net.isDestroyed()) { net = netWindow(); netReady = false; }
     if (!netReady) { netQ.push([type, d]); return; }
     net.webContents.send("net:do", type, d);
   }
   function fromNet(type, d) {
-    if (type === "ready") { netReady = true; const q = netQ; netQ = []; for (const [t, x] of q) netRaw(t, x); return; }
+    if (type === "ready") { netReady = true; iceSent = ""; const q = netQ; netQ = []; for (const [t, x] of q) netRaw(t, x); return; }
+    if (type === "probe") { const f = d && probes.get(d.id); if (f) { probes.delete(d.id); f(d); } return; }
     if (!d || typeof d.key !== "string") return;
     if (!d.door) {
       // (the direct connection, after the door took over: nothing it says counts any more)
@@ -109,7 +134,7 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
     const [side, acct, other] = d.key.split("|"), mn = Number(other);
     if (type === "signal") return signalOut(side, acct, mn, d);
     if (type === "open") {
-      if (side === "m") { const l = links.get(acct + "|" + mn); if (l) { clearTimeout(l.altT); l.via = d.door ? "door" : ""; if (d.door) l.doorWorked = true; l.status = "hello"; l.tries = 0; sendTo(l, { t: "hello", since: l.seq || 0, key: (keys.get(acct) || {}).pub || "", note: l.note || "" }); changed(l); } }
+      if (side === "m") { const l = links.get(acct + "|" + mn); if (l) { clearTimeout(l.altT); l.via = d.door ? "door" : d.path === "relay" ? "relay" : ""; if (d.door) l.doorWorked = true; l.status = "hello"; l.tries = 0; sendTo(l, { t: "hello", since: l.seq || 0, key: (keys.get(acct) || {}).pub || "", note: l.note || "" }); changed(l); } }
       return;
     }
     if (type === "data") {
@@ -229,7 +254,8 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
       quiet.delete(key);
       if (b.name) h.names.set(from, str(b.name, 80));
       knockSet(acct, from, { name: str(b.name, 80), state: "connecting" });
-      netDo("offer", { key, sdp: str(d.s, 20000) });
+      const sdp = str(d.s, 20000);
+      withIce(() => { if (pend.has(key)) netDo("offer", { key, sdp }); });
       return;
     }
     const l = links.get(acct + "|" + from);
@@ -473,7 +499,8 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
     const key = "m|" + l.acct + "|" + l.host;
     if (via.get(key) === "door") netDo("close", { key });
     quiet.delete(key);
-    netRaw("dial", { key });
+    const cid = l.cid;
+    withIce(() => { if (l.cid === cid) netRaw("dial", { key }); });
     changed(l);
   }
   function sendTo(l, m) {
@@ -922,6 +949,9 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
     stop: () => { clearInterval(ticker); clearInterval(fileTicker); const r = router, p = door.port; door.stop(); if (tunnel) tunnel.stop(); clearInterval(renewT); if (r) Up.unmap(r, p).catch(() => {}); },
     doorGet, doorSet, doorSync,
     // (v0.20) Cloudflare's program: get it (the panel asks the player first), look for a newer one, or take it away
+    relayProbe,
+    // (v0.21) the relay changed: new connections use it (the ones already up stay as they are)
+    relayChanged: () => { iceSent = ""; },
     tunnelGet: async () => { if (!tunnel) return { ok: false, why: "no tunnel here" }; const r = await tunnel.get(); if (r.ok) doorSync(); return { ...r, door: doorGet() }; },
     tunnelCheck: async () => { if (!tunnel) return { ok: false, why: "no tunnel here" }; try { await tunnel.check(); return { ok: true, door: doorGet() }; } catch (e) { return { ok: false, why: String(e && e.message || e), door: doorGet() }; } },
     tunnelRemove: async () => { if (!tunnel) return { ok: false, why: "no tunnel here" }; doorConf.tunnel = false; writeJson(doorFile, doorConf); await tunnel.remove(); doorSync(); return { ok: true, door: doorGet() }; },

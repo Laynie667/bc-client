@@ -3,7 +3,10 @@
 // and what to send, and hears back what arrives. Each connection has a key the client picks.
 //
 //   client → here:  ice {servers} · dial {key} · offer {key, sdp} · answer {key, sdp} · send {key, text} · close {key}
-//   here → client:  ready · signal {key, kind, sdp} · open {key} · data {key, text} · closed {key, why} · error {key, why}
+//   here → client:  ready · signal {key, kind, sdp} · open {key, path} · data {key, text} · closed {key, why} · error {key, why}
+// (v0.21) open says which way it went: path "relay" when either end's relay carries it, "direct" otherwise. And
+//   client → here:  probe {id, servers}          here → client:  probe {id, ok, via, why}
+// asks the relay in servers for an address of its own (nothing else is sent), to tell whether the relay answers.
 //
 // A handshake (offer, answer) goes squeezed (deflate, base64) so it fits a beep. A message over 60,000 characters goes
 // in pieces and is put back together on the other side; anything over 4 MB put together is dropped.
@@ -49,9 +52,20 @@ function close(key, why) {
   try { o.pc.close(); } catch (e) { /* gone */ }
   N.tell("closed", { key, why: String(why || "") });
 }
+// (v0.21) the way the connection went: through a relay (this end's or the other's), or straight
+async function pathOf(pc) {
+  try {
+    const st = await pc.getStats(); let pair = null;
+    st.forEach((r) => { if (r.type === "transport" && r.selectedCandidatePairId && !pair) pair = st.get(r.selectedCandidatePairId); });
+    if (!pair) st.forEach((r) => { if (r.type === "candidate-pair" && r.nominated && r.state === "succeeded" && !pair) pair = r; });
+    if (!pair) return "";
+    const a = st.get(pair.localCandidateId), b = st.get(pair.remoteCandidateId);
+    return (a && a.candidateType === "relay") || (b && b.candidateType === "relay") ? "relay" : "direct";
+  } catch (e) { return ""; }
+}
 function wire(key, o, dc) {
   o.dc = dc;
-  dc.onopen = () => N.tell("open", { key });
+  dc.onopen = async () => { const path = await pathOf(o.pc); if (pcs.get(key) === o) N.tell("open", { key, path }); };
   dc.onclose = () => close(key, "closed");
   dc.onmessage = (e) => {
     if (typeof e.data !== "string") return;
@@ -124,6 +138,28 @@ function send(key, text) {
 
 const DO = {
   ice(d) { if (Array.isArray(d.servers) && d.servers.length) ICE = d.servers; },
+  // (v0.21) does the relay answer? It's asked for an address of its own; nothing else is sent
+  async probe(d) {
+    let pc = null; const errs = [];
+    try {
+      pc = new RTCPeerConnection({ iceServers: Array.isArray(d.servers) ? d.servers : [], iceTransportPolicy: "relay" });
+      pc.createDataChannel("probe");
+      const got = new Promise((res) => {
+        const t = setTimeout(() => res(""), 12000);
+        pc.onicecandidate = (e) => {
+          const c = e.candidate && e.candidate.candidate;
+          // (relayProtocol: how this computer reached the relay: udp, tcp, or tls)
+          if (c && / typ relay /.test(c + " ")) { clearTimeout(t); res(String(e.candidate.relayProtocol || "udp")); }
+          if (!e.candidate) { clearTimeout(t); res(""); }
+        };
+        pc.onicecandidateerror = (e) => { errs.push((e.errorCode || "") + " " + String(e.errorText || "").slice(0, 80)); };
+      });
+      await pc.setLocalDescription(await pc.createOffer());
+      const via = await got;
+      N.tell("probe", { id: d.id, ok: !!via, via, why: via ? "" : errs.find((x) => /^(401|403)/.test(x)) ? "the relay didn't accept the user name or password" : errs[0] ? "the relay said " + errs[0].trim() : "no answer from the relay" });
+    } catch (e) { N.tell("probe", { id: d.id, ok: false, via: "", why: String(e && e.message || e).slice(0, 200) }); }
+    finally { try { if (pc) pc.close(); } catch (e) { /* gone */ } }
+  },
   async dial(d) {
     const o = make(d.key);
     wire(d.key, o, o.pc.createDataChannel("bcc", { ordered: true }));

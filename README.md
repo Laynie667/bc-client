@@ -117,6 +117,15 @@ client: channels, private messages, and the lines kept for whoever was away (30 
   (sometimes longer) to put up, so it's only given out once the door answers through it; a member who knocks before
   that is told the tunnel's still starting, and their client tries again by itself. It starts again by itself if it
   drops; "Take it away" removes the program. A tunnel you run yourself still works too: put its address in the box.
+- **A relay, for long distances** (v0.21, 🏠＋ Servers → A relay, for long distances): when two homes can't connect
+  directly (far apart, or an internet that shares one address between homes), a relay passes things along, still
+  locked so only you and they can read them. Only one side needs one: with yours set, you reach anyone and anyone
+  reaches you, host or member. Pick Cloudflare's relay with your own key (Cloudflare's dashboard → Realtime → TURN
+  Server → Create TURN key; the first 1,000 GB a month are free, then $0.05 a GB), or any relay server (TURN, like
+  coturn) with its address, user name and password. The secret or password is kept locked on this computer, shown
+  only by its last four letters, and only ever sent to that relay or Cloudflare. The direct way is always tried first;
+  "Test it" asks the relay for an address and says how it was reached. A server reached through a relay shows 🛰
+  beside the host's number.
 - **Knocks you can see** (v0.20): the host sees who's knocking while it connects, and why it didn't if it doesn't
   ("your second way in is off", "they couldn't reach your second way in either"), with a note on screen and a 🔔 on
   the server's button for asks and knocks, from any of your accounts. The member is told plainly why too, with what
@@ -336,6 +345,7 @@ npm start
 | `src/main/servers.js` | the servers this client hosts or is in: the handshake through the game, the direct connections, locked private messages, what's kept |
 | `src/main/door.js` | (v0.14) the second way in: the host's door (a small locked web socket server) and a member's knock |
 | `src/main/tunnel.js` | (v0.20) Cloudflare's quick tunnel to the door: cloudflared fetched from Cloudflare's GitHub on the host's say-so, checked against GitHub's checksum, run with a home of its own, restarted if it drops |
+| `src/main/relay.js` | (v0.21) the player's relay (TURN): Cloudflare's with their own key (a pass asked for a day at a time) or their own server, its secret kept locked; given to the connections window before each new connection |
 | `src/main/upnp.js` | (v0.14) asking the router to open the door's port (UPnP), and this home's address (STUN) |
 | `src/net/` | the hidden window the direct connections live in (WebRTC), and `seal.js`, the second way in's lock |
 | `src/main/translate.js` | (v0.15) translating chat on this computer: getting a language (checked by its fingerprint), the engine in a worker thread (at most three languages loaded), lines through English |

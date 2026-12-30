@@ -19,9 +19,9 @@ join with the host's OK, talk in channels and private messages, share pictures a
 - **Joining:** a member asks (from the host's profile in the room, or with an invite they were given); the host,
   or a moderator, sees the ask with the name and member number and lets them in or not. The host's BC blacklist
   counts as a ban.
-- **What can't connect directly:** some networks (strict phone carriers, some workplaces) block direct
-  connections. Those will get a second way in later: the host opens a port, or runs a tunnel, and gives out a
-  link. That one shows the host's address to members, so it's off unless the host turns it on.
+- **What can't connect directly:** some networks (strict phone carriers, some workplaces, homes far apart or
+  sharing one address) block direct connections. Those have a relay (0.21, either side's own) and a second way in
+  (0.14: the host's door, or 0.20: Cloudflare's tunnel to it).
 
 ### Inside a server
 
@@ -90,6 +90,21 @@ join with the host's OK, talk in channels and private messages, share pictures a
    on the server's button with a 🔔); a member whose knock fails is told why (`cant`: "direct", "door" or "nodoor")
    with what would help; and the detached chat window may now ask for the door's settings (it showed the door off
    and couldn't change it).
+   **0.21.0:** a relay (TURN), the steadier way for homes that can't meet directly; the tunnel and the door stay as
+   other ways in. src/main/relay.js keeps one per client: off, Cloudflare's relay with the player's own TURN key,
+   or any TURN server (up to four `turn:`/`turns:` addresses, never port 53, with a user name and password). The key
+   secret or password is locked with the system keyring (safeStorage; not kept if it can't be) and shown only by its
+   last four letters. For Cloudflare the client POSTs `{"ttl":86400}` to
+   `rtc.live.cloudflare.com/v1/turn/keys/<id>/credentials/generate-ice-servers` with the secret as Bearer, keeps the
+   pass till two hours before it runs out, and takes three of its addresses (turn 3478 UDP and TCP, turns 443); a
+   refused key is said on the panel and Cloudflare isn't asked again for five minutes (a test asks at once). Before
+   each new connection (a member dialling, a host taking an offer) servers.js gives the connections window the STUN
+   helpers plus the relay (`ice`, only when the list changed); WebRTC still tries direct first and uses the relay
+   only when that won't meet. One side's relay is enough: the other side's client reaches it from its own. On open
+   the window says which way it went (`path`, from the selected candidate pair: "relay" if either end's candidate
+   is a relay), shown as 🛰 beside the host's number. "Test it" (`probe`) has the window ask the relay for an
+   address of its own with `iceTransportPolicy: "relay"` and reports how it reached it (UDP, TCP or TLS) or why
+   not; nothing else is sent. Phones join through the other side's relay; setting one is on a computer for now.
 
 ## Translating chat
 

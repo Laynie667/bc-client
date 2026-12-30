@@ -52,6 +52,7 @@ const { createTabs } = require("./tabs");
 const { createTools } = require("./tools");
 const { createStudioPack } = require("./studiopack");
 const { createTunnel } = require("./tunnel");
+const { createRelay } = require("./relay");
 const { createFitStore } = require("./fitstore");
 const Report = require("./report");
 const Q = require("./quick");
@@ -421,7 +422,9 @@ app.whenReady().then(async () => {
   const { createServers } = require("./servers");
   // (v0.20) Cloudflare's tunnel, for a host whose internet shares one address between homes (src/main/tunnel.js)
   const tunnel = createTunnel({ dir: dataDir, log: (k, s) => { try { logbook.event(null, k, s); } catch (e) { /* fine */ } } });
-  const servers = createServers({ dir: dataDir, games, netWindow: makeNetWin, tunnel,
+  // (v0.21) a relay for long distances, with the player's own key (src/main/relay.js)
+  const relay = createRelay({ dir: dataDir, safeStorage, log: (k, s) => { try { logbook.event(null, k, s); } catch (e) { /* fine */ } } });
+  const servers = createServers({ dir: dataDir, games, netWindow: makeNetWin, tunnel, relay,
     me: (acct) => (chatStore.meta(acct) || {}).me,
     emit: (d) => { for (const wc of chatPages()) wc.send("L:srv", d); },
     log: (k, s) => { try { logbook.event(null, k, s); } catch (e) { /* fine */ } } });
@@ -652,7 +655,7 @@ app.whenReady().then(async () => {
   // the home window may ask anything below; a popped-out game's own bar only a few things, and only about its own game
   const BAR_ASKS = new Set(["state", "stage", "tab-menu", "pop-in", "quick", "show-home", "close", "reload", "tab"]);
   const CHAT_ASKS = new Set(["state", "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-dock", "chat-folder", "tab", "srv-list", "srv-get", "srv-host", "srv-stop", "srv-join", "srv-do", "srv-dm", "media-find",
-    "srv-ticket", "srv-share", "srv-fetch", "srv-door", "srv-tunnel-get", "srv-tunnel-check", "srv-tunnel-remove", "tr-langs", "tr-get", "tr-cancel", "tr-drop", "tr-text", "tr-spotter", "tr-others", "tr-key-info", "tr-key-set", "tr-key-test"]);
+    "srv-ticket", "srv-share", "srv-fetch", "srv-door", "srv-tunnel-get", "srv-tunnel-check", "srv-tunnel-remove", "relay-get", "relay-set", "relay-test", "relay-remove", "tr-langs", "tr-get", "tr-cancel", "tr-drop", "tr-text", "tr-spotter", "tr-others", "tr-key-info", "tr-key-set", "tr-key-test"]);
   const L = (name, fn) => ipcMain.handle("L:" + name, async (e, ...a) => {
     if (home && !home.isDestroyed() && e.sender === home.webContents) return fn(...a);
     if (chatWin && !chatWin.isDestroyed() && e.sender === chatWin.webContents) { if (CHAT_ASKS.has(name)) return fn(...a); throw new Error("the chat window can't ask that"); }
@@ -867,6 +870,17 @@ app.whenReady().then(async () => {
   L("srv-tunnel-get", () => servers.tunnelGet());
   L("srv-tunnel-check", () => servers.tunnelCheck());
   L("srv-tunnel-remove", () => servers.tunnelRemove());
+  // (v0.21) the relay: what's kept (never the secret or password), setting it, testing it, taking it away
+  L("relay-get", () => relay.info());
+  L("relay-set", async (o) => {
+    o = o && typeof o === "object" ? o : {};
+    const r = await relay.set({ kind: String(o.kind || "").slice(0, 20), ...(o.id !== undefined ? { id: String(o.id).slice(0, 80) } : {}), ...(o.secret !== undefined ? { secret: String(o.secret).slice(0, 300) } : {}),
+      ...(o.urls !== undefined ? { urls: String(o.urls).slice(0, 900) } : {}), ...(o.user !== undefined ? { user: String(o.user).slice(0, 130) } : {}), ...(o.password !== undefined ? { password: String(o.password).slice(0, 260) } : {}) });
+    servers.relayChanged();
+    return r;
+  });
+  L("relay-test", async () => { const r = await servers.relayProbe(); return { ...r, info: relay.info() }; });
+  L("relay-remove", (kind) => { const r = relay.remove(String(kind || "")); servers.relayChanged(); return r; });
   // (v0.13) sharing your own files. The page never names a file on this computer: it gets a one-time ticket for one the
   // person picked in the file box or dropped (the preload makes that ticket from the real file, which a page's own
   // script can't make up), or sends the bytes of a picture they pasted.

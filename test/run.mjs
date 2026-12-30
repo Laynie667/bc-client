@@ -1635,5 +1635,99 @@ createServer((req, res) => { if (req.url.startsWith("/__studio/fits/")) return r
   }
 }
 
+// ── (v0.21) a relay, for long distances (relay.js): the player's own Cloudflare key or relay server, given to the
+// connections window before each new connection; which way a connection went; a test that asks the relay ──
+{
+  const { createRelay, readCf, ownUrls, STUN } = require("../src/main/relay.js");
+  const { createServers } = require("../src/main/servers.js");
+  const until = async (f, ms = 4000) => { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > ms) return false; await new Promise((r) => setTimeout(r, 10)); } return true; };
+  const safe = { isEncryptionAvailable: () => true, encryptStringAsync: async (s) => Buffer.from("LOCKED:" + Buffer.from(s).toString("hex")), decryptStringAsync: async (b) => Buffer.from(String(b).slice(7), "hex").toString() };
+  ok(ownUrls("turn:relay.example.net:3478 turns:relay.example.net:443?transport=tcp").ok && !ownUrls("http://x.net").ok && !ownUrls("turn:x.net:53").ok && !ownUrls("").ok && !ownUrls("turn:a:1 turn:b:1 turn:c:1 turn:d:1 turn:e:1").ok,
+    "a relay's own addresses: turn: or turns: only, never port 53, four at most");
+  const cfAns = { iceServers: [{ urls: ["stun:stun.cloudflare.com:3478", "stun:stun.cloudflare.com:53"] }, { urls: ["turn:turn.cloudflare.com:3478?transport=udp", "turn:turn.cloudflare.com:3478?transport=tcp", "turns:turn.cloudflare.com:5349?transport=tcp",
+    "turn:turn.cloudflare.com:53?transport=udp", "turn:turn.cloudflare.com:80?transport=tcp", "turns:turn.cloudflare.com:443?transport=tcp"], username: "u".repeat(40), credential: "c".repeat(40) }] };
+  const rc = readCf(cfAns);
+  ok(rc && rc.urls.join() === "turn:turn.cloudflare.com:3478?transport=udp,turn:turn.cloudflare.com:3478?transport=tcp,turns:turn.cloudflare.com:443?transport=tcp" && rc.username.length === 40,
+    "Cloudflare's answer: three of its relay addresses (UDP, TCP, and TLS on 443), never port 53", rc);
+  ok(readCf({ iceServers: { urls: ["turn:turn.cloudflare.com:3478?transport=udp"], username: "abc", credential: "def" } }).urls.length === 1 && !readCf({ iceServers: [{ urls: ["turn:x:3478"] }] }) && !readCf(null),
+    "...its older answer too; one with no pass in it gives nothing");
+  const rdir = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-"));
+  let clock = 1000000, asked = [], answer = () => ({ ok: true, status: 201, json: async () => cfAns });
+  const RL = createRelay({ dir: rdir, safeStorage: safe, now: () => clock, fetchImpl: async (url, o) => { asked.push({ url, o }); return answer(); } });
+  ok(RL.info().kind === "off" && JSON.stringify(await RL.ice()) === JSON.stringify(STUN) && !asked.length, "no relay: just the usual address-finders, and nothing asked of anyone");
+  ok(!(await RL.set({ kind: "cloudflare", id: "short", secret: "k1" + "x".repeat(40) })).ok && !(await RL.set({ kind: "cloudflare", id: "a".repeat(32) })).ok && !(await RL.set({ kind: "cloudflare" })).ok,
+    "...a key ID that doesn't look like one, or no secret, isn't taken");
+  const KID = "0123456789abcdef0123456789abcdef", SECRET = "k1" + "Zq9".repeat(20);
+  const s1 = await RL.set({ kind: "cloudflare", id: KID, secret: SECRET });
+  const settle = () => new Promise((r) => setTimeout(r, 90));   // (saves wait 50 ms)
+  await settle(); const kept = fs.readFileSync(path.join(rdir, "relay.json"), "utf8");
+  ok(s1.ok && s1.info.kind === "cloudflare" && s1.info.cf.tail === SECRET.slice(-4) && !JSON.stringify(s1.info).includes(SECRET) && !kept.includes(SECRET), "a Cloudflare key: kept locked, only its last four letters shown", s1.info);
+  const i1 = await RL.ice();
+  ok(asked.length === 1 && asked[0].url === "https://rtc.live.cloudflare.com/v1/turn/keys/" + KID + "/credentials/generate-ice-servers" && asked[0].o.method === "POST"
+    && asked[0].o.headers.authorization === "Bearer " + SECRET && JSON.parse(asked[0].o.body).ttl === 86400, "...a pass is asked of Cloudflare only, with the key's secret, for a day", asked[0] && { url: asked[0].url, body: asked[0].o.body });
+  ok(i1.length === 2 && i1[1].username === "u".repeat(40) && i1[1].urls.length === 3 && RL.info().ready, "...and the connections are given the relay with it");
+  await RL.ice(); clock += 20 * 3600 * 1000; await RL.ice();
+  ok(asked.length === 1, "...the pass is kept while it's good");
+  clock += 3 * 3600 * 1000; await RL.ice();
+  ok(asked.length === 2, "...and asked again before it runs out");
+  answer = () => ({ ok: false, status: 401, json: async () => ({}) });
+  const r2 = await RL.set({ kind: "cloudflare", id: KID, secret: "k1" + "Wrong".repeat(8) });
+  const i2 = await RL.ice();
+  ok(r2.ok && JSON.stringify(i2) === JSON.stringify(STUN) && /didn't accept that key/.test(RL.info().why), "a key Cloudflare won't take: no relay, and the panel's told why", RL.info());
+  await RL.ice(); await RL.ice();
+  ok(asked.length === 3, "...and Cloudflare isn't asked again straight away");
+  answer = () => ({ ok: true, status: 201, json: async () => cfAns });
+  ok((await RL.ice({ fresh: true })).length === 2 && asked.length === 4 && !RL.info().why, "...a test asks again at once");
+  ok((await RL.set({ kind: "cloudflare", id: KID, secret: "" })).ok && (await RL.ice()).length === 2 && asked.length === 4, "...saving with the secret left blank keeps the one kept");
+  ok(!(await RL.set({ kind: "own", urls: "http://nope", user: "a", password: "b" })).ok && !(await RL.set({ kind: "own" })).ok, "another relay: a wrong address, or nothing put in, isn't taken");
+  const s3 = await RL.set({ kind: "own", urls: "turn:relay.example.net:3478", user: "moo", password: "hay-bale-pw" });
+  const i3 = await RL.ice(); await settle();
+  ok(s3.ok && s3.info.own.tail === "e-pw" && !fs.readFileSync(path.join(rdir, "relay.json"), "utf8").includes("hay-bale-pw") && i3[1].credential === "hay-bale-pw" && i3[1].username === "moo" && asked.length === 4,
+    "...a relay of your own: its password kept locked, and given only to the connections window", s3.info);
+  ok((await RL.set({ kind: "cloudflare" })).ok && RL.info().kind === "cloudflare" && RL.info().own, "...switching between them keeps both");
+  ok(RL.remove("cloudflare").ok && RL.info().kind === "off" && !RL.info().cf && RL.info().own && RL.remove("own").ok && !RL.info().own, "taken away: gone from this computer, and the relay's off");
+  await settle();
+  ok(!/Zq9|hay-bale/.test(fs.readFileSync(path.join(rdir, "relay.json"), "utf8")), "...nothing of either left in the file");
+
+  // a host and a member, the member with a relay set
+  const S = {}, peer = { A: { me: 100, name: "Hosty", acct: "h1" }, B: { me: 200, name: "Pip", acct: "m1" } };
+  const sent = { A: [], B: [] }, dir = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-"));
+  let pathIs = "relay", probeSays = { ok: true, via: "tcp" };
+  const net = (who) => () => {
+    setImmediate(() => S[who].fromNet("ready", {}));
+    return { isDestroyed: () => false, destroy() {}, webContents: { isLoading: () => false, send(_c, type, d) {
+      sent[who].push(type === "ice" ? "ice:" + d.servers.length : type);
+      if (type === "probe") setImmediate(() => S[who].fromNet("probe", { id: d.id, ...probeSays }));
+      if (type === "dial") setImmediate(() => S[who].fromNet("signal", { key: d.key, kind: "offer", sdp: "offer-sdp" }));
+      if (type === "offer") setImmediate(() => S[who].fromNet("signal", { key: d.key, kind: "answer", sdp: "answer-sdp" }));
+      if (type === "answer") setImmediate(() => { S[who].fromNet("open", { key: d.key, path: pathIs }); S.A.fromNet("open", { key: "h|h1|200", path: pathIs }); });
+      if (type === "send") { const [side] = d.key.split("|"); setImmediate(() => side === "m" ? S.A.fromNet("data", { key: "h|h1|200", text: d.text }) : S.B.fromNet("data", { key: "m|m1|100", text: d.text })); }
+    } } };
+  };
+  const RB = { ice: async () => [...STUN, { urls: ["turn:relay.example.net:3478"], username: "u", credential: "c" }], info: () => ({ why: "" }) };
+  const mk = (who, relay) => { const P = peer[who];
+    const x = createServers({ dir: path.join(dir, who), games: { all: () => [], get: () => ({}) }, me: () => ({ member: P.me, name: P.name }), emit: () => {}, log: () => {}, netWindow: net(who), relay,
+      doorOpts: { upnp: false, stun: false, wait: 150, knockGap: 0 } });
+    x.__loop(async (acct, to, data) => { const T2 = Object.keys(peer).find((k) => peer[k].me === to); setImmediate(() => S[T2].fromGame(peer[T2].acct, { from: P.me, name: P.name, black: false, d: JSON.parse(JSON.stringify(data)) })); return { ok: true, how: "room" }; });
+    return x; };
+  S.A = mk("A", null); S.B = mk("B", RB);
+  await S.A.__me("h1", 100, "Hosty"); await S.B.__me("m1", 200, "Pip");
+  S.A.host("h1", "The Barn");
+  S.B.join("m1", 100, "hi");
+  ok(await until(() => (S.B.get("m1", 100) || {}).status === "waiting"), "a member with a relay knocks and gets in", S.B.get("m1", 100));
+  ok(sent.B.indexOf("ice:2") >= 0 && sent.B.indexOf("ice:2") < sent.B.indexOf("dial") && !sent.A.some((s) => s.startsWith("ice")), "...the connections window was given the relay before the connection was made (and a client with no relay is never told any)", sent);
+  ok(S.B.list("m1")[0].via === "relay", "...and it's known the relay carried it", S.B.list("m1")[0]);
+  S.B.act("m1", 100, { t: "forget" }); await new Promise((r) => setTimeout(r, 30));
+  pathIs = "direct"; S.B.join("m1", 100, "again");
+  ok(await until(() => (S.B.get("m1", 100) || {}).status === "waiting") && S.B.list("m1")[0].via === "" && sent.B.lastIndexOf("ice:2") < sent.B.lastIndexOf("dial"), "...a connection that went straight says so", { via: S.B.list("m1")[0].via, sent: sent.B });
+  const pr = await S.B.relayProbe();
+  ok(pr.ok && pr.via === "tcp" && sent.B.includes("probe"), "the relay test asks the relay (in the connections window) and says how it was reached", pr);
+  probeSays = { ok: false, via: "", why: "the relay didn't accept the user name or password" };
+  const pr2 = await S.B.relayProbe();
+  ok(!pr2.ok && /didn't accept/.test(pr2.why), "...and why, when it doesn't answer", pr2);
+  ok(!(await S.A.relayProbe()).ok, "...a client with no relay has none to test");
+  S.A.stop(); S.B.stop();
+}
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
