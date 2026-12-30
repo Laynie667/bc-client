@@ -161,8 +161,9 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
     nodoor: T.k("your network and the host's couldn't connect directly, and the host has no second way in"),
     door: T.k("your network and the host's couldn't connect directly, nor through the host's second way in"),
     direct: T.k("your network and the host's couldn't connect directly"),
+    tunnel: T.k("your network and the host's couldn't connect directly, and the host's Cloudflare tunnel was still starting"),
   };
-  const cantWhy = (l, byDoor) => (byDoor || (l.alt && l.alt.tried) ? "door" : l.alt ? "direct" : "nodoor");
+  const cantWhy = (l, byDoor) => (byDoor || (l.alt && l.alt.tried) ? "door" : l.alt ? "direct" : l.tunWait ? "tunnel" : "nodoor");
 
   // (v0.20) knocks this client heard as a host that haven't got in (yet): so the host sees somebody's trying, and why
   // it didn't work when it doesn't (before, a knock that never connected left the host seeing nothing at all)
@@ -184,7 +185,9 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
     const e = knocks.get(acct + "|" + mn); if (!e || e.state === "failed") return;
     if (!d.door && e.state === "connecting" && doorInfo.urls.length) return knockSet(acct, mn, { state: "door" });
     knockSet(acct, mn, { state: "failed", why: d.door || e.state === "door" ? T.k("your network and theirs couldn't connect directly, and they couldn't reach your second way in either")
-      : doorInfo.urls.length ? T.k("your network and theirs couldn't connect directly") : T.k("your network and theirs couldn't connect directly, and your second way in is off") });
+      : doorInfo.urls.length ? T.k("your network and theirs couldn't connect directly")
+      : viaTunnel() && door.isOpen ? T.k("your network and theirs couldn't connect directly, and your Cloudflare tunnel wasn't up yet (they try again by themselves)")
+      : T.k("your network and theirs couldn't connect directly, and your second way in is off") });
   }
   const knocksOf = (acct) => [...knocks].filter(([k]) => k.startsWith(acct + "|")).map(([, e]) => ({ mn: e.mn, name: e.name, at: e.at, state: e.state, why: e.why }));
 
@@ -232,7 +235,7 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
     const l = links.get(acct + "|" + from);
     if (!l || l.cid !== cid) return;
     if (d.k === "answer") {
-      l.answered = true;
+      l.answered = true; l.tunWait = d.wt === 1;
       // (v0.14) the host's door, if it's open: knock there if the direct connection hasn't come up in a few seconds
       if (Array.isArray(d.w) && typeof d.x === "string" && l.eph) {
         l.alt = { urls: d.w.filter((u) => typeof u === "string").map((u) => str(u, 200)).slice(0, 4), x: str(d.x, 120), cid, tried: false };
@@ -268,6 +271,8 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
   // the host's answer: the door's addresses and the host's half of this knock's key, when the door's open and the member
   // can use it (a member from before 0.14 sends no key half, and gets nothing)
   async function doorFor(key, mn, p) {
+    // (v0.20) the tunnel's still being put up by Cloudflare: no address to give yet, and the member's told why
+    if (viaTunnel() && door.isOpen && !doorInfo.urls.length) return { wt: 1 };
     if (!door.isOpen || !p.x || !doorInfo.urls.length) return {};
     try {
       const hp = await Seal.pair(), k = await Seal.secret(hp.priv, p.x, p.cid);
@@ -303,9 +308,12 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
   }
   const emitDoor = () => emit({ door: doorGet() });
   function doorGet() { return { conf: { ...doorConf }, info: { ...doorInfo, lan: [...doorInfo.lan], urls: [...doorInfo.urls] }, hosting: hosted.size > 0, tunnel: tunnel ? tunnel.info() : null }; }
+  // one at a time, in the order asked (0.20: before, a third ask while one ran was chained to the first, beside the second)
   function doorSync() {
-    if (syncing) return syncing.then(() => doorSync2());
-    return (syncing = doorSync2().finally(() => { syncing = null; }));
+    const run = () => doorSync2();
+    const mine = (syncing || Promise.resolve()).then(run, run).finally(() => { if (syncing === mine) syncing = null; });
+    syncing = mine;
+    return mine;
   }
   async function doorSync2() {
     const want = !!doorConf.on && hosted.size > 0;
@@ -458,7 +466,7 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
   function dial(l) {
     if (l.local || l.status === "no") return;
     l.cid = nodeCrypto.randomBytes(8).toString("hex");
-    l.status = "dialing"; l.why = ""; l.cant = ""; l.answered = false; l.tries = (l.tries || 0) + 1; l.nextAt = now() + backoff(l);
+    l.status = "dialing"; l.why = ""; l.cant = ""; l.answered = false; l.tunWait = false; l.tries = (l.tries || 0) + 1; l.nextAt = now() + backoff(l);
     // (v0.14) a new half of a key for the host's door, for this knock only
     clearTimeout(l.altT); l.alt = null; l.eph = null; l.via = "";
     l.ephP = Seal.pair().then((p) => { l.eph = p; return p; }, () => null);

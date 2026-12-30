@@ -18,6 +18,7 @@ const fsp = require("node:fs/promises");
 const path = require("node:path");
 const crypto = require("node:crypto");
 const { spawn, execFile } = require("node:child_process");
+const { T } = require("../launcher/i18n.js");
 
 const REPO = "cloudflare/cloudflared";
 const API = "https://api.github.com/repos/" + REPO + "/releases/latest";
@@ -25,6 +26,22 @@ const FROM = "https://github.com/" + REPO + "/releases/download/";
 const URL_RE = /https:\/\/[a-z0-9]+(?:-[a-z0-9]+)*\.trycloudflare\.com\b/;
 const MAX_SIZE = 150 * 1048576;
 const BACKOFF = [5000, 15000, 60000, 300000];
+// (a new quick tunnel's name isn't in the internet's address book straight away: a minute or two, sometimes longer. A
+// member who looks it up too early is told it doesn't exist, and their computer believes that for a while. So the
+// address is only given out once Cloudflare routes it, asked of Cloudflare's own front door, by its numbers, so nothing
+// on this computer remembers a "not yet" either. If it isn't routed after this long, a new tunnel is asked for.)
+const PUBLISH_EVERY = [3000, 5000, 10000, 15000], PUBLISH_GIVE_UP = 8 * 60000;
+// is the door answering through Cloudflare yet? (the door answers plain web asks with 404 "BC Client")
+function probeDefault(host) {
+  return require("node:dns").promises.resolve4("trycloudflare.com").catch(() => require("node:dns").promises.lookup("trycloudflare.com", { all: true }).then((a) => a.filter((x) => x.family === 4).map((x) => x.address)))
+    .then((ips) => new Promise((res) => {
+      if (!ips || !ips.length) return res("no Cloudflare address");
+      const q = require("node:https").request({ host: ips[0], servername: host, path: "/", headers: { host, "user-agent": "BC-Client" }, timeout: 8000 }, (r) => {
+        let b = ""; r.setEncoding("utf8"); r.on("data", (d) => { if (b.length < 200) b += d; }); r.on("end", () => res(r.statusCode === 404 && /BC Client/.test(b) ? "up" : String(r.statusCode)));
+      });
+      q.on("timeout", () => q.destroy(new Error("timed out"))); q.on("error", (e) => res(e.code || e.message)); q.end();
+    }));
+}
 
 // Cloudflare's file for this computer ("" where it makes none: phones)
 function assetFor(platform, arch) {
@@ -72,7 +89,7 @@ function procNameDefault(pid, platform = process.platform) {
 }
 
 function createTunnel({ dir, fetchImpl = (...a) => globalThis.fetch(...a), spawnImpl = spawn, untar = untarDefault, platform = process.platform, arch = process.arch, log = () => {}, now = () => Date.now(), backoff = BACKOFF,
-  procName = (pid) => procNameDefault(pid, platform), killImpl = (pid) => process.kill(pid) } = {}) {
+  procName = (pid) => procNameDefault(pid, platform), killImpl = (pid) => process.kill(pid), probe = probeDefault, publishEvery = PUBLISH_EVERY, publishGiveUp = PUBLISH_GIVE_UP } = {}) {
   const root = path.join(dir, "tunnel");
   const exe = path.join(root, platform === "win32" ? "cloudflared.exe" : "cloudflared");
   const metaFile = path.join(root, "current.json");
@@ -86,7 +103,7 @@ function createTunnel({ dir, fetchImpl = (...a) => globalThis.fetch(...a), spawn
   }).catch(() => false);
   const home = path.join(root, "home");
   const name = assetFor(platform, arch);
-  const S = { busy: false, got: 0, total: 0, error: "", latest: null, checkedAt: 0, state: "off", url: "", why: "", child: null, port: 0, tries: 0, timer: null };
+  const S = { busy: false, got: 0, total: 0, error: "", latest: null, checkedAt: 0, state: "off", url: "", why: "", child: null, port: 0, tries: 0, timer: null, pending: "", pubAt: 0, pubT: null, gaveUp: false };
   const watchers = new Set();
   const told = () => { for (const fn of watchers) { try { fn(info()); } catch (e) { /* fine */ } } };
   const readMeta = () => { try { const m = JSON.parse(fs.readFileSync(metaFile, "utf8")); return m && typeof m === "object" ? m : null; } catch (e) { return null; } };
@@ -96,7 +113,7 @@ function createTunnel({ dir, fetchImpl = (...a) => globalThis.fetch(...a), spawn
     const m = have(), L = S.latest;
     return { can: !!name, name, have: !!m, version: m ? m.version : "", size: m ? m.size : 0, latest: L ? { version: L.version, size: L.size } : null,
       newer: !!(m && L && L.version !== m.version), busy: S.busy, progress: S.total ? Math.min(1, S.got / S.total) : 0, error: S.error,
-      state: S.state, url: S.url, why: S.why };
+      state: S.state, url: S.url, why: S.why, waiting: S.state === "publishing" ? Math.max(0, now() - S.pubAt) : 0 };
   }
   async function check() {
     if (!name) throw new Error("Cloudflare makes no cloudflared for this computer");
@@ -182,7 +199,7 @@ function createTunnel({ dir, fetchImpl = (...a) => globalThis.fetch(...a), spawn
       const lines = buf.split(/\r?\n/); buf = lines.pop();
       for (const line of lines) {
         const m = URL_RE.exec(line);
-        if (m && S.child === child && S.url !== m[0]) { S.url = m[0]; S.state = "up"; S.tries = 0; S.why = ""; log("servers", "the tunnel is up"); told(); }
+        if (m && S.child === child && S.pending !== m[0] && S.url !== m[0]) { S.pending = m[0]; S.url = ""; S.state = "publishing"; S.pubAt = now(); S.why = ""; log("servers", "the tunnel is connected; waiting for Cloudflare to put its address up"); told(); published(child, m[0], 0); }
         if (/\b(ERR|error|failed)\b/i.test(line)) lastErr = line.replace(/^\S+\s+(ERR|INF|WRN)\s+/, "").trim().slice(0, 200);
       }
     };
@@ -192,9 +209,23 @@ function createTunnel({ dir, fetchImpl = (...a) => globalThis.fetch(...a), spawn
     child.on("exit", (code) => ended(child, lastErr || "cloudflared stopped (" + code + ")"));
   }
   const forget = () => { try { fs.rmSync(pidFile, { force: true }); } catch (e) { /* fine */ } };
+  // ask Cloudflare's front door till the door answers through it; then the address is given out
+  function published(child, url, n) {
+    clearTimeout(S.pubT);
+    S.pubT = setTimeout(async () => {
+      if (S.child !== child || S.pending !== url) return;
+      let r = ""; try { r = await probe(url.replace(/^https:\/\//, "")); } catch (e) { r = String(e && e.message || e); }
+      if (S.child !== child || S.pending !== url) return;
+      if (r === "up") { S.url = url; S.pending = ""; S.state = "up"; S.tries = 0; S.why = ""; log("servers", "the tunnel is up (" + Math.round((now() - S.pubAt) / 1000) + " s after it connected)"); told(); return; }
+      if (now() - S.pubAt >= publishGiveUp) { log("servers", "Cloudflare didn't put the tunnel's address up; asking for a new one"); S.pending = ""; S.gaveUp = true; try { child.kill(); } catch (e) { /* gone */ } return; }
+      published(child, url, n + 1);
+    }, publishEvery[Math.min(n, publishEvery.length - 1)]);
+    S.pubT.unref?.();
+  }
   function ended(child, why) {
     if (child && S.child !== child) return;
-    S.child = null; S.url = ""; forget();
+    S.child = null; S.url = ""; S.pending = ""; clearTimeout(S.pubT); forget();
+    if (S.gaveUp) { S.gaveUp = false; why = T.k("Cloudflare didn't put its address up in time; a new one's asked for"); S.tries = 0; }
     if (!S.port) { S.state = "off"; S.why = ""; told(); return; }
     const wait = backoff[Math.min(S.tries, backoff.length - 1)]; S.tries++;
     S.state = "down"; S.why = str(why); told();
@@ -203,7 +234,7 @@ function createTunnel({ dir, fetchImpl = (...a) => globalThis.fetch(...a), spawn
   }
   function stop() {
     S.port = 0; clearTimeout(S.timer); S.timer = null;
-    const c = S.child; S.child = null; S.url = "";
+    const c = S.child; S.child = null; S.url = ""; S.pending = ""; clearTimeout(S.pubT);
     if (c) { try { c.kill(); } catch (e) { /* gone */ } forget(); }
     if (S.state !== "off") { S.state = "off"; S.why = ""; told(); }
   }

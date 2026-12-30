@@ -77,7 +77,13 @@ join with the host's OK, talk in channels and private messages, share pictures a
    streamed to a .part file and kept only if the sha256 matches; a Mac's .tgz unpacked after the check), and runs
    `cloudflared tunnel --no-autoupdate --url http://127.0.0.1:<port>` with a small environment and a HOME of its own,
    reading the trycloudflare.com address from its output, restarting with backoff (5 s, 15 s, 1 min, 5 min) if it
-   stops. In tunnel mode the door binds 127.0.0.1, no UPnP or STUN is asked, and the answer's `w` holds only
+   stops. A new quick tunnel's name isn't routed (or in DNS) at once: in the live test it took from about 2½ minutes
+   to over 6, and a resolver asked too early caches the NXDOMAIN (trycloudflare.com's SOA minimum is 60 s, but this
+   PC kept saying "not found" for 2½ minutes). So the address is held ("publishing") till a request straight to
+   Cloudflare's front door, by its IP with the tunnel's name as SNI and Host, gets the door's own 404 "BC Client"
+   (Cloudflare says 530 before then); nothing looks the name up meanwhile. Unrouted after 8 minutes, cloudflared is
+   restarted for a new name. A knock in that time gets `wt: 1` in the answer (no `w`), and the member's `cant` is
+   "tunnel". In tunnel mode the door binds 127.0.0.1, no UPnP or STUN is asked, and the answer's `w` holds only
    `wss://<tunnel>/bcc`; the seal is unchanged, so Cloudflare passes only sealed bytes. Also: the host keeps knocks
    (offer seen → "connecting", the door → "trying your second way in", then gone on hello or "failed" with a reason
    for 15 minutes), the window is told of each (a note on screen; asks from any account get one too, and both count

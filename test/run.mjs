@@ -1462,7 +1462,9 @@ createServer((req, res) => { if (req.url.startsWith("/__studio/fits/")) return r
   const kids = [];
   const spawnImpl = (exe, args, opts) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); Object.assign(c, { exe, args, opts, killed: false }); c.kill = () => { c.killed = true; setImmediate(() => c.emit("exit", null)); }; kids.push(c); return c; };
   const tdir = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-"));
-  const TU = createTunnel({ dir: tdir, fetchImpl, spawnImpl, platform: "win32", arch: "x64", backoff: [30, 60] });
+  const probes = [], probeSays = ["530", "530"];
+  const TU = createTunnel({ dir: tdir, fetchImpl, spawnImpl, platform: "win32", arch: "x64", backoff: [30, 60], publishEvery: [20, 20],
+    probe: async (host) => { probes.push(host); return probeSays.length ? probeSays.shift() : "up"; } });
   ok(TU.info().can && !TU.info().have && TU.start(5000).ok === false && TU.info().state === "need" && !kids.length, "...before it's downloaded nothing runs, and the panel's told it's needed");
   body = Buffer.concat([prog.subarray(0, prog.length - 1), Buffer.from([prog[prog.length - 1] ^ 1])]);
   const g1 = await TU.get();
@@ -1478,14 +1480,24 @@ createServer((req, res) => { if (req.url.startsWith("/__studio/fits/")) return r
   ok(k1.args.join(" ") === "tunnel --no-autoupdate --url http://127.0.0.1:4321" && k1.opts.env.HOME === home && k1.opts.env.USERPROFILE === home && !("BCC_TEST_SECRET" in k1.opts.env),
     "...as a quick tunnel to this computer, with a home of its own and not the client's whole environment", { args: k1.args, env: Object.keys(k1.opts.env) });
   k1.stderr.emit("data", "2026-12-30T10:00:00Z INF Requesting new quick Tunnel on trycloudflare.com...\n2026-12-30T10:00:01Z INF |  https://moo-barn-hay-loft.trycloudflare.com    |\n");
-  ok(TU.info().state === "up" && TU.url === "https://moo-barn-hay-loft.trycloudflare.com", "...its address is read from what it says", TU.info());
+  ok(TU.info().state === "publishing" && TU.url === "", "...its address is read from what it says, but not given out while Cloudflare's still putting it up", TU.info());
+  ok(await until(() => TU.info().state === "up") && TU.url === "https://moo-barn-hay-loft.trycloudflare.com" && probes.length === 3 && probes.every((p) => p === "moo-barn-hay-loft.trycloudflare.com"),
+    "...given out once the door answers through Cloudflare (asked by name of Cloudflare's front door)", { probes, info: TU.info() });
   k1.stderr.emit("data", "2026-12-30T10:00:02Z ERR failed to sustain connection\n"); k1.emit("exit", 1);
   ok(TU.info().state === "down" && TU.url === "" && /failed to sustain/.test(TU.info().why), "...when it stops, the panel's told why", TU.info());
   ok(await until(() => kids.length === 2), "...and it starts again by itself");
   kids[1].stdout.emit("data", "https://second-try.trycloudflare.com\n");
-  ok(TU.url === "https://second-try.trycloudflare.com", "...with its new address");
+  ok(await until(() => TU.url === "https://second-try.trycloudflare.com"), "...with its new address");
   TU.stop();
   ok(kids[1].killed && TU.info().state === "off" && TU.url === "", "...stopped: the program ends");
+  // Cloudflare never routes it: after a while a new tunnel is asked for
+  const kids3 = [];
+  const TG = createTunnel({ dir: tdir, fetchImpl, spawnImpl: (...a) => { const c = spawnImpl(...a); kids3.push(c); return c; }, platform: "win32", arch: "x64", backoff: [30, 60],
+    publishEvery: [10], publishGiveUp: 60, probe: async () => "530" });
+  TG.start(4321); kids3[0].stdout.emit("data", "https://never-routed.trycloudflare.com\n");
+  ok(await until(() => kids3[0].killed && TG.info().state === "down") && /didn't put its address up/.test(TG.info().why) && TG.url === "", "...if Cloudflare never routes the address, it's let go, and the panel's told why", TG.info());
+  ok(await until(() => kids3.length === 2), "...and a new one's asked for");
+  TG.stop();
   ok(URL_RE.exec("x https://ab-cd.trycloudflare.com.example.net/") [0] === "https://ab-cd.trycloudflare.com" && !URL_RE.test("https://example.net/trycloudflare.com"), "...only a trycloudflare.com address is ever taken from it");
   // a Mac's comes packed
   const ddir = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-")), MAC = "cloudflared-darwin-arm64.tgz";
@@ -1515,7 +1527,7 @@ createServer((req, res) => { if (req.url.startsWith("/__studio/fits/")) return r
   // two clients: a host and a member (the game's part stood in for, as in the v0.14 test)
   const free = await new Promise((res) => { const s = http.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-"));
-  const S = {}, peer = { A: { me: 100, name: "Hosty", acct: "h1" }, B: { me: 200, name: "Pip", acct: "m1" }, C: { me: 300, name: "Fern", acct: "m2" } };
+  const S = {}, peer = { A: { me: 100, name: "Hosty", acct: "h1" }, B: { me: 200, name: "Pip", acct: "m1" }, C: { me: 300, name: "Fern", acct: "m2" }, D: { me: 700, name: "Gus", acct: "m3" } };
   let direct = true, doorAt = ""; const signals = [], emits = [];
   const net = (who) => () => {
     setImmediate(() => S[who].fromNet("ready", {}));
@@ -1531,9 +1543,10 @@ createServer((req, res) => { if (req.url.startsWith("/__studio/fits/")) return r
   const other = (who, key) => { const [side, , n] = key.split("|");
     if (side === "m") return ["A", "h|h1|" + peer[who].me];
     const T2 = Object.keys(peer).find((k) => peer[k].me === Number(n)); return [T2, "m|" + peer[T2].acct + "|100"]; };
+  let fakeHold = false;
   const fake = (() => { let url = "", started = 0, stops = 0; const w = new Set();
     const info = () => ({ can: true, name: WIN, have: true, version: "2026.12.2", state: url ? "up" : "off", url, latest: null, newer: false, busy: false, progress: 0, error: "", why: "" });
-    return { info, watch: (f) => w.add(f), start(p) { started = p; setTimeout(() => { url = "https://moo-barn.trycloudflare.com"; for (const f of w) f(info()); }, 20); return { ok: true }; },
+    return { info, watch: (f) => w.add(f), start(p) { started = p; setTimeout(() => { if (fakeHold) return; url = "https://moo-barn.trycloudflare.com"; for (const f of w) f(info()); }, 20); return { ok: true }; },
       stop() { if (started) stops++; started = 0; url = ""; }, get url() { return url; }, get started() { return started; }, get stops() { return stops; },
       check: async () => ({}), get: async () => ({ ok: true }), remove: async () => ({ ok: true }) }; })();
   const mkS = (who, tunnel) => {
@@ -1591,8 +1604,35 @@ createServer((req, res) => { if (req.url.startsWith("/__studio/fits/")) return r
   ok(await until(() => (S2.get("m2", 100) || {}).status === "off", 8000), "a member who can't reach the door either: the knock ends", { l: S2.get("m2", 100) && { st: S2.get("m2", 100).status, why: S2.get("m2", 100).why }, sig: signals.slice(-4).map((s) => s.from + ":" + s.data.k + ":" + JSON.stringify(s.data.w || "")), door: S.A.doorGet().info });
   ok(S2.get("m2", 100).cant === "door" && /nor through the host's second way in/.test(S2.get("m2", 100).why), "...and they're told it was tried", { cant: S2.get("m2", 100).cant, why: S2.get("m2", 100).why });
   ok(await until(() => (S.A.get("h1", 100).knocks || []).some((k) => k.mn === 300 && k.state === "door")), "...and the host sees them trying the door", S.A.get("h1", 100).knocks);
-  S.A.stop(); S.B.stop(); S2.stop();
+  // a knock while Cloudflare's still putting the tunnel's address up: nothing to give yet, and both sides are told why
+  fakeHold = true; doorAt = "";
+  S.A.doorSet({ tunnel: true }); await S.A.doorSync();
+  await new Promise((r) => setTimeout(r, 60));
+  ok(fake.started && !S.A.doorGet().info.urls.length, "while Cloudflare puts the tunnel's address up, members aren't given one", S.A.doorGet().info);
+  const S4 = mkS("D", null); S.D = S4; await S4.__me("m3", 700, "Gus");
+  signals.length = 0;
+  S4.join("m3", 100, "early");
+  ok(await until(() => (S4.get("m3", 100) || {}).status === "off", 8000), "a member knocking then: the knock ends");
+  const a4 = signals.find((s) => s.from === "A" && s.data.k === "answer");
+  ok(a4 && a4.data.wt === 1 && !a4.data.w, "...the host's answer says its tunnel's still starting (and gives no address)", a4 && a4.data);
+  ok(S4.get("m3", 100).cant === "tunnel" && /tunnel was still starting/.test(S4.get("m3", 100).why), "...so they're told that, not that there's no second way in", { cant: S4.get("m3", 100).cant, why: S4.get("m3", 100).why });
+  ok(await until(() => (S.A.get("h1", 100).knocks || []).some((k) => k.mn === 700 && k.state === "failed" && /tunnel wasn't up yet/.test(k.why))), "...and the host sees it was too early", S.A.get("h1", 100).knocks);
+  S.A.stop(); S.B.stop(); S2.stop(); S4.stop();
   await new Promise((r) => setTimeout(r, 50));
+  // the door's settings changed several times at once: one change after another, never two at the same time
+  {
+    const lines = [], d5 = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-"));
+    const p1 = await new Promise((res) => { const s = http.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); });
+    const p2 = await new Promise((res) => { const s = http.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); });
+    const H = createServers({ dir: d5, games: { all: () => [], get: () => ({}) }, me: () => ({ member: 100, name: "Hosty" }), emit: () => {}, log: (k, s) => lines.push(s), netWindow: net("A"),
+      doorOpts: { bind: "127.0.0.1", upnp: false, stun: false, urls: (p) => ["ws://127.0.0.1:" + p + "/bcc"] } });
+    await H.__me("h1", 100, "Hosty"); H.host("h1", "Busy Barn");
+    H.doorSet({ on: true, port: p1 }); H.doorSet({ port: p2 });
+    await Promise.all([H.doorSync(), H.doorSync(), H.doorSync()]);
+    const opened = lines.filter((s) => /second way in is open/.test(s));
+    ok(opened.length >= 1 && new Set(opened).size === opened.length && opened[opened.length - 1].includes(String(p2)) && H.doorGet().info.port === p2, "the door's settings changed several times at once: each change in turn, never two together", lines);
+    H.stop();
+  }
 }
 
 console.log(`${pass} passed, ${fail} failed`);

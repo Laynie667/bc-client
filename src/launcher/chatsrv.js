@@ -125,7 +125,8 @@ function createSrvView(x) {
     if (d.status === "no") return [h("div", null, "⛔ " + (d.why || T("Not let in."))), h("div", { class: "row" }, h("button", { class: "btn sm", onclick: () => doIt(d.host, { t: "retry" }) }, T("Ask again")), h("button", { class: "btn sm", onclick: () => forget(d) }, T("Remove it")))];
     if (d.status === "off") return [h("div", null, "⚪ " + (d.why ? T("Not connected ({0}). It tries again by itself every so often, while this account's game is open.", T(d.why)) : T("Not connected. It tries again by itself every so often, while this account's game is open."))),
       // (v0.20) two homes whose networks can't meet: what gets round it
-      d.cant === "nodoor" ? h("div", { class: "srv-warn" }, T("The host can turn on “A second way in” (with Cloudflare's tunnel, if their internet shares one address between homes). Or host a server yourself and have them join you."))
+      d.cant === "tunnel" ? h("div", { class: "srv-warn" }, T("The host's Cloudflare tunnel was still starting up: give it a minute or two."))
+        : d.cant === "nodoor" ? h("div", { class: "srv-warn" }, T("The host can turn on “A second way in” (with Cloudflare's tunnel, if their internet shares one address between homes). Or host a server yourself and have them join you."))
         : d.cant ? h("div", { class: "srv-warn" }, T("The host's Cloudflare tunnel gets round this (under “A second way in”). Or host a server yourself and have them join you.")) : null,
       d.cant ? null : h("div", { class: "muted small" }, T("The hello goes through the game: be in the same room as the host, or friends with them both ways.")),
       h("div", { class: "row" }, h("button", { class: "btn sm", onclick: () => doIt(d.host, { t: "retry" }) }, T("Try now")), h("button", { class: "btn sm", onclick: () => forget(d) }, T("Leave it")))];
@@ -477,7 +478,8 @@ function createSrvView(x) {
       : !TU.have ? (TU.latest ? null : T("Asking GitHub about Cloudflare's cloudflared…"))
       : TU.state === "up" ? "✅ " + T("Open through Cloudflare: {0}", host(TU.url))
       : TU.state === "starting" ? T("Starting the tunnel…")
-      : TU.state === "down" ? "⚠ " + T("The tunnel stopped ({0}). It starts again by itself.", TU.why || "?")
+      : TU.state === "publishing" ? T("Connected to Cloudflare, which is putting the address up (usually a minute or two). Members are given it once it's there.")
+      : TU.state === "down" ? "⚠ " + T("The tunnel stopped ({0}). It starts again by itself.", T(TU.why || "?"))
       : null;
     return [h("label", { class: "tick" }, h("input", { type: "checkbox", checked: !!C.tunnel, onchange: (e) => set({ tunnel: e.target.checked }) }),
         " " + T("Reach me through Cloudflare's tunnel (for when your internet shares one address between homes)")),

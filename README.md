@@ -113,8 +113,10 @@ client: channels, private messages, and the lines kept for whoever was away (30 
   meet. The client fetches Cloudflare's own program, cloudflared, from Cloudflare's GitHub when you say so (it says
   the size first, and keeps it only if it matches GitHub's checksum), and runs a free quick tunnel to the door, which
   then listens on this computer only. Members are given the tunnel's address, never your home's, and what goes
-  through is still locked so only you and they can read it. It starts again by itself if it drops; "Take it away"
-  removes the program. A tunnel you run yourself still works too: put its address in the box.
+  through is still locked so only you and they can read it. A new tunnel's address takes Cloudflare a minute or two
+  (sometimes longer) to put up, so it's only given out once the door answers through it; a member who knocks before
+  that is told the tunnel's still starting, and their client tries again by itself. It starts again by itself if it
+  drops; "Take it away" removes the program. A tunnel you run yourself still works too: put its address in the box.
 - **Knocks you can see** (v0.20): the host sees who's knocking while it connects, and why it didn't if it doesn't
   ("your second way in is off", "they couldn't reach your second way in either"), with a note on screen and a 🔔 on
   the server's button for asks and knocks, from any of your accounts. The member is told plainly why too, with what
