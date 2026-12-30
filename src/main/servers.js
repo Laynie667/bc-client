@@ -248,7 +248,9 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
     const a = String(doorConf.addr || "").trim();
     if (a) out.push(/^wss?:\/\//.test(a) ? a.replace(/\/+$/, "") + (/\/bcc$/.test(a) ? "" : DOOR_PATH) : "ws://" + a + (/:\d+$/.test(a) ? "" : ":" + port) + DOOR_PATH);
     else if (doorInfo.wan && !doorInfo.sharedAddr) out.push("ws://" + doorInfo.wan + ":" + port + DOOR_PATH);
-    for (const ip of doorInfo.lan.slice(0, 2)) out.push("ws://" + ip + ":" + port + DOOR_PATH);
+    // (with no way in from outside, the home-network one: for a member in the same home; never otherwise, since it
+    // tells members a little about the host's home network for no gain)
+    if (!out.length && doorInfo.lan[0]) out.push("ws://" + doorInfo.lan[0] + ":" + port + DOOR_PATH);
     return out.slice(0, 4);
   }
   const emitDoor = () => emit({ door: doorGet() });
@@ -268,21 +270,27 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
     doorInfo = { ...blankInfo(), checking: true }; emitDoor();
     const r = await door.open(doorConf.port, doorOpts.bind);
     if (!r.ok) { doorInfo = { ...blankInfo(), why: r.why }; log("servers", "the second way in didn't open: " + r.why); emitDoor(); return; }
-    doorInfo.open = true; doorInfo.port = r.port; doorInfo.lan = doorOpts.bind ? [] : Up.lanIps();
+    doorInfo.open = true; doorInfo.port = r.port;
+    // the router, and the address the internet sees (asked first: a router behind a shared address isn't asked for a
+    // port, since it couldn't be reached from outside anyway, and the port would only show on the provider's network)
+    let rt = null;
     if (doorOpts.upnp !== false) {
-      router = await Up.find().catch(() => null);
-      if (router) {
-        const m = await Up.map(router, r.port).catch((e) => ({ ok: false, why: String(e && e.message || e) }));
-        doorInfo.router = m.ok ? "opened" : "no: " + m.why;
-        doorInfo.wan = await Up.wanIp(router).catch(() => "");
-        if (m.ok) { renewT = setInterval(() => { if (router) Up.map(router, door.port).catch(() => {}); }, 1800000); renewT.unref?.(); }
-        else router = null;
-      } else doorInfo.router = "none";
+      rt = await Up.find(doorOpts.routerAt ? { locations: doorOpts.routerAt } : undefined).catch(() => null);
+      if (rt) doorInfo.wan = await Up.wanIp(rt).catch(() => "");
+      else doorInfo.router = "none";
     }
-    if (doorOpts.stun !== false) doorInfo.stun = await Up.stunIp().catch(() => "");
+    if (doorOpts.stun !== false) doorInfo.stun = await Up.stunIp(doorOpts.stunAt || undefined).catch(() => "");
     if (!doorInfo.wan) doorInfo.wan = doorInfo.stun;
     // (the router's address isn't the one the internet sees: the provider shares one between many homes)
     doorInfo.sharedAddr = !!doorInfo.wan && (Up.shared(doorInfo.wan) || (!!doorInfo.stun && doorInfo.stun !== doorInfo.wan));
+    if (rt && doorInfo.sharedAddr) doorInfo.router = "shared";
+    else if (rt) {
+      const m = await Up.map(rt, r.port).catch((e) => ({ ok: false, why: String(e && e.message || e) }));
+      doorInfo.router = m.ok ? "opened" : "no: " + m.why;
+      if (m.ok) { router = rt; renewT = setInterval(() => { if (router) Up.map(router, door.port).catch(() => {}); }, 1800000); renewT.unref?.(); }
+    }
+    if (!door.isOpen) { if (router) { Up.unmap(router, r.port).catch(() => {}); router = null; clearInterval(renewT); renewT = null; } doorInfo = blankInfo(); emitDoor(); return; }
+    doorInfo.lan = doorOpts.bind ? [] : Up.lanIps(rt && rt.local);
     doorInfo.urls = doorUrls(r.port);
     doorInfo.checking = false;
     log("servers", "the second way in is open on port " + r.port + (doorInfo.router === "opened" ? " (the router opened it)" : ""));

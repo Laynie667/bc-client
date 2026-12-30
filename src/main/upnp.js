@@ -26,11 +26,17 @@ function shared(ip) {
   if (p.length !== 4 || p.some((n) => !(n >= 0 && n <= 255))) return true;
   return p[0] === 10 || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) || (p[0] === 192 && p[1] === 168) || (p[0] === 100 && p[1] >= 64 && p[1] <= 127) || p[0] === 127 || (p[0] === 169 && p[1] === 254) || p[0] === 0;
 }
-function lanIps() {
+// this computer's addresses on its home network: the one the router sees first (`prefer`), and never the made-up
+// networks of virtual machines and the like (WSL, Hyper-V, VirtualBox, VMware, Docker, VPN meshes), which nobody else
+// could reach (a live check, Dec 29: WSL's 172.26… was offered to members)
+const VIRTUAL = /vEthernet|WSL|Hyper-V|VirtualBox|VMware|VMnet|docker|Loopback|Tailscale|ZeroTier|Npcap|Bluetooth|vbox|virbr|veth|br-|utun|tun\d|tap\d/i;
+function lanIps(prefer, nics = os.networkInterfaces()) {
   const out = [];
-  for (const list of Object.values(os.networkInterfaces() || {})) {
+  for (const [name, list] of Object.entries(nics || {})) {
+    if (VIRTUAL.test(name)) continue;
     for (const a of list || []) if (a && (a.family === "IPv4" || a.family === 4) && !a.internal && shared(a.address) && !/^169\.254\./.test(a.address)) out.push(a.address);
   }
+  if (prefer && shared(prefer) && !/^127\./.test(prefer)) out.unshift(prefer);
   return [...new Set(out)];
 }
 

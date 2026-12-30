@@ -818,6 +818,7 @@ fs.rmSync(tmp, { recursive: true, force: true });
   // a stand-in router: its description, and its answers to "open this port" and "what's your address"
   const http = require("node:http");
   const asked = [];
+  let igdWan = "203.0.113.7";
   const igd = http.createServer((q, r) => {
     let body = ""; q.on("data", (d) => (body += d)); q.on("end", () => {
       if (q.url === "/desc.xml") { r.writeHead(200, { "content-type": "text/xml" }); return r.end('<?xml version="1.0"?><root><device><deviceList><device><serviceList><service><serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType><controlURL>/ctl/IPConn</controlURL></service></serviceList></device></deviceList></device></root>'); }
@@ -825,7 +826,7 @@ fs.rmSync(tmp, { recursive: true, force: true });
       asked.push({ act, body });
       if (act === "AddPortMapping" && /<NewExternalPort>47999</.test(body)) { r.writeHead(500); return r.end("<s:Envelope><s:Body><s:Fault><detail><UPnPError><errorCode>718</errorCode><errorDescription>ConflictInMappingEntry</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>"); }
       r.writeHead(200, { "content-type": "text/xml" });
-      r.end(act === "GetExternalIPAddress" ? "<s:Envelope><s:Body><u:GetExternalIPAddressResponse><NewExternalIPAddress>203.0.113.7</NewExternalIPAddress></u:GetExternalIPAddressResponse></s:Body></s:Envelope>" : "<s:Envelope><s:Body/></s:Envelope>");
+      r.end(act === "GetExternalIPAddress" ? "<s:Envelope><s:Body><u:GetExternalIPAddressResponse><NewExternalIPAddress>" + igdWan + "</NewExternalIPAddress></u:GetExternalIPAddressResponse></s:Body></s:Envelope>" : "<s:Envelope><s:Body/></s:Envelope>");
     });
   });
   await new Promise((r) => igd.listen(0, "127.0.0.1", r));
@@ -834,6 +835,37 @@ fs.rmSync(tmp, { recursive: true, force: true });
   const mp = await Up.map(R, 47823), ip = await Up.wanIp(R), taken = await Up.map(R, 47999);
   ok(mp.ok && ip === "203.0.113.7" && asked.some((x) => x.act === "AddPortMapping" && /<NewInternalClient>127\.0\.0\.1</.test(x.body) && /<NewProtocol>TCP</.test(x.body)), "...asked to open the port (TCP, to this computer), and its internet address", { mp, ip });
   ok(!taken.ok && /another computer/.test(taken.why), "...and a port the router already gives another computer is said plainly", taken);
+  // (a live check on a real home, Dec 29: the provider shared the address, and WSL's made-up network was offered)
+  {
+    const { createServers } = require("../src/main/servers.js");
+    const dirR = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-router-"));
+    const loc = "http://127.0.0.1:" + igd.address().port + "/desc.xml";
+    const mkR = () => createServers({ dir: dirR, games: { all: () => [], get: () => ({}) }, me: () => ({ member: 100, name: "Hosty" }), emit: () => {}, log: () => {},
+      netWindow: () => ({ isDestroyed: () => false, destroy() {}, webContents: { isLoading: () => false, send() {} } }), doorOpts: { bind: "127.0.0.1", stun: false, routerAt: [loc] } });
+    const until = async (f, ms = 4000) => { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > ms) return false; await new Promise((r) => setTimeout(r, 10)); } return true; };
+    igdWan = "100.72.1.2"; asked.length = 0;
+    const X = mkR(); await X.__me("h1", 100, "Hosty"); X.host("h1", "The Barn");
+    const freeR = await new Promise((r) => { const s = require("node:net").createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
+    X.doorSet({ on: true, port: freeR });
+    await until(() => X.doorGet().info.open && !X.doorGet().info.checking);
+    let I = X.doorGet().info;
+    ok(I.sharedAddr && I.router === "shared" && !asked.some((x) => x.act === "AddPortMapping"), "a router behind an address the provider shares isn't asked to open a port (it couldn't reach this home anyway)", { router: I.router, asked: asked.map((x) => x.act) });
+    ok(I.urls.length === 0, "...and members aren't given an outside address that can't work", I.urls);
+    X.doorSet({ on: false }); await until(() => !X.doorGet().info.open);
+    igdWan = "203.0.113.7"; asked.length = 0;
+    X.doorSet({ on: true });
+    await until(() => X.doorGet().info.open && !X.doorGet().info.checking);
+    I = X.doorGet().info;
+    ok(!I.sharedAddr && I.router === "opened" && asked.some((x) => x.act === "AddPortMapping") && I.urls.length === 1 && I.urls[0] === "ws://203.0.113.7:" + I.port + "/bcc", "a router with the home's own address opens the port, and members are given that address", { router: I.router, urls: I.urls });
+    X.doorSet({ on: false });
+    ok(await until(() => asked.some((x) => x.act === "DeletePortMapping")), "...and closes it again when the second way in goes off");
+    X.stop(); fs.rmSync(dirR, { recursive: true, force: true });
+  }
+  const nics = { "Ethernet": [{ family: "IPv4", address: "192.168.40.112", internal: false }, { family: "IPv6", address: "fe80::1", internal: false }],
+    "vEthernet (WSL (Hyper-V firewall))": [{ family: "IPv4", address: "172.26.224.1", internal: false }], "VirtualBox Host-Only Network": [{ family: "IPv4", address: "192.168.56.1", internal: false }],
+    "Wi-Fi": [{ family: "IPv4", address: "10.0.0.7", internal: false }], "Loopback Pseudo-Interface 1": [{ family: "IPv4", address: "127.0.0.1", internal: true }] };
+  const lan = Up.lanIps("10.0.0.7", nics);
+  ok(JSON.stringify(lan) === JSON.stringify(["10.0.0.7", "192.168.40.112"]), "this computer's home-network addresses: the one the router sees first, never a virtual machine's made-up network", lan);
   igd.close();
 
   // the host and a member whose direct connection never comes up

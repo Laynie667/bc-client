@@ -423,6 +423,7 @@ function createSrvView(x) {
     const state = !C.on ? "Off." : I.checking ? "Opening it…" : !I.open ? "⚠ It didn't open" + (I.why ? ": " + I.why : ".") :
       [I.router === "opened" ? "✅ Open, and your router opened port " + I.port + " for it." :
         I.router === "none" ? "Open on port " + I.port + ". Your router didn't answer when asked to open the port, so it may need opening by hand (below)." :
+        I.router === "shared" ? "Open on port " + I.port + ", for your home network only: the router wasn't asked to open it (see below)." :
         I.router ? "Open on port " + I.port + ". Your router said " + I.router.replace(/^no: /, "no") + ", so it may need opening by hand (below)." : "Open on port " + I.port + ".",
       I.sharedAddr && !C.addr ? h("div", { class: "srv-warn" }, "⚠ Your internet provider shares one address between many homes, so members outside your home can't reach a port here. A tunnel would work: if you run one (Cloudflare's, playit, ngrok…), put its address in the box below.") : null];
     return [h("div", { class: "chat-menu-head" }, "A second way in"),
@@ -431,7 +432,7 @@ function createSrvView(x) {
       h("div", { class: "small" }, state),
       C.on ? [h("div", { class: "row" }, "Port ", port, h("button", { class: "btn sm", onclick: () => set({ port: Number(port.value) }) }, "Use this port")),
         h("div", { class: "row" }, addr, h("button", { class: "btn sm", onclick: () => set({ addr: addr.value }) }, "Save")),
-        I.open && I.router !== "opened" ? h("div", { class: "muted small" }, "By hand: in your router's settings (often called port forwarding), send TCP port " + I.port + " to this computer" + (I.lan && I.lan.length ? " (" + I.lan[0] + ")" : "") + ". Windows may ask whether BC Client can use your network: say yes for it to work.") : null,
+        I.open && I.router !== "opened" && !I.sharedAddr ? h("div", { class: "muted small" }, "By hand: in your router's settings (often called port forwarding), send TCP port " + I.port + " to this computer" + (I.lan && I.lan.length ? " (" + I.lan[0] + ")" : "") + ". Windows may ask whether BC Client can use your network: say yes for it to work.") : null,
         I.urls && I.urls.length ? h("div", { class: "muted small" }, "Members are given: " + I.urls.map((u) => u.replace(/\/bcc$/, "")).join(" · ")) : null] : null];
   }
 
