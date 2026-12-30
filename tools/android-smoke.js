@@ -121,7 +121,16 @@ async function main() {
     adb("shell", "input", "tap", String((+m[1] + +m[3]) >> 1), String((+m[2] + +m[4]) >> 1));
     return true;
   };
-  if (!tapText("Chat")) { shot("3b-menu"); throw new Error("no Chat in the game's menu"); }
+  // (a fresh test phone shows its own "Viewing full screen" tip over the game the first time, and Back goes to that:
+  // "Got it", and Back again)
+  let menuUp = tapText("Chat");
+  for (let i = 0; !menuUp && i < 3; i++) {
+    if (tapText("Got it")) { log("the phone's full-screen tip: Got it"); await sleep(1000); }
+    adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    await sleep(1500);
+    menuUp = tapText("Chat");
+  }
+  if (!menuUp) { shot("3b-menu"); throw new Error("no Chat in the game's menu"); }
   await until("the chat shown", () => C.eval("window.__bccChatState().shown"), 10000);
   await sleep(1000);
   shot("3c-chat");
