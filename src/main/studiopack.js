@@ -139,15 +139,19 @@ function createStudioPack({ dir, fetchImpl = globalThis.fetch, now = () => Date.
   };
 }
 
+// The fence is given each folder's real path: on a Mac /var is a shortcut to /private/var, and the fence won't look
+// through a shortcut it wasn't given (the studio then can't even open its own first file).
+const real = (p) => { try { return fs.realpathSync.native(p); } catch (e) { return p; } };
 // how the studio from a pack is run: the client's own Node, fenced to its own folder and its data folder
 function fencedArgs(packDir, dataDir, port) {
+  packDir = real(packDir); dataDir = real(dataDir);
   return ["--permission", "--allow-fs-read=" + packDir, "--allow-fs-read=" + dataDir, "--allow-fs-write=" + dataDir,
     path.join(packDir, "studio", "server.mjs"), "live", String(port)];
 }
 // and with only the surroundings it needs (not the client's whole environment)
 function fencedEnv(dataDir) {
   const keep = ["SystemRoot", "SYSTEMROOT", "windir", "TEMP", "TMP", "TMPDIR", "PATH", "Path", "LANG", "LC_ALL", "HOME", "USERPROFILE", "SSL_CERT_FILE", "SSL_CERT_DIR"];
-  const env = { ELECTRON_RUN_AS_NODE: "1", FARM_STUDIO_DATA: dataDir };
+  const env = { ELECTRON_RUN_AS_NODE: "1", FARM_STUDIO_DATA: real(dataDir) };
   for (const k of keep) if (process.env[k] != null) env[k] = process.env[k];
   return env;
 }
