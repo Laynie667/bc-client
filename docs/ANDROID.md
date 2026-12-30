@@ -37,7 +37,16 @@ Play Protect asks, **Install anyway**. A newer one installs over it and keeps yo
   The helper (`src/game/agent.js`, the same file the desktop uses) does this inside the page: `pip` puts the page in
   its small look, and `status.pip.mode` tells the app which shape to make the window. Any add-on can ask for its own
   view to be the one shown by giving its element `data-bcc-pip`.
-- **Back** opens the client's menu: picture in picture, add-on commands, reload, the app's home screen, close.
+- **Back** opens the client's menu: the chat, picture in picture, add-on commands, reload, the app's home screen, close.
+- **The chat** (v0.14, Back → Chat): the desktop's chat panel, full screen over the game: the room's chat and beeps,
+  and the chat servers this account joined (it can join more, but not host one). It runs the desktop's own chat and
+  server code (src/main/chat.js, servers.js, hub.js, door.js; tools/build-mobile.js packs them into chatnode.js) on
+  `mobile/src/nodeshim.js`, a stand-in for the computer's files, so the phone and the computer always speak the same
+  way. It's a second WebView in the game's window, loaded from the app's own files
+  (`https://appassets.androidplatform.net/assets/public/chat.html`), behind the game till it's asked for, so servers
+  stay connected as long as the game does. Back closes it. The servers it joined and its key for private messages are
+  kept in the app's files (`chat/<account>/`) and go when the account does. Whispers, beeps and private messages that
+  come while it's hidden are the phone's notifications, and tapping one opens the chat.
 
 ## How it's put together
 
@@ -96,3 +105,4 @@ Release builds aren't shrunk: the build the emulator test drives is the debug on
 - The app telling you a newer version is out (for now: the Releases page).
 - The desktop's quick bar, Farm page, add-on costs and update-day check.
 - A shared fits store for the farm's drawn body (each account keeps its own in the page for now).
+- Hosting a chat server from a phone (a phone sleeps, and its server would sleep with it), and chat translation.

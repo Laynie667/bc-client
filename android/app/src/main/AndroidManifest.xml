@@ -12,7 +12,10 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
 
+    <!-- (v0.14) usesCleartextTraffic: a chat server host's second way in can be a plain ws:// address (what goes through
+         it is sealed by the chat page itself); the game's pages still never load anything that isn't https -->
     <application
+        android:usesCleartextTraffic="true"
         android:allowBackup="false"
         android:fullBackupContent="false"
         android:dataExtractionRules="@xml/no_backup"

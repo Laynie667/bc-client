@@ -179,6 +179,7 @@ public class GamePlugin extends Plugin {
         if (g != null) g.runOnUiThread(g::finishAndRemoveTask);
         Vault.clear(getContext(), acct);
         Files.removeTree(new File(Files.root(getContext(), "gm"), acct));
+        Files.removeTree(new File(Files.root(getContext(), "chat"), acct));   // (v0.14) its chat: servers joined, its key, settings
         //noinspection ResultOfMethodCallIgnored
         new File(Files.root(getContext(), "boot"), acct + ".json").delete();
         // (the game's own storage for it: its profile, once its window has really gone)

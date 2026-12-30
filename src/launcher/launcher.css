@@ -249,6 +249,12 @@ body.chat-page #chat { flex: 1; display: flex; flex-direction: column; min-heigh
 .srv-dot.on { background: #6fd08c; }
 .srv-del { opacity: 0.6; }
 .srv-more { align-self: center; margin: 4px 0; }
+/* (v0.14) a server that's away (its lines still show), lines waiting to go, the second way in's warning */
+.srv-away { margin: 0 0 6px; padding: 6px 8px; border-radius: 6px; background: var(--panel2); font-size: 12px; }
+.srv-away .row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.srv-waits { opacity: 0.65; }
+.srv-waits .icon { padding: 0 4px; font-size: 11px; }
+.srv-warn { margin-top: 4px; padding: 5px 7px; border-radius: 6px; background: rgba(230, 160, 60, 0.14); }
 
 /* (v0.11) pictures, films, and watching together */
 .srv-media { margin: 3px 0 2px 2px; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

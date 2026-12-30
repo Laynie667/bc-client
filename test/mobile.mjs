@@ -247,5 +247,139 @@ ok(swiftNames.every((n) => swiftFuncs.has(n)), "...each one written, not just li
 ok(/\(function\(\)\{var BOOT=\\\(Files\.json\(b\)\);\s*\\\(shim\)\s*\}\)\(\);\s*\\\(agent\)\s*;\(function\(\)\{var ENTRIES=\\\(Files\.json\(entries\)\);\s*\\\(runner\)\s*\}\)\(\);/.test(swiftGame), "the iPhone's game page gets the same script, put together the same way");
 
 for (const p of [P, V, Q, L]) p.stop();
+
+// ── (v0.14) the chat on a phone: the desktop's chat and server code as the phone packs it (tools/build-mobile.js), on
+// its stand-in for the computer's files (mobile/src/nodeshim.js), as a member of a desktop host: straight over a
+// connection first, then through the host's second way in when a straight one won't open ──
+{
+  const os = require("node:os"), path = require("node:path"), net = require("node:net");
+  const { chatNode } = require("../tools/build-mobile.js");
+  vm.runInThisContext(read("../mobile/src/nodeshim.js"), { filename: "nodeshim.js" });
+  vm.runInThisContext(chatNode(), { filename: "chatnode.js" });
+  const Shim = globalThis.BCCShim, PR = globalThis.BCCNode.require;
+  ok(typeof PR("./servers.js").createServers === "function" && typeof PR("./chat.js").createChat === "function", "phone chat: the packed chat and server code loads on the stand-in");
+  const saved = new Map();
+  Shim.persist.test = (p) => /^\/data\/(servers\/(joined|keys)-[^/]+\.json|prefs\.json)$/.test(p);
+  Shim.persist.save = (p, t) => saved.set(p.slice(6), t);
+  const { createServers } = require("../src/main/servers.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-phone-"));
+  const free = await new Promise((r) => { const s = net.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
+  const S = {}, emits = [];
+  const peer = { A: { me: 100, acct: "h1", other: "B", otherAcct: "m1", name: "Hosty" }, B: { me: 200, acct: "m1", other: "A", otherAcct: "h1", name: "Pip" } };
+  let straight = true;
+  const pair = { "m|m1|100": ["A", "h|h1|200"], "h|h1|200": ["B", "m|m1|100"] };
+  // (a stand-in for the connections window: a straight connection opens if `straight`, and passes what's sent across)
+  const netWin = (who) => () => {
+    setImmediate(() => S[who].fromNet("ready", {}));
+    return { isDestroyed: () => false, destroy() {}, webContents: { isLoading: () => false, send(_c, type, d) {
+      const o = pair[d.key];
+      if (type === "dial") setImmediate(() => S[who].fromNet("signal", { key: d.key, kind: "offer", sdp: "offer-sdp" }));
+      if (type === "offer") setImmediate(() => S[who].fromNet("signal", { key: d.key, kind: "answer", sdp: "answer-sdp" }));
+      if (type === "answer" && straight) setImmediate(() => { S[who].fromNet("open", { key: d.key }); S[o[0]].fromNet("open", { key: o[1] }); });
+      if (type === "send" && o) setImmediate(() => S[o[0]].fromNet("data", { key: o[1], text: d.text }));
+      if (type === "fsend" && o) { const bin = new Uint8Array(d.bin); const head = JSON.parse(JSON.stringify(d.head)); setImmediate(() => S[o[0]].fromNet("fdata", { key: o[1], head, bin })); }
+      if (type === "close") setImmediate(() => { S[who].fromNet("closed", { key: d.key, why: "closed here" }); if (o) S[o[0]].fromNet("closed", { key: o[1], why: "closed there" }); });
+    } } };
+  };
+  const loop = (x, who) => x.__loop(async (acct, to, data) => { const P = peer[who]; setImmediate(() => S[P.other].fromGame(P.otherAcct, { from: P.me, name: P.name, black: false, d: JSON.parse(JSON.stringify(data)) })); return { ok: true, how: "room" }; });
+  S.A = createServers({ dir: path.join(dir, "host"), games: { all: () => [], get: () => ({}) }, me: () => ({ member: 100, name: "Hosty" }), emit: (e) => emits.push(e), netWindow: netWin("A"),
+    doorOpts: { bind: "127.0.0.1", upnp: false, stun: false, knockGap: 0, urls: (p) => ["ws://127.0.0.1:" + p + "/bcc"] } });
+  const phone = () => PR("./servers.js").createServers({ dir: "/data", games: { all: () => [{ id: "m1" }], get: () => ({ id: "m1" }) }, me: () => ({ member: 200, name: "Pip" }), emit: (e) => emits.push(e), netWindow: netWin("B"),
+    doorOpts: { upnp: false, stun: false, wait: 150 } });
+  S.B = phone();
+  loop(S.A, "A"); loop(S.B, "B");
+  await S.A.__me("h1", 100, "Hosty"); await S.B.__me("m1", 200, "Pip");
+  const until = async (f, ms = 4000) => { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > ms) return false; await new Promise((r) => setTimeout(r, 10)); } return true; };
+  const pg = () => S.B.get("m1", 100) || {};
+  S.A.host("h1", "The Barn");
+  S.B.join("m1", 100, "hi from a phone");
+  ok(await until(() => pg().status === "waiting"), "phone chat: a phone asks to join a computer's server", pg().status);
+  S.A.act("h1", 100, { t: "let", member: 200, yes: true });
+  ok(await until(() => pg().status === "in"), "...is let in, over a straight connection", pg().status);
+  S.B.act("m1", 100, { t: "say", ch: "general", text: "moo from the field" });
+  ok(await until(() => S.A.get("h1", 100).lines.some((l) => l.text === "moo from the field")), "...a line from the phone reaches the host");
+  S.A.act("h1", 100, { t: "say", ch: "general", text: "hay's in" });
+  ok(await until(() => pg().lines && pg().lines.some((l) => l.text === "hay's in")), "...and the host's reaches the phone");
+  const dm = await S.B.sendDm("m1", 100, 100, "just us");
+  ok(dm.ok && await until(() => S.A.get("h1", 100).dms.some((x) => x.text === "just us")), "...a private message from the phone opens on the host", dm);
+  // files: the phone shares a picture from its bytes (a phone has no paths); the host shares one the phone opens
+  S.A.act("h1", 100, { t: "files", mode: "live" });
+  await until(() => pg().view && pg().view.files && pg().view.files.mode === "live");
+  const png = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), crypto.randomBytes(150000)]);
+  const sh = S.B.share("m1", 100, { data: new Uint8Array(png), name: "cow.png" });
+  ok(sh.ok && sh.kind === "image" && /^blob:/.test(sh.url), "phone chat: a picture shared from the phone's own bytes (shown from a blob: address)", sh);
+  S.B.act("m1", 100, { t: "file", ch: "general", id: sh.id, thumb: "" });
+  await until(() => S.A.get("h1", 100).lines.some((l) => l.file && l.file.id === sh.id));
+  S.A.fetchFile("h1", 100, sh.id);
+  const got = await until(() => emits.some((e) => e.acct === "h1" && e.file && e.file.id === sh.id && e.file.ready), 6000);
+  const r1 = emits.find((e) => e.acct === "h1" && e.file && e.file.id === sh.id && e.file.ready);
+  ok(got && fs.readFileSync(require("node:url").fileURLToPath(r1.file.url)).equals(png), "...the host fetches it from the phone, every byte");
+  const pHost = path.join(dir, "barn.png"); fs.writeFileSync(pHost, png.subarray(0, 60000));
+  const hs = S.A.share("h1", 100, { path: pHost });
+  S.A.act("h1", 100, { t: "file", ch: "general", id: hs.id, thumb: "" });
+  await until(() => (pg().lines || []).some((l) => l.file && l.file.id === hs.id));
+  S.B.fetchFile("m1", 100, hs.id);
+  ok(await until(() => emits.some((e) => e.acct === "m1" && e.file && e.file.id === hs.id && e.file.ready), 6000), "...the phone fetches the host's picture");
+  const r2 = emits.find((e) => e.acct === "m1" && e.file && e.file.id === hs.id && e.file.ready);
+  const blob = r2 && require("node:buffer").resolveObjectURL(r2.file.url);
+  ok(blob && Buffer.from(await blob.arrayBuffer()).equals(png.subarray(0, 60000)), "...and shows it from a blob: address with every byte", r2 && r2.file.url);
+  // what the phone keeps for next time: the servers it joined, and its key for private messages (the page hands them
+  // over at once when it's hidden: servers.flush, then the stand-in's flushSaves)
+  S.B.flush(); Shim.flushSaves();
+  ok(saved.has("servers/joined-m1.json") && /"host":\s*100|100/.test(saved.get("servers/joined-m1.json")), "phone chat: the phone gives the app the servers it joined to keep", [...saved.keys()]);
+  ok([...saved.keys()].some((k) => /^servers\/keys-m1\.json$/.test(k)), "...and its key for private messages", [...saved.keys()]);
+
+  // the second way in: the host opens it, the straight connection goes, and won't open again
+  ok(S.A.doorSet({ on: true, port: free }).ok, "phone chat: the host turns the second way in on");
+  await until(() => S.A.doorGet().info.open);
+  straight = false;
+  S.B.act("m1", 100, { t: "retry" });
+  S.A.fromNet("closed", { key: "h|h1|200", why: "test" }); S.B.fromNet("closed", { key: "m|m1|100", why: "test" });
+  ok(await until(() => pg().status === "in" && pg().via === "door", 8000), "...the phone comes back in through the second way in", { status: pg().status, via: pg().via });
+  S.B.act("m1", 100, { t: "say", ch: "general", text: "knock knock" });
+  ok(await until(() => S.A.get("h1", 100).lines.some((l) => l.text === "knock knock")), "...a line from the phone through it");
+  S.A.act("h1", 100, { t: "say", ch: "general", text: "come in" });
+  ok(await until(() => (pg().lines || []).some((l) => l.text === "come in")), "...and back to the phone");
+  // the host goes away: what the phone says waits, and goes when the host is back
+  S.A.doorSet({ on: false, port: free });
+  ok(await until(() => pg().status !== "in", 4000), "phone chat: the host's way in shut, the phone sees the server away", pg().status);
+  const w = S.B.act("m1", 100, { t: "say", ch: "general", text: "anyone there?" });
+  ok(w && w.waits && (pg().out || []).some((o) => o.text === "anyone there?"), "...a line said meanwhile waits on the phone", w);
+  S.A.doorSet({ on: true, port: free });
+  await until(() => S.A.doorGet().info.open);
+  S.B.act("m1", 100, { t: "retry" });
+  ok(await until(() => S.A.get("h1", 100).lines.some((l) => l.text === "anyone there?"), 8000), "...and reaches the host once it's back");
+
+  // a phone that starts again: what the app kept is put back, and the server's there (away till it connects)
+  S.B.flush(); Shim.flushSaves();
+  S.B.stop(); S.A.stop();
+  for (const k of [...Shim.files.keys()]) Shim.files.delete(k);
+  for (const [name, text] of saved) if (text != null) Shim.load("/data/" + name, text);
+  const again = phone();
+  again.boot(["m1"]);
+  const list = again.list("m1");
+  ok(list.some((x) => x.host === 100), "phone chat: started again, the phone still knows the server it joined", list);
+  again.stop();
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
+// ── (v0.14) the phone's chat page and its two windows: the same messages both ways ──
+{
+  const page = read("../mobile/src/chatphone.js"), java = read("../android/app/src/main/java/club/bcclient/app/GameActivity.java"), swift = read("../ios/App/App/GameController.swift");
+  const shim = read("../android/app/src/main/assets/bcc/shim.js");
+  ok(/chat: function \(b\) \{ post\(\{ t: "chat", b: b \}\); \}/.test(shim) && /net: function \(b\) \{ post\(\{ t: "net", b: b \}\); \}/.test(shim), "the game page's bridge passes the chat and handshakes to the app");
+  for (const t of ["ready", "ask", "save", "notify", "hide", "open"]) {
+    ok(page.includes('t: "' + t + '"') && java.includes('"' + t + '"') && swift.includes('"' + t + '"'), "chat page → app: '" + t + "' is sent by the page and handled by both phones");
+  }
+  for (const t of ["boot", "chat", "net", "answer", "shown"]) {
+    ok(page.includes('case "' + t + '"') && java.includes('"' + t + '"') && swift.includes('"' + t + '"'), "app → chat page: '" + t + "' is sent by both phones and handled by the page");
+  }
+  const re = (src) => (/(servers\/\(joined\|keys\)-\[A-Za-z0-9_-\]\{1,64\}\\+\.json\|prefs\\+\.json)/.exec(src) || [])[1];
+  ok(re(java) && re(swift) && re(java).replace(/\\+/g, "\\") === re(swift).replace(/\\+/g, "\\"), "both phones keep the same chat files, and only those", { java: re(java), swift: re(swift) });
+  const html = read("../mobile/src/chat.html");
+  const order = ["common.js", "chatcore.js", "media.js", "players.js", "chatsrv.js", "chatui.js", "nodeshim.js", "chatnode.js", "chatphone.js", "net.js"].map((f) => html.indexOf('src="' + f + '"'));
+  ok(order.every((i, n) => i > 0 && (n === 0 || i > order[n - 1])), "the chat page loads its pieces in order (the connections last, after the page sets them up)", order);
+  ok(/script-src 'self'/.test(html) && !/unsafe-inline|unsafe-eval/.test(html), "the chat page runs only its own scripts");
+}
 console.log(`\nphone: ${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

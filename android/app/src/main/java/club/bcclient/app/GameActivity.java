@@ -18,13 +18,16 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 import android.util.Rational;
+import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
 import android.view.WindowManager;
 import android.webkit.ConsoleMessage;
 import android.webkit.RenderProcessGoneDetail;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -47,6 +50,7 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.webkit.JavaScriptReplyProxy;
 import androidx.webkit.ProfileStore;
 import androidx.webkit.ScriptHandler;
+import androidx.webkit.WebViewAssetLoader;
 import androidx.webkit.WebViewCompat;
 import androidx.webkit.WebViewFeature;
 
@@ -71,6 +75,8 @@ public class GameActivity extends AppCompatActivity {
     static final String EXTRA_ACCT = "acct";
     static final String EXTRA_RELOAD = "reload";
     static final String ALERTS = "addon-alerts";
+    // (v0.14) opened from a chat alert: straight to the chat
+    static final String EXTRA_CHAT = "chat";
     private static final String TAG = "BCC";
     // every address the game itself lives at (the same list as the desktop's hosts.js)
     private static final String[] GAME_DOMAINS = { "bondageprojects.elementfx.com", "bondage-europe.com", "bondageeurope.com", "bondage-asia.com", "bondageprojects.com" };
@@ -110,6 +116,18 @@ public class GameActivity extends AppCompatActivity {
     private String pipMode = "game";
     private ValueCallback<Uri[]> fileCb;
     private ActivityResultLauncher<Intent> filePick;
+
+    // (v0.14) the chat over the game: the desktop's chat panel, in a page of the app's own (mobile/src/chat.html), its
+    // room chat and beeps from the game's helper and the servers this account joined. It sits behind the game till it's
+    // asked for (still running, so the servers stay connected), and comes to the front over it.
+    private static final String CHAT_HOST = "appassets.androidplatform.net";
+    private static final String CHAT_URL = "https://" + CHAT_HOST + "/assets/public/chat.html";
+    private static final java.util.regex.Pattern CHAT_FILE = java.util.regex.Pattern.compile("^(servers/(joined|keys)-[A-Za-z0-9_-]{1,64}\\.json|prefs\\.json)$");
+    private WebView chatWeb;
+    private JavaScriptReplyProxy chatReply;
+    private boolean chatShown = false, chatWanted = false, resumed = false;
+    private final java.util.ArrayList<String> chatQ = new java.util.ArrayList<>();
+    private WebViewAssetLoader chatAssets;
 
     interface Answer { void on(Object v); }
 
@@ -151,10 +169,12 @@ public class GameActivity extends AppCompatActivity {
             if (fileCb != null) { fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.getResultCode(), r.getData())); fileCb = null; }
         });
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
-            @Override public void handleOnBackPressed() { showMenu(); }
+            @Override public void handleOnBackPressed() { if (chatShown) hideChat(); else showMenu(); }
         });
 
         makeWebView();
+        makeChatView();
+        chatWanted = getIntent().getBooleanExtra(EXTRA_CHAT, false);
         Games.put(this, acct, this, label, account.optBoolean("keepAlive", false));
         updatePip();
         Log.i(TAG, label + ": opening " + boot.optString("url") + " (profile " + (WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE) ? "own" : "shared") + ", " + (script != null ? "scripts first" : "scripts late") + ")");
@@ -260,6 +280,7 @@ public class GameActivity extends AppCompatActivity {
             }
         });
         frame.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        if (chatShown && chatWeb != null) chatWeb.bringToFront();
     }
 
     // what goes into the page first: the bridge (with this account's add-on storage and keys), the helper, the add-ons
@@ -304,9 +325,191 @@ public class GameActivity extends AppCompatActivity {
             case "notify": alert(m.optJSONObject("n")); break;
             case "menu": { JSONArray l = m.optJSONArray("list"); menu = l == null ? new JSONArray() : l; break; }
             case "log": Log.i(TAG, label + " page: " + String.valueOf(m.opt("e")).replace('\n', ' ')); break;
+            // (v0.14) for the chat: lines the game showed, and handshakes for chat servers the game delivered
+            case "chat": chatRelay("chat", m.opt("b")); break;
+            case "net": chatRelay("net", m.opt("b")); break;
             default: break;
         }
     }
+
+    // ── (v0.14) the chat over the game ───────────────────────────────
+    private void makeChatView() {
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;
+        if (chatAssets == null) chatAssets = new WebViewAssetLoader.Builder().addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this)).build();
+        chatWeb = new WebView(this);
+        WebSettings s = chatWeb.getSettings();
+        s.setJavaScriptEnabled(true);
+        s.setDomStorageEnabled(true);
+        s.setMediaPlaybackRequiresUserGesture(false);
+        // (a host's second way in can be a plain ws:// address: what goes through it is sealed by the page itself)
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
+        s.setTextZoom(100);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setSupportMultipleWindows(false);
+        chatWeb.setBackgroundColor(Color.rgb(0x21, 0x1b, 0x25));
+        Set<String> mine = new HashSet<>();
+        mine.add("https://" + CHAT_HOST);
+        WebViewCompat.addWebMessageListener(chatWeb, "bccChat", mine, (view, message, origin, isMainFrame, proxy) -> {
+            if (!isMainFrame) return;
+            String d = message.getData();
+            if (d != null) onChatMessage(d, proxy);
+        });
+        chatWeb.setWebViewClient(new WebViewClient() {
+            @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
+                return CHAT_HOST.equals(req.getUrl().getHost()) ? chatAssets.shouldInterceptRequest(req.getUrl()) : null;
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) {
+                Uri u = req.getUrl();
+                if (CHAT_HOST.equals(u.getHost())) return false;
+                openOutside(u);
+                return true;
+            }
+            @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap icon) { chatReply = null; }
+            @Override public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+                if (view == chatWeb) {
+                    frame.removeView(chatWeb); chatWeb.destroy(); chatWeb = null; chatReply = null;
+                    boolean was = chatShown; chatShown = false;
+                    ui.postDelayed(() -> { if (!isFinishing() && !isDestroyed()) { makeChatView(); if (was) showChat(); } }, 1500);
+                }
+                return true;
+            }
+        });
+        chatWeb.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams params) {
+                if (fileCb != null) fileCb.onReceiveValue(null);
+                fileCb = cb;
+                try { filePick.launch(params.createIntent()); } catch (ActivityNotFoundException e) { fileCb = null; return false; }
+                return true;
+            }
+            @Override public boolean onConsoleMessage(ConsoleMessage m) {
+                if (m.message() != null && m.message().contains("[BC Client]")) Log.i(TAG, label + " chat: " + m.message());
+                return false;
+            }
+        });
+        if ((getApplicationInfo().flags & ApplicationInfo.FLAG_DEBUGGABLE) != 0) WebView.setWebContentsDebuggingEnabled(true);
+        // (behind the game, till it's asked for)
+        frame.addView(chatWeb, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        chatWeb.loadUrl(CHAT_URL);
+    }
+
+    private void showChat() {
+        if (chatWeb == null) { Toast.makeText(this, "The chat needs a newer Android System WebView (update it from the Play Store).", Toast.LENGTH_LONG).show(); return; }
+        chatShown = true;
+        chatWeb.bringToFront();
+        chatWeb.requestFocus();
+        chatPost(new JSONObject(), "shown", true);
+    }
+
+    private void hideChat() {
+        chatShown = false;
+        if (chatWeb != null) {
+            InputMethodManager im = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (im != null) im.hideSoftInputFromWindow(chatWeb.getWindowToken(), 0);
+        }
+        if (web != null) { web.bringToFront(); web.requestFocus(); }
+        chatPost(new JSONObject(), "shown", false);
+    }
+
+    private void chatPost(JSONObject o, String t, Object v) {
+        try { o.put("t", t); if (v != null && !"shown".equals(t)) o.put("b", v); if ("shown".equals(t)) o.put("on", v); } catch (Exception ignored) { return; }
+        chatSendRaw(o.toString());
+    }
+
+    private void chatRelay(String type, Object b) {
+        if (b == null) return;
+        chatPost(new JSONObject(), type, b);
+    }
+
+    private void chatSendRaw(String s) {
+        if (chatReply == null) { if (chatQ.size() < 500) chatQ.add(s); return; }
+        try { chatReply.postMessage(s); } catch (Exception e) { chatReply = null; if (chatQ.size() < 500) chatQ.add(s); }
+    }
+
+    private File chatDir() { return new File(Files.root(this, "chat"), acct); }
+
+    private void onChatMessage(String data, JavaScriptReplyProxy proxy) {
+        JSONObject m;
+        try { m = new JSONObject(data); } catch (Exception e) { return; }
+        String t = m.optString("t");
+        chatReply = proxy;
+        if ("ready".equals(t)) { chatBoot(); return; }
+        switch (t) {
+            case "ask": {
+                final String id = m.optString("id"), type = m.optString("type");
+                if (!"chat-say".equals(type) && !"net-send".equals(type)) break;
+                JSONObject d = m.optJSONObject("d");
+                if (d == null) d = new JSONObject();
+                if (reply == null) { chatAnswer(id, null); break; }
+                ask(type, d, v -> chatAnswer(id, v));
+                break;
+            }
+            case "save": chatSave(m.optString("name"), m.isNull("text") ? null : m.optString("text", null)); break;
+            case "notify":
+                if (!chatShown || !resumed) note(m.optString("title", "Chat"), m.optString("body", ""), true);
+                break;
+            case "hide": hideChat(); break;
+            case "open": openOutside(Uri.parse(m.optString("url"))); break;
+            case "test": Log.i(TAG, label + " chat self-test: " + m.opt("r")); break;
+            default: break;
+        }
+    }
+
+    private void chatAnswer(String id, Object v) {
+        JSONObject o = new JSONObject();
+        try { o.put("t", "answer"); o.put("id", id); o.put("v", v == null ? JSONObject.NULL : v); } catch (Exception ignored) { return; }
+        chatSendRaw(o.toString());
+    }
+
+    // what the chat page gets first: whose it is, and what it kept last time (the servers joined, its key, its settings)
+    private void chatBoot() {
+        final String a = acct, l = label;
+        final boolean sh = chatShown;
+        io.execute(() -> {
+            JSONObject files = new JSONObject();
+            File dir = chatDir();
+            try {
+                File p = new File(dir, "prefs.json");
+                if (p.isFile()) files.put("prefs.json", Files.read(p));
+                File[] list = new File(dir, "servers").listFiles();
+                if (list != null) for (File f : list) {
+                    String name = "servers/" + f.getName();
+                    if (f.isFile() && CHAT_FILE.matcher(name).matches()) files.put(name, Files.read(f));
+                }
+            } catch (Exception e) { Log.w(TAG, "the chat's files", e); }
+            JSONObject b = new JSONObject();
+            try { b.put("t", "boot"); b.put("acct", a); b.put("label", l); b.put("shown", sh); b.put("files", files); } catch (Exception ignored) { return; }
+            ui.post(() -> {
+                if (chatReply == null) return;
+                java.util.ArrayList<String> q = new java.util.ArrayList<>(chatQ);
+                chatQ.clear();
+                try { chatReply.postMessage(b.toString()); } catch (Exception e) { chatReply = null; return; }
+                for (String s : q) chatSendRaw(s);
+                if (chatWanted) { chatWanted = false; showChat(); }
+            });
+        });
+    }
+
+    private void chatSave(String name, String text) {
+        if (name == null || !CHAT_FILE.matcher(name).matches() || (text != null && text.length() > 4 * 1048576)) return;
+        final File f = new File(chatDir(), name);
+        io.execute(() -> {
+            try {
+                if (text == null) { //noinspection ResultOfMethodCallIgnored
+                    f.delete(); }
+                else Files.write(f, text);
+            } catch (Exception e) { Log.w(TAG, "couldn't keep the chat's " + name, e); }
+        });
+    }
+
+    private void openOutside(Uri u) {
+        String sc = u == null || u.getScheme() == null ? "" : u.getScheme();
+        if (!sc.equals("https") && !sc.equals("http")) return;
+        try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (ActivityNotFoundException ignored) { /* nothing opens it */ }
+    }
+
+    @Override protected void onResume() { super.onResume(); resumed = true; }
+    @Override protected void onPause() { resumed = false; super.onPause(); }
 
     private void send(String type, JSONObject d) {
         if (reply == null || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;
@@ -508,6 +711,8 @@ public class GameActivity extends AppCompatActivity {
     @Override public void onPictureInPictureModeChanged(boolean isIn, Configuration conf) {
         super.onPictureInPictureModeChanged(isIn, conf);
         inPip = isIn;
+        // (v0.14) the small window shows the game, even with the chat up; the chat's back over it on return
+        if (chatWeb != null && chatShown) { if (isIn) { if (web != null) web.bringToFront(); } else chatWeb.bringToFront(); }
         JSONObject d = new JSONObject();
         try { d.put("on", isIn); } catch (Exception ignored) { /* plain value */ }
         ask("pip", d, null);
@@ -519,6 +724,7 @@ public class GameActivity extends AppCompatActivity {
     private void showMenu() {
         final java.util.List<String> items = new java.util.ArrayList<>();
         final java.util.List<Runnable> acts = new java.util.ArrayList<>();
+        if (chatWeb != null) { items.add("Chat"); acts.add(this::showChat); }
         if (pipOk()) { items.add("Picture in picture"); acts.add(this::enterPip); }
         if (menu.length() > 0) { items.add("Add-on commands…"); acts.add(this::showAddonMenu); }
         items.add("Reload the game"); acts.add(() -> { if (web != null) web.reload(); });
@@ -559,18 +765,20 @@ public class GameActivity extends AppCompatActivity {
         if (n == null) return;
         // (the same shape the desktop gets: { id, name, title, body, kind, important, tag })
         String name = n.optString("name", "Add-on"), title = n.optString("title", "");
-        note(title.isEmpty() ? name : name + ": " + title, n.optString("body", ""));
+        note(title.isEmpty() ? name : name + ": " + title, n.optString("body", ""), false);
     }
 
-    private void note(String title, String body) {
+    private void note(String title, String body) { note(title, body, false); }
+
+    private void note(String title, String body, boolean toChat) {
         KeepAliveService.channels(this);
         if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             ui.post(() -> Toast.makeText(this, title + (body.isEmpty() ? "" : ": " + body), Toast.LENGTH_LONG).show());
             return;
         }
         Intent back = new Intent(this, GameActivity.class).setData(getIntent().getData()).putExtra(EXTRA_ACCT, acct)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT);
-        PendingIntent pi = PendingIntent.getActivity(this, acct.hashCode(), back, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+                .putExtra(EXTRA_CHAT, toChat).addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT);
+        PendingIntent pi = PendingIntent.getActivity(this, acct.hashCode() + (toChat ? 1 : 0), back, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
         if (nm == null) return;
         nm.notify((acct + title).hashCode(), new NotificationCompat.Builder(this, ALERTS)
@@ -587,6 +795,7 @@ public class GameActivity extends AppCompatActivity {
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         setIntent(intent);
+        if (intent.getBooleanExtra(EXTRA_CHAT, false)) { if (chatReply != null) showChat(); else chatWanted = true; }
         if (!intent.getBooleanExtra(EXTRA_RELOAD, false)) return;
         // (its add-ons or settings changed: start the page over with the new ones)
         saveGm();
@@ -605,6 +814,7 @@ public class GameActivity extends AppCompatActivity {
             Games.remove(this, acct, this);
         }
         if (web != null) { frame.removeView(web); web.destroy(); web = null; }
+        if (chatWeb != null) { frame.removeView(chatWeb); chatWeb.destroy(); chatWeb = null; }
         io.shutdown();
         super.onDestroy();
     }

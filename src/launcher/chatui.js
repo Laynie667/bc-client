@@ -419,7 +419,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
         !named.length && !muted.length ? h("div", { class: "muted small" }, "Nobody yet.") : null,
       ]),
       part("game", "🖥️ The game and sending", [
-        tick(p.hideGame !== false, "While this is open, hide the game's own chat and give the room its space (its buttons stay, above the room)", (v) => ({ hideGame: v })),
+        mode === "phone" ? null : tick(p.hideGame !== false, "While this is open, hide the game's own chat and give the room its space (its buttons stay, above the room)", (v) => ({ hideGame: v })),
         mode === "dock" ? tick(p.follow, "Show the chat of the tab I'm on", (v) => ({ follow: v })) : null,
         tick(p.withRoom, "Beeps I send from here say which room I'm in", (v) => ({ withRoom: v })),
         tick(p.farWhisper !== false, "Whisper and be whispered across a map room, with others on the BC Client who have this on too (gags and rules still apply; being deafened still counts)", (v) => ({ farWhisper: v })),
@@ -430,7 +430,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
             .map(([v, t]) => h("option", { value: v, selected: (p.media || "trusted") === v }, t)))),
         h("div", { class: "muted small" }, "Showing a picture tells the site it's on that someone's looking (like opening it in a browser would)."),
       ]),
-      part("log", "📜 Chat log", [
+      mode === "phone" ? h("p", { class: "muted small" }, "On a phone the chat keeps the last lines while the game is open (no log on the phone; the computer client keeps one).") : part("log", "📜 Chat log", [
         tick(p.log, "Keep a chat log on this computer (a file a day, for search; never sent anywhere)", (v) => ({ log: v })),
         h("div", { class: "row" }, "Keep it ", h("select", { onchange: (e) => set({ keepDays: Number(e.target.value) }) }, [7, 30, 90, 365].map((n) => h("option", { value: String(n), selected: p.keepDays === n }, n + " days"))),
           h("button", { class: "btn sm", onclick: () => act(bcc.ask("chat-folder", st.acct)) }, "Open the log folder")),
@@ -455,10 +455,11 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     const accts = openAccts();
     const sel = h("select", { class: "chat-acct", title: "Whose chat", onchange: (e) => { e.target.blur(); switchAcct(e.target.value); st.pinned = true; loadAndDraw(); } },
       accts.length ? accts.map((a) => h("option", { value: a.id, selected: a.id === st.acct }, a.label + (a.live.room ? " · " + a.live.room : ""))) : h("option", { value: "" }, "No game open"));
-    put(el.head, sel, h("span", { class: "grow" }),
+    // (v0.14) on a phone the chat covers the game: the way back to it comes first
+    put(el.head, mode === "phone" ? h("button", { class: "icon chat-back", title: "Back to the game", onclick: () => act(bcc.ask("chat-hide")) }, "⬅") : null, sel, h("span", { class: "grow" }),
       h("button", { class: "icon" + (st.searching ? " on" : ""), title: "Search this account's chat (and its log)", onclick: () => { st.searching = !st.searching; drawSearch(); drawHead(); if (st.searching) findBox.focus(); } }, "🔍"),
       h("button", { class: "icon" + (st.gear ? " on" : ""), title: "Chat settings", onclick: () => { st.gear = !st.gear; drawGear(); drawHead(); } }, "⚙"),
-      mode === "dock" ? h("button", { class: "icon", title: "Into a window of its own", onclick: () => act(bcc.ask("chat-pop", st.acct)) }, "⇱")
+      mode === "phone" ? null : mode === "dock" ? h("button", { class: "icon", title: "Into a window of its own", onclick: () => act(bcc.ask("chat-pop", st.acct)) }, "⇱")
         : h("button", { class: "icon", title: "Back beside the game, in the client's window", onclick: () => act(bcc.ask("chat-dock")) }, "⇲"),
       mode === "dock" ? h("button", { class: "icon", title: "Hide the chat", onclick: () => act(bcc.ask("chat-prefs", { dock: false })) }, "×") : null);
   }
@@ -480,7 +481,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   // (v0.9.1) tell the client whose chat is up here, so that game hides its own and the room takes the space
   let told = null;
   function tell() {
-    const showing = (mode === "window" || !root.hidden) && st.acct ? st.acct : "";
+    const showing = (mode !== "dock" || !root.hidden) && st.acct ? st.acct : "";
     if (showing === told) return;
     told = showing;
     bcc.ask("chat-showing", showing).catch(() => { told = null; });

@@ -30,3 +30,5 @@ Your Apple ID is only ever given to the sideloading tool, never to the BC Client
 - **No small window** (picture in picture) for the game: iOS only gives that to videos.
 - **No battery page.** "The app's settings" opens the iPhone's own settings for the app (notifications and the like).
 - **iOS 16** can't keep accounts apart: they share one sign-in. iOS 17 and later keep each account in its own space.
+- **The chat** (v0.14, the ⋯ menu → Chat) is the same as Android's, but it only works while the app's on screen: iOS
+  stops it when you leave the app, and it reconnects when you're back (lines you said meanwhile wait and go then).

@@ -104,6 +104,25 @@ enum Smoke {
         say("status reached the app: " + Files.json(game?.status ?? [:]))
         stage("game")
 
+        // (v0.14) the chat over the game: its page is up, and two chat servers inside it join over a real direct
+        // connection (the self-test); then it's shown over the game, and hidden again
+        var chatSt: [String: Any] = [:]
+        try await until("the chat page to start", 30) {
+            guard let g = game, let r = await g.evaluateChat("return window.__bccChatState ? window.__bccChatState() : null") as? [String: Any] else { return false }
+            chatSt = r
+            return r["panel"] as? Bool == true
+        }
+        say("chat page: " + Files.json(chatSt))
+        guard let selfTest = await game?.chatSelfTest() as? [String: Any] else { throw BCCError("the chat's self-test didn't answer") }
+        say("chat self-test: " + Files.json(selfTest))
+        guard selfTest["ok"] as? Bool == true else { throw BCCError("the chat's self-test failed: " + Files.json(selfTest)) }
+        game?.showChat()
+        try await until("the chat shown", 10) { (await game?.evaluateChat("return window.__bccChatState().shown")) as? Bool == true }
+        stage("chat")
+        try await Task.sleep(nanoseconds: 2_000_000_000)
+        game?.hideChat()
+        try await Task.sleep(nanoseconds: 1_000_000_000)
+
         var storage = "shared with every account (iOS 16)"
         if #available(iOS 17.0, *), let id = game?.web?.configuration.websiteDataStore.identifier {
             storage = "its own (" + String(id.uuidString.prefix(8)) + "…)"

@@ -61,7 +61,15 @@ join with the host's OK, talk in channels and private messages, share pictures a
    host's days, oldest first past the host's room. Each opener keeps a cache (servers/cache/, cleared after 14 days)
    and checks a finished file's first bytes again. An older client on the other end gets "update to 0.13" instead.
 4. **The second way in** (port or tunnel), and phones: the server list on the phone, an outbox that sends when the
-   server's back, Android staying connected in the background, iPhone only while on screen.
+   server's back, Android staying connected in the background, iPhone only while on screen. (Done in 0.14.0.)
+   The door is a WebSocket server in the host's client (src/main/door.js, its own small RFC 6455 side, path /bcc),
+   offered only to a member whose offer carries a one-time key (`x`, ECDH P-256): the answer then carries the door's
+   addresses (`w`) and the host's one-time key. A member whose straight connection hasn't opened after 8 seconds (1.5
+   once the door has worked) knocks with a two-minute ticket, and everything after is sealed (src/net/seal.js:
+   AES-GCM, the key from both one-time keys through HKDF, counters for nonces, a wrong seal closes it). UPnP asks the
+   router for the port (renewed every 30 minutes, taken back on stop), STUN tells the home's address, a shared
+   (CGNAT) address is spotted and said. An old client never sees a door. The outbox keeps up to 50 lines per server
+   and sends 8 at a time once it's back. Phones run the same code (see docs/ANDROID.md).
 
 ## Translating chat
 

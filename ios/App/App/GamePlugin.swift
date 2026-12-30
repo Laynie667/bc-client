@@ -148,6 +148,7 @@ public class BCGamePlugin: CAPPlugin, CAPBridgedPlugin {
             Games.close(acct)
             Vault.clear(acct)
             Files.removeTree(Files.root("gm").appendingPathComponent(acct, isDirectory: true))
+            Files.removeTree(Files.root("chat").appendingPathComponent(acct, isDirectory: true))   // (v0.14) its chat
             Files.removeTree(Files.root("boot").appendingPathComponent(acct + ".json"))
             // (the game's own storage for it, once its web view has really gone)
             DispatchQueue.main.asyncAfter(deadline: .now() + (wasOpen ? 1.5 : 0)) {

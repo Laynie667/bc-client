@@ -33,6 +33,12 @@
 	<array>
 		<string>arm64</string>
 	</array>
+	<!-- (v0.14) a chat server host's second way in can be a plain ws:// address; what goes through it is sealed by the chat page itself -->
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsArbitraryLoadsInWebContent</key>
+		<true/>
+	</dict>
 	<key>UIBackgroundModes</key>
 	<array>
 		<string>audio</string>

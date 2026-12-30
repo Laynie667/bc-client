@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https:; media-src 'self' blob: https:; frame-src https:; connect-src ws: wss:">
+<title>BC Client chat</title>
+<link rel="stylesheet" href="launcher.css">
+<link rel="stylesheet" href="chatphone.css">
+</head>
+<!-- (v0.14) The chat on a phone, over the game: see chatphone.js -->
+<body class="chat-page phone">
+<div id="chat"></div>
+<div id="toast" hidden></div>
+<script src="common.js"></script>
+<script src="chatcore.js"></script>
+<script src="media.js"></script>
+<script src="players.js"></script>
+<script src="chatsrv.js"></script>
+<script src="chatui.js"></script>
+<script src="nodeshim.js"></script>
+<script src="chatnode.js"></script>
+<script src="chatphone.js"></script>
+<script src="net.js"></script>
+</body>
+</html>

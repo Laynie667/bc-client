@@ -5,7 +5,7 @@ import UserNotifications
 // Alerts: an add-on's, or the app's own ("the saved password didn't work"). With notifications allowed they're the
 // phone's own; tapping one brings that game to the front. Without, a short note at the bottom of the screen.
 enum Notes {
-    static func post(acct: String, title: String, body: String) {
+    static func post(acct: String, title: String, body: String, chat: Bool = false) {
         UNUserNotificationCenter.current().getNotificationSettings { s in
             DispatchQueue.main.async {
                 guard s.authorizationStatus == .authorized || s.authorizationStatus == .provisional else {
@@ -17,7 +17,7 @@ enum Notes {
                 c.body = body
                 c.sound = .default
                 c.threadIdentifier = acct
-                c.userInfo = ["acct": acct]
+                c.userInfo = ["acct": acct, "chat": chat]   // (v0.14) a chat alert opens the chat
                 let id = "bcc-" + acct + "-" + String(UInt(bitPattern: title.hashValue))
                 UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
             }

@@ -784,5 +784,150 @@ fs.rmSync(tmp, { recursive: true, force: true });
   fs.rmSync(dir, { recursive: true, force: true });
 }
 
+// ── (v0.14) the second way in: sealed messages, the router and STUN readers, and a member who can't connect straight
+// coming in by the host's door (a real one, on this computer), end to end ──
+{
+  const Seal = require("../src/net/seal.js");
+  const a = await Seal.pair(), b = await Seal.pair();
+  const ka = await Seal.secret(a.priv, b.pub, "c1"), kb = await Seal.secret(b.priv, a.pub, "c1");
+  const H = Seal.forHost(ka), M = Seal.forMember(kb);
+  const s1 = await M.seal(Seal.packText("hello")), s2 = await M.seal(Seal.packFile({ t: "fpart", id: "x", i: 3 }, new Uint8Array([1, 2, 3])));
+  const o1 = Seal.unpack(await H.open(s1)), o2 = Seal.unpack(await H.open(s2));
+  ok(o1.text === "hello" && o2.head.i === 3 && o2.bin.length === 3 && o2.bin[2] === 3, "sealed: a line and a piece of a file go across and open");
+  const H2 = Seal.forHost(ka), M2 = Seal.forMember(kb);
+  const t1 = await M2.seal(Seal.packText("one")), t2 = await M2.seal(Seal.packText("two"));
+  ok(await H2.open(t2).then(() => false, () => true), "...one out of order won't open");
+  const H3 = Seal.forHost(ka); await H3.open(t1);
+  ok(await H3.open(t1).then(() => false, () => true), "...nor the same one twice");
+  const bad = new Uint8Array(t1); bad[3] ^= 1;
+  ok(await Seal.forHost(ka).open(bad).then(() => false, () => true), "...nor one changed on the way");
+  const other = await Seal.secret(a.priv, (await Seal.pair()).pub, "c1");
+  ok(await Seal.forHost(other).open(t1).then(() => false, () => true), "...nor one sealed for someone else");
+  const kc = await Seal.secret(b.priv, a.pub, "c2");
+  ok(await Seal.forHost(kc).open(t1).then(() => false, () => true), "...and the handshake's id is part of the key");
+  ok(await Seal.secret(a.priv, "AAAA", "c1").then(() => false, () => true), "a key half that isn't one is turned down");
+
+  const Up = require("../src/main/upnp.js");
+  // a STUN answer: XOR-MAPPED-ADDRESS 203.0.113.7:5000
+  const id = Buffer.from("0123456789ab");
+  const st = Buffer.alloc(32); st.writeUInt16BE(0x0101, 0); st.writeUInt16BE(12, 2); st.writeUInt32BE(0x2112a442, 4); id.copy(st, 8);
+  st.writeUInt16BE(0x0020, 20); st.writeUInt16BE(8, 22); st[25] = 1; st.writeUInt16BE(5000 ^ 0x2112, 26);
+  st.writeUInt32BE((((203 << 24) | (0 << 16) | (113 << 8) | 7) ^ 0x2112a442) >>> 0, 28);
+  ok(Up.stunRead(st, id) === "203.0.113.7" && Up.stunRead(st, Buffer.from("xxxxxxxxxxxx")) === "", "STUN: the address in the answer, only for the question we asked");
+  ok(Up.shared("100.72.1.2") && Up.shared("192.168.1.9") && Up.shared("10.0.0.1") && !Up.shared("203.0.113.7") && !Up.shared("172.32.0.1"), "addresses a provider shares (and home ones) are told from a home's own");
+  // a stand-in router: its description, and its answers to "open this port" and "what's your address"
+  const http = require("node:http");
+  const asked = [];
+  const igd = http.createServer((q, r) => {
+    let body = ""; q.on("data", (d) => (body += d)); q.on("end", () => {
+      if (q.url === "/desc.xml") { r.writeHead(200, { "content-type": "text/xml" }); return r.end('<?xml version="1.0"?><root><device><deviceList><device><serviceList><service><serviceType>urn:schemas-upnp-org:service:WANIPConnection:1</serviceType><controlURL>/ctl/IPConn</controlURL></service></serviceList></device></deviceList></device></root>'); }
+      const act = String(q.headers.soapaction || "").replace(/"/g, "").split("#")[1];
+      asked.push({ act, body });
+      if (act === "AddPortMapping" && /<NewExternalPort>47999</.test(body)) { r.writeHead(500); return r.end("<s:Envelope><s:Body><s:Fault><detail><UPnPError><errorCode>718</errorCode><errorDescription>ConflictInMappingEntry</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>"); }
+      r.writeHead(200, { "content-type": "text/xml" });
+      r.end(act === "GetExternalIPAddress" ? "<s:Envelope><s:Body><u:GetExternalIPAddressResponse><NewExternalIPAddress>203.0.113.7</NewExternalIPAddress></u:GetExternalIPAddressResponse></s:Body></s:Envelope>" : "<s:Envelope><s:Body/></s:Envelope>");
+    });
+  });
+  await new Promise((r) => igd.listen(0, "127.0.0.1", r));
+  const R = await Up.find({ locations: ["http://127.0.0.1:" + igd.address().port + "/desc.xml"] });
+  ok(R && /\/ctl\/IPConn$/.test(R.ctrl) && R.local === "127.0.0.1", "the router: where to ask, and this computer's address on its network", R);
+  const mp = await Up.map(R, 47823), ip = await Up.wanIp(R), taken = await Up.map(R, 47999);
+  ok(mp.ok && ip === "203.0.113.7" && asked.some((x) => x.act === "AddPortMapping" && /<NewInternalClient>127\.0\.0\.1</.test(x.body) && /<NewProtocol>TCP</.test(x.body)), "...asked to open the port (TCP, to this computer), and its internet address", { mp, ip });
+  ok(!taken.ok && /another computer/.test(taken.why), "...and a port the router already gives another computer is said plainly", taken);
+  igd.close();
+
+  // the host and a member whose direct connection never comes up
+  const { createServers } = require("../src/main/servers.js");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-door-"));
+  const free = await new Promise((r) => { const s = require("node:net").createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => r(p)); }); });
+  const S = {}, sent = [], logs = [];
+  const peer = { A: { me: 100, acct: "h1", other: "B", otherAcct: "m1", name: "Hosty" }, B: { me: 200, acct: "m1", other: "A", otherAcct: "h1", name: "Pip" } };
+  let directWorks = false;
+  const net = (who) => () => {
+    setImmediate(() => S[who].fromNet("ready", {}));
+    return { isDestroyed: () => false, destroy() {}, webContents: { isLoading: () => false, send(_c, type, d) {
+      sent.push(who + ":" + type);
+      if (type === "dial") setImmediate(() => S[who].fromNet("signal", { key: d.key, kind: "offer", sdp: "offer-sdp" }));
+      if (type === "offer") setImmediate(() => S[who].fromNet("signal", { key: d.key, kind: "answer", sdp: "answer-sdp" }));
+      if (type === "answer" && directWorks) setImmediate(() => S[who].fromNet("open", { key: d.key }));
+      if (type === "close") setImmediate(() => S[who].fromNet("closed", { key: d.key, why: "closed here" }));
+    } } };
+  };
+  const signals = [];
+  const mkS = (who) => {
+    const P = peer[who];
+    const x = createServers({ dir: path.join(dir, who), games: { all: () => [], get: () => ({}) }, me: () => ({ member: P.me, name: P.name }), emit: () => {}, log: (k, t) => logs.push(t), netWindow: net(who),
+      doorOpts: { bind: "127.0.0.1", upnp: false, stun: false, wait: 150, knockGap: 0, urls: (p) => ["ws://127.0.0.1:" + p + "/bcc"] } });
+    x.__loop(async (acct, to, data) => { signals.push({ from: who, data }); setImmediate(() => S[P.other].fromGame(P.otherAcct, { from: P.me, name: P.name, black: false, d: JSON.parse(JSON.stringify(data)) })); return { ok: true, how: "room" }; });
+    return x;
+  };
+  S.A = mkS("A"); S.B = mkS("B");
+  await S.A.__me("h1", 100, "Hosty"); await S.B.__me("m1", 200, "Pip");
+  const until = async (f, ms = 4000) => { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > ms) return false; await new Promise((r) => setTimeout(r, 10)); } return true; };
+  S.A.host("h1", "The Barn");
+  const set = S.A.doorSet({ on: true, port: free });
+  ok(set.ok, "the host turns the second way in on", set);
+  await S.A.doorSync();
+  const D = S.A.doorGet();
+  ok(D.info.open && D.info.port === free && D.info.urls[0] === "ws://127.0.0.1:" + free + "/bcc", "...and the door is open, with its address", D.info);
+  ok(!S.A.doorSet({ port: 80 }).ok && !S.A.doorSet({ addr: "not an address!" }).ok, "a port it can't use, or an address that isn't one, is turned down");
+  S.B.join("m1", 100, "hi");
+  ok(await until(() => (S.B.get("m1", 100) || {}).status === "waiting"), "a member whose direct connection won't come up knocks at the door, and is asked to wait", S.B.get("m1", 100) && S.B.get("m1", 100).status);
+  const offer = signals.find((x) => x.from === "B" && x.data.k === "offer"), answer = signals.find((x) => x.from === "A" && x.data.k === "answer");
+  ok(offer && typeof offer.data.x === "string" && answer && Array.isArray(answer.data.w) && typeof answer.data.x === "string", "...the handshake carried both halves of the key, and the door's address (only in the host's answer)");
+  S.A.act("h1", 100, { t: "let", member: 200, yes: true });
+  ok(await until(() => (S.B.get("m1", 100) || {}).status === "in"), "let in, through the door");
+  ok(S.B.get("m1", 100).via === "door" && S.B.list("m1")[0].via === "door", "...and the member's panel knows it came by the door");
+  S.B.act("m1", 100, { t: "say", ch: "general", text: "moo from the far field" });
+  ok(await until(() => S.A.get("h1", 100).lines.some((l) => l.text === "moo from the far field")), "a line from the member reaches the host");
+  S.A.act("h1", 100, { t: "say", ch: "general", text: "welcome in" });
+  ok(await until(() => S.B.get("m1", 100).lines.some((l) => l.text === "welcome in")), "...and the host's reaches the member");
+  const dm = await S.B.sendDm("m1", 100, 100, "just for you");
+  ok(dm.ok && await until(() => S.A.get("h1", 100).dms.some((m) => m.text === "just for you")), "a private message, locked end to end, through the door", dm);
+  // a picture from the member's computer, fetched by the host a piece at a time, both ways through the door
+  S.A.act("h1", 100, { t: "files", mode: "live" });
+  await until(() => ((S.B.get("m1", 100).view || {}).files || {}).mode === "live");
+  const pic = Buffer.concat([Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]), require("node:crypto").randomBytes(300000)]);
+  const pp = path.join(dir, "far.png"); fs.writeFileSync(pp, pic);
+  const sh = S.B.share("m1", 100, { path: pp });
+  S.B.act("m1", 100, { t: "file", ch: "general", id: sh.id, thumb: "" });
+  await until(() => S.A.get("h1", 100).lines.some((l) => l.file && l.file.id === sh.id));
+  S.A.fetchFile("h1", 100, sh.id);
+  const cache = path.join(dir, "A", "servers", "cache", "h1");
+  ok(await until(() => { try { return fs.readdirSync(cache).some((n) => !/\.part$/.test(n) && fs.readFileSync(path.join(cache, n)).equals(pic)); } catch (e) { return false; } }, 6000), "a picture from the member's computer comes through the door whole (three pieces)");
+  // the member's away: what they say waits, and goes when they're back
+  const B0 = S.B.get("m1", 100);
+  S.A.doorSet({ on: false }); await S.A.doorSync();
+  ok(await until(() => S.B.get("m1", 100).status === "off"), "the host closes the door: the member's connection ends");
+  const q = S.B.act("m1", 100, { t: "say", ch: "general", text: "said while you were out" });
+  ok(q.ok && q.waits && S.B.get("m1", 100).out.length === 1, "said while the server's away: it waits (the outbox)", q);
+  const q2 = S.B.act("m1", 100, { t: "say", ch: "general", text: "never mind this one" });
+  S.B.act("m1", 100, { t: "unsend", id: S.B.get("m1", 100).out[1].id });
+  ok(q2.ok && S.B.get("m1", 100).out.length === 1, "...one taken back before it went");
+  S.A.doorSet({ on: true }); await S.A.doorSync();
+  S.B.act("m1", 100, { t: "retry" });
+  ok(await until(() => S.B.get("m1", 100).status === "in"), "back again (the door the second time too)", { st: S.B.get("m1", 100).status, why: S.B.get("m1", 100).why, logs: logs.slice(-6), sent: sent.slice(-12), sig: signals.slice(-4).map((x) => x.from + ":" + x.data.k + (x.data.w ? "+w" : "")) });
+  ok(await until(() => S.A.get("h1", 100).lines.some((l) => l.text === "said while you were out") && !S.B.get("m1", 100).out.length) && !S.A.get("h1", 100).lines.some((l) => l.text === "never mind this one"), "...and the line that waited goes, the taken-back one doesn't");
+  ok(B0 && B0.lines.length > 0, "(the member kept the lines while away)");
+  // knocks that weren't introduced by the game
+  const knock = (first) => new Promise((res) => { const ws = new WebSocket("ws://127.0.0.1:" + free + "/bcc"); let code = 0; ws.onopen = () => ws.send(first); ws.onclose = (e) => { code = e.code; res(code); }; setTimeout(() => { try { ws.close(); } catch (e) { /* gone */ } res(code || -1); }, 3000); });
+  ok(await knock(JSON.stringify({ v: 1, c: "made-up-knock", m: 200 })) === 4001, "a knock with no handshake behind it is turned away");
+  ok(await knock("not json") === 4001, "...and one that isn't even a knock");
+  const plain = await new Promise((res) => http.get("http://127.0.0.1:" + free + "/", (r) => { let t = ""; r.on("data", (d) => (t += d)); r.on("end", () => res(r.statusCode + " " + t.trim())); }).on("error", () => res("")));
+  ok(plain === "404 BC Client", "a web browser that wanders in finds nothing there", plain);
+  // a member from before 0.14 (no half of a key in its offer): no door address in the answer
+  signals.length = 0;
+  S.A.fromGame("h1", { from: 300, name: "Old", black: false, d: { v: 1, k: "offer", c: "oldone", s: "x" } });
+  await until(() => signals.some((x) => x.from === "A" && x.data.k === "answer"));
+  const old = signals.find((x) => x.from === "A" && x.data.k === "answer");
+  ok(old && old.data.w === undefined && old.data.x === undefined, "an older client's knock gets no door address", old && old.data);
+  // the host turns it off: the door closes
+  S.A.doorSet({ on: false }); await S.A.doorSync();
+  ok(!S.A.doorGet().info.open && await knock("{}").then((c) => c !== 4001), "turned off: the door is gone");
+  S.A.stop(); S.B.stop();
+  await new Promise((r) => setTimeout(r, 50));
+  fs.rmSync(dir, { recursive: true, force: true });
+}
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

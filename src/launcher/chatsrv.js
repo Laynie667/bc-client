@@ -50,6 +50,7 @@ function createSrvView(x) {
     if (s) await Promise.all(s.list.map((l) => loadOne(acct, l.host)));
   }
   bcc.onSrv(async (d) => {
+    if (d && d.door) { st.door = d.door; if (st.smembers) x.redraw(); return; }   // (v0.14) the second way in changed
     if (!d || !d.acct) return;
     if (d.file) { fileNews(d); return; }   // (v0.13) a file coming in, piece by piece
     if (d.ask && d.acct === st.acct) toast("🏠 " + (d.ask.name || "Someone") + " #" + d.ask.member + " asks to join your server", 6000);
@@ -99,11 +100,20 @@ function createSrvView(x) {
     if (!d) return put(list, h("div", { class: "chat-empty" }, "…"));
     seenNow(host);
     const bar = srvBar(host, d), body = [];
-    if (d.status !== "in") body.push(h("div", { class: "chat-empty" }, statusText(d)));
-    else if (st.smembers) body.push(membersPane(host, d));
-    else body.push(...linesOf(host, d));
+    // (v0.14) a server this account has been in shows its lines while it's away, and what's said waits to go
+    const known = d.status !== "in" && d.status !== "no" && !d.local && d.view;
+    if (d.status !== "in" && !known) body.push(h("div", { class: "chat-empty" }, statusText(d)));
+    else if (st.smembers && !known) body.push(membersPane(host, d));
+    else { if (known) body.push(h("div", { class: "srv-away" }, statusText(d))); body.push(...linesOf(host, d), ...waitingOf(host, d)); }
     put(list, bar, body);
     if (!st.smembers) list.scrollTop = list.scrollHeight;
+  }
+  // (v0.14) lines said while the server was away: they go by themselves once it's back
+  function waitingOf(host, d) {
+    const ch = chOf(host);
+    return (d.out || []).filter((o) => o.ch === ch && !ch.startsWith("dm:")).map((o) => h("div", { class: "chat-line k-chat mine srv-waits", title: "Waits here, and goes by itself when the server's back" },
+      h("span", { class: "chat-time" }, "⏳"),
+      h("span", { class: "chat-body" }, x.linkify(o.text), " ", h("button", { class: "icon", title: "Don't send it", onclick: () => doIt(host, { t: "unsend", id: o.id }) }, "✕"))));
   }
   function statusText(d) {
     const why = d.why ? " (" + d.why + ")" : "";
@@ -124,7 +134,7 @@ function createSrvView(x) {
     film.addEventListener("keydown", (e) => { if (e.key === "Enter") { film.blur(); startFilm(); } });
     const w = d.watch && d.watch[ch];
     return h("div", { class: "srv-bar" },
-      h("div", { class: "row" }, h("b", { class: "grow" }, (STATUS[d.status] || "") + " " + d.name), d.local ? h("span", { class: "muted small" }, "your server") : h("span", { class: "muted small" }, "#" + host),
+      h("div", { class: "row" }, h("b", { class: "grow" }, (STATUS[d.status] || "") + " " + d.name), d.local ? h("span", { class: "muted small" }, "your server") : h("span", { class: "muted small", title: d.via === "door" ? "Connected by the host's second way in (the direct way wouldn't come up from here). It's locked the same: only you and the host's client can read it." : "" }, "#" + host + (d.via === "door" ? " · 🚪" : "")),
         d.status === "in" && !ch.startsWith("dm:") ? h("button", { class: "icon" + (st.watchBox ? " on" : ""), title: w ? "A film's on in #" + ch + (W.key === st.acct + "|" + host + "|" + ch ? "" : ": join in") : "Watch a film together in #" + ch,
           onclick: () => { if (w && W.key !== st.acct + "|" + host + "|" + ch) joinWatch(host, ch); else { st.watchBox = !st.watchBox; x.redraw(); } } }, w ? "📺•" : "📺") : null,
         d.status === "in" && !ch.startsWith("dm:") && filesOn(d) && canPost(host, d, ch) ? h("button", { class: "icon", title: "Share a picture, film or sound from this computer (or drop one on the lines, or paste a picture in the box)", onclick: () => pickFile(host) }, "📎") : null,
@@ -332,7 +342,7 @@ function createSrvView(x) {
       f.thumb ? h("img", { class: "srv-thumb", src: f.thumb, alt: "" }) : h("span", { class: "srv-ficon" }, KIND_ICON[f.kind] || "📎"),
       h("div", { class: "grow" },
         h("div", null, h("b", null, f.name), h("span", { class: "muted small" }, " · " + sizeText(f.size) + (f.dur ? " · " + mmss(f.dur) : ""))),
-        h("div", { class: "muted small" }, f.busy ? "Making its little picture…" : "To #" + f.ch + ". It goes from this computer when someone opens it" + (F.mode === "keep" && f.keepOk ? "." : ", while you're online.")),
+        h("div", { class: "muted small" }, f.busy ? "Making its little picture…" : "To #" + f.ch + ". It goes from this " + (S && S.phone ? "phone" : "computer") + " when someone opens it" + (F.mode === "keep" && f.keepOk ? "." : ", while you're online.")),
         F.mode === "keep" ? (f.keepOk ? h("label", { class: "tick" }, h("input", { type: "checkbox", checked: f.keep, onchange: (e) => { f.keep = e.target.checked; } }), " the server keeps a copy (it opens while you're away, for " + F.keepDays + (F.keepDays === 1 ? " day)" : " days)"))
           : h("div", { class: "muted small" }, "Too big for the server to keep a copy (up to " + mbText(F.keepMB) + ")")) : null),
       h("button", { class: "btn sm main", disabled: !!f.busy, onclick: () => sendDraft(host) }, "Share"),
@@ -400,6 +410,29 @@ function createSrvView(x) {
       h("div", { class: "muted small" }, !F.mode || F.mode === "off" ? "Off: nobody shares files here. Turned on, members can share pictures, films and sound from their own computers." :
         "Pictures, films and sound only (checked by what's in them, not their names). A member's file goes through your client to whoever opens it" +
         (F.mode === "keep" ? "; copies are kept on this computer (if the sharer says yes), so they open while the sharer's away." : ", while the sharer's online."))];
+  }
+
+  // ── (v0.14) the second way in: a door on this computer for members whose network won't connect straight ──
+  function doorPart() {
+    if (!st.door) { st.door = { loading: true }; bcc.ask("srv-door").then((r) => { st.door = r || {}; x.redraw(); }, () => { st.door = {}; }); }
+    const D = st.door || {}, C = D.conf || {}, I = D.info || {};
+    if (D.loading) return [h("div", { class: "chat-menu-head" }, "A second way in"), h("div", { class: "muted small" }, "…")];
+    const set = async (o) => { const r = await bcc.ask("srv-door", o).catch(() => null); if (r && !r.ok) toast("🚪 " + r.why); else if (r && r.door) { st.door = r.door; x.redraw(); } };
+    const port = h("input", { type: "number", min: "1024", max: "65535", value: String(C.port || 47823), style: "width:7em" });
+    const addr = h("input", { placeholder: "an address of your own (optional): home.example.net, or wss://…", value: C.addr || "", maxlength: "200" });
+    const state = !C.on ? "Off." : I.checking ? "Opening it…" : !I.open ? "⚠ It didn't open" + (I.why ? ": " + I.why : ".") :
+      [I.router === "opened" ? "✅ Open, and your router opened port " + I.port + " for it." :
+        I.router === "none" ? "Open on port " + I.port + ". Your router didn't answer when asked to open the port, so it may need opening by hand (below)." :
+        I.router ? "Open on port " + I.port + ". Your router said " + I.router.replace(/^no: /, "no") + ", so it may need opening by hand (below)." : "Open on port " + I.port + ".",
+      I.sharedAddr && !C.addr ? h("div", { class: "srv-warn" }, "⚠ Your internet provider shares one address between many homes, so members outside your home can't reach a port here. A tunnel would work: if you run one (Cloudflare's, playit, ngrok…), put its address in the box below.") : null];
+    return [h("div", { class: "chat-menu-head" }, "A second way in"),
+      h("div", { class: "muted small" }, "For members whose network won't make the direct connection (some phone networks and workplaces). They come in through a door on this computer instead, still locked so only you and they can read it. They're given its address only after the game introduces you, but it's your home's internet address, so it's off to start."),
+      h("label", { class: "tick" }, h("input", { type: "checkbox", checked: !!C.on, onchange: (e) => set({ on: e.target.checked }) }), " Open a second way in, for every server this client hosts"),
+      h("div", { class: "small" }, state),
+      C.on ? [h("div", { class: "row" }, "Port ", port, h("button", { class: "btn sm", onclick: () => set({ port: Number(port.value) }) }, "Use this port")),
+        h("div", { class: "row" }, addr, h("button", { class: "btn sm", onclick: () => set({ addr: addr.value }) }, "Save")),
+        I.open && I.router !== "opened" ? h("div", { class: "muted small" }, "By hand: in your router's settings (often called port forwarding), send TCP port " + I.port + " to this computer" + (I.lan && I.lan.length ? " (" + I.lan[0] + ")" : "") + ". Windows may ask whether BC Client can use your network: say yes for it to work.") : null,
+        I.urls && I.urls.length ? h("div", { class: "muted small" }, "Members are given: " + I.urls.map((u) => u.replace(/\/bcc$/, "")).join(" · ")) : null] : null];
   }
 
   // ── (v0.11) watching together: one film at a time, docked at the top of the panel, in step with whoever steers it ──
@@ -518,6 +551,7 @@ function createSrvView(x) {
         h("div", { class: "row" }, newCh, h("label", { class: "tick", title: "Only moderators post in it (rules, news)" }, modsOnly, " mods post"),
           h("button", { class: "btn sm", onclick: () => { if (newCh.value.trim()) doIt(host, { t: "chan", op: "add", name: newCh.value.trim(), post: modsOnly.checked ? "mods" : "all" }); } }, "Add"))] : null,
       me.role === "host" ? filesPart(host, v) : null,
+      me.role === "host" && d.local ? doorPart() : null,
       me.role === "host" ? [h("div", { class: "chat-menu-head" }, "Your server"),
         h("div", { class: "row" }, rename, h("button", { class: "btn sm", onclick: () => doIt(host, { t: "name", name: rename.value }) }, "Rename")),
         h("div", { class: "row" }, "Keep lines for ", h("select", { onchange: (e) => doIt(host, { t: "name", keepDays: Number(e.target.value) }) }, [1, 7, 30, 90, 365].map((n) => h("option", { value: String(n), selected: v.keepDays === n }, n + (n === 1 ? " day" : " days"))))),
@@ -535,6 +569,8 @@ function createSrvView(x) {
       h("div", { class: "chat-menu-head" }, "🏠 Servers"),
       h("div", { class: "muted small" }, "Chat servers players host themselves, right from their client: channels, private messages, and history kept for whoever was away. Clients connect straight to each other; the game carries the first hello, so nobody needs a password, and the host lets each person in."),
       s.hosting ? h("div", { class: "row" }, h("span", { class: "grow" }, "This account hosts " + s.hosting.name + " (" + s.hosting.online + " here)"), h("button", { class: "btn sm", onclick: () => x.pick("s:" + s.hosting.member) }, "Open"))
+        // (v0.14) a phone joins servers; hosting one is for a computer (a phone sleeps, and its server would with it)
+        : S && S.phone ? h("div", { class: "muted small" }, "Hosting a server is for BC Client on a computer. From a phone you can join any server, and lines you send while it's away wait and go when it's back.")
         : [h("div", { class: "chat-menu-head" }, "Host a server"),
           h("div", { class: "row" }, name, h("button", { class: "btn sm main", onclick: async () => { const r = await act(bcc.ask("srv-host", st.acct, name.value)); if (r && !r.ok) toast(r.why); } }, "Host it")),
           h("div", { class: "muted small" }, "It runs while this account's game is open in the client. Members ask to join with your member number.")],
@@ -557,8 +593,10 @@ function createSrvView(x) {
   }
   // the line at the bottom, while a server is open
   function foot() {
-    if (st.ch === "s:+") return { placeholder: "Pick a server, or host one", disabled: true, label: "🏠" };
+    if (st.ch === "s:+") return { placeholder: S && S.phone ? "Pick a server, or join one" : "Pick a server, or host one", disabled: true, label: "🏠" };
     const host = hostOf(st.ch), d = data(host), ch = chOf(host);
+    const known = d && d.status !== "in" && d.status !== "no" && !d.local && d.view;
+    if (known && !ch.startsWith("dm:")) return { placeholder: "Message #" + ch + " on " + d.name + "… (it waits, and goes when the server's back)", label: "🏠⏳ #" + ch };
     if (!d || d.status !== "in" || st.smembers) return { placeholder: !d || d.status !== "in" ? "Not connected" : "Back to a channel to talk", disabled: true, label: "🏠" };
     if (ch.startsWith("dm:")) { const mn = Number(ch.slice(3)); return { placeholder: "A private message to " + nameIn(d, mn) + "… (locked for them alone)", label: "✉️ " + nameIn(d, mn) }; }
     const c = (d.view.channels || []).find((q) => q.id === ch);

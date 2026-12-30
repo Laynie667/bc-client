@@ -49,6 +49,16 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var saveTimer: Timer?, refreshTimer: Timer?
     private let menuButton = UIButton(type: .system)
     private var holding = false
+    // (v0.14) the chat over the game: the desktop's chat panel in a page of the app's own (public/chat.html, served as
+    // bccchat://app/...), its room chat and beeps from the game's helper and the servers this account joined. It sits
+    // hidden over the game till it's asked for (still running, so the servers stay connected while the app's on screen:
+    // an iPhone stops it when the app's away).
+    static let chatScheme = "bccchat"
+    private var chatWeb: WKWebView?
+    private var chatBottom: NSLayoutConstraint?
+    private var chatReady = false, chatWanted = false
+    private(set) var chatShown = false
+    private var chatQ: [String] = []
 
     init?(acct: String) {
         guard Files.isId(acct) else { return nil }
@@ -64,7 +74,11 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     required init?(coder: NSCoder) { fatalError("not from a storyboard") }
 
-    deinit { web?.configuration.userContentController.removeScriptMessageHandler(forName: "bccNative") }
+    deinit {
+        web?.configuration.userContentController.removeScriptMessageHandler(forName: "bccNative")
+        chatWeb?.configuration.userContentController.removeScriptMessageHandler(forName: "bccChat")
+        NotificationCenter.default.removeObserver(self)
+    }
 
     // ── what this game gets (written by BCGame.open) ──────────────────
     @discardableResult
@@ -102,6 +116,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
         menuButton.addTarget(self, action: #selector(showMenu), for: .touchUpInside)
         menuButton.addGestureRecognizer(UIPanGestureRecognizer(target: self, action: #selector(dragMenu(_:))))
         view.addSubview(menuButton)
+        makeChatView()
         web?.load(URLRequest(url: bootURL))
         NSLog("[BCC] %@: opening %@ (%@)", label, bootURL.absoluteString, Self.ownStores ? "own storage" : "shared storage")
     }
@@ -208,6 +223,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     // ── the page's messages ─────────────────────────────────────────
     func userContentController(_ ucc: WKUserContentController, didReceive message: WKScriptMessage) {
+        if let c = chatWeb, message.webView === c { onChatMessage(message); return }
         guard message.webView === web, message.frameInfo.isMainFrame else { return }
         let o = message.frameInfo.securityOrigin
         guard o.protocol == "https", Self.isGame(URL(string: "https://" + o.host)) else { return }
@@ -220,8 +236,140 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
         case "notify": alert(m["n"] as? [String: Any])
         case "menu": menu = (m["list"] as? [Any] ?? []).compactMap { $0 as? [String: Any] }
         case "log": NSLog("[BCC] %@ page: %@", label, String(describing: m["e"] ?? "").replacingOccurrences(of: "\n", with: " "))
+        // (v0.14) for the chat: lines the game showed, and handshakes for chat servers the game delivered
+        case "chat": if let b = m["b"] { chatPost(["t": "chat", "b": b]) }
+        case "net": if let b = m["b"] { chatPost(["t": "net", "b": b]) }
         default: break
         }
+    }
+
+    // ── (v0.14) the chat over the game ─────────────────────────────────
+    private func makeChatView() {
+        let c = WKWebViewConfiguration()
+        c.setURLSchemeHandler(ChatFiles(), forURLScheme: Self.chatScheme)
+        c.websiteDataStore = .nonPersistent()   // (what it keeps, the app keeps for it: Files.root("chat"))
+        c.allowsInlineMediaPlayback = true
+        c.mediaTypesRequiringUserActionForPlayback = []
+        c.preferences.javaScriptCanOpenWindowsAutomatically = false
+        c.userContentController.add(WeakHandler(self), name: "bccChat")
+        let w = WKWebView(frame: view.bounds, configuration: c)
+        w.navigationDelegate = self
+        w.uiDelegate = self
+        w.isOpaque = false
+        w.backgroundColor = UIColor(red: 0x21 / 255.0, green: 0x1b / 255.0, blue: 0x25 / 255.0, alpha: 1)
+        w.scrollView.backgroundColor = w.backgroundColor
+        w.scrollView.contentInsetAdjustmentBehavior = .never
+        w.scrollView.bounces = false
+        w.allowsBackForwardNavigationGestures = false
+        #if DEBUG
+        if #available(iOS 16.4, *) { w.isInspectable = true }
+        #endif
+        w.isHidden = true
+        w.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(w)
+        let bottom = w.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        NSLayoutConstraint.activate([
+            w.leadingAnchor.constraint(equalTo: view.leadingAnchor), w.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            w.topAnchor.constraint(equalTo: view.topAnchor), bottom,
+        ])
+        chatBottom = bottom
+        chatWeb = w
+        chatReady = false
+        NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoved(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
+        if let u = URL(string: Self.chatScheme + "://app/chat.html") { w.load(URLRequest(url: u)) }
+    }
+
+    // (the keyboard: the chat ends where it starts, so what's being typed stays in view)
+    @objc private func keyboardMoved(_ n: Notification) {
+        guard let end = (n.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? NSValue)?.cgRectValue else { return }
+        let kb = view.convert(end, from: nil)
+        let overlap = max(0, view.bounds.maxY - kb.minY)
+        chatBottom?.constant = -overlap
+        view.layoutIfNeeded()
+    }
+
+    func showChat() {
+        guard let w = chatWeb else { return }
+        if !chatReady { chatWanted = true; Games.root?.toast("The chat's still starting: it opens in a moment"); return }
+        chatShown = true
+        w.isHidden = false
+        view.bringSubviewToFront(w)
+        menuButton.isHidden = true
+        chatPost(["t": "shown", "on": true])
+    }
+
+    func hideChat() {
+        chatShown = false
+        view.endEditing(true)
+        chatWeb?.isHidden = true
+        menuButton.isHidden = false
+        view.bringSubviewToFront(menuButton)
+        chatPost(["t": "shown", "on": false])
+    }
+
+    private func chatPost(_ o: [String: Any]) {
+        let s = Files.json(o)
+        guard chatReady, let w = chatWeb else { if chatQ.count < 500 { chatQ.append(s) }; return }
+        w.evaluateJavaScript("window.__bccChatIn&&window.__bccChatIn(" + Files.jsString(s) + ")", completionHandler: nil)
+    }
+
+    private var chatDir: URL { Files.root("chat").appendingPathComponent(acct, isDirectory: true) }
+    private static let chatFile = try! NSRegularExpression(pattern: "^(servers/(joined|keys)-[A-Za-z0-9_-]{1,64}\\.json|prefs\\.json)$")
+    private static func isChatFile(_ s: String) -> Bool { chatFile.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil }
+
+    private func onChatMessage(_ message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, message.frameInfo.securityOrigin.protocol == Self.chatScheme,
+              let s = message.body as? String, let m = Files.parse(s) else { return }
+        switch m["t"] as? String ?? "" {
+        case "ready": chatBoot()
+        case "ask":
+            let id = m["id"] as? String ?? "", type = m["type"] as? String ?? ""
+            guard type == "chat-say" || type == "net-send" else { break }
+            guard let w = web, Self.isGame(w.url) else { chatPost(["t": "answer", "id": id, "v": NSNull()]); break }
+            ask(type, m["d"] as? [String: Any] ?? [:]) { [weak self] v in self?.chatPost(["t": "answer", "id": id, "v": v ?? NSNull()]) }
+        case "save":
+            let name = m["name"] as? String ?? ""
+            guard Self.isChatFile(name) else { break }
+            let f = chatDir.appendingPathComponent(name)
+            if let text = m["text"] as? String, text.utf8.count <= 4 * 1048576 { try? Files.write(f, text) } else if m["text"] is NSNull { Files.removeTree(f) }
+        case "notify":
+            if !chatShown || Games.front !== self || UIApplication.shared.applicationState != .active {
+                Notes.post(acct: acct, title: m["title"] as? String ?? "Chat", body: m["body"] as? String ?? "", chat: true)
+            }
+        case "hide": hideChat()
+        case "open":
+            if let u = URL(string: m["url"] as? String ?? ""), ["http", "https"].contains(u.scheme?.lowercased() ?? "") { UIApplication.shared.open(u) }
+        case "test": NSLog("[BCC] %@ chat self-test: %@", label, Files.json(m["r"] ?? [:]))
+        default: break
+        }
+    }
+
+    // what the chat page gets first: whose it is, and what it kept last time (the servers joined, its key, its settings)
+    private func chatBoot() {
+        var files: [String: String] = [:]
+        if let t = try? Files.read(chatDir.appendingPathComponent("prefs.json")) { files["prefs.json"] = t }
+        for n in Files.list(chatDir.appendingPathComponent("servers", isDirectory: true)) {
+            let name = "servers/" + n
+            if Self.isChatFile(name), let t = try? Files.read(chatDir.appendingPathComponent(name)) { files[name] = t }
+        }
+        let q = chatQ
+        chatQ = []
+        chatReady = true
+        chatPost(["t": "boot", "acct": acct, "label": label, "shown": chatShown, "files": files])
+        for s in q { chatWeb?.evaluateJavaScript("window.__bccChatIn&&window.__bccChatIn(" + Files.jsString(s) + ")", completionHandler: nil) }
+        if chatWanted { chatWanted = false; showChat() }
+    }
+
+    // for the self-test (debug builds): what the chat page says about itself
+    func evaluateChat(_ js: String) async -> Any? {
+        guard let w = chatWeb else { return nil }
+        return try? await w.callAsyncJavaScript(js, arguments: [:], in: nil, contentWorld: .page)
+    }
+
+    // for the self-test (debug builds): the chat page's own check, two servers joined over a direct connection in it
+    func chatSelfTest() async -> Any? {
+        guard let w = chatWeb else { return nil }
+        return try? await w.callAsyncJavaScript("return await window.__bccChatSelfTest()", arguments: [:], in: nil, contentWorld: .page)
     }
 
     private func send(_ type: String, _ d: [String: Any]) {
@@ -344,6 +492,11 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     // ── the page died (out of memory, or the phone took it back): a fresh one, signed back in, back in the room ──
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if let c = chatWeb, webView === c {
+            chatReady = false
+            if let u = URL(string: Self.chatScheme + "://app/chat.html") { c.load(URLRequest(url: u)) }
+            return
+        }
         guard webView === web else { return }
         let now = Date().timeIntervalSince1970
         let recent = crashes.filter { now - $0 < 600 }.count
@@ -393,6 +546,11 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
         web?.configuration.userContentController.removeAllUserScripts()
         web?.removeFromSuperview()
         web = nil
+        chatWeb?.stopLoading()
+        chatWeb?.configuration.userContentController.removeScriptMessageHandler(forName: "bccChat")
+        chatWeb?.removeFromSuperview()
+        chatWeb = nil
+        chatReady = false
     }
 
     // ── kept connected while she's in other apps (best effort: iOS decides in the end) ─────────────
@@ -410,6 +568,14 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
     // ── where the page may go: the game's own sites here, anything else in Safari ──────────
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
         let u = action.request.url
+        if let c = chatWeb, webView === c {
+            // (the chat: its own page here, films inside it in their frames, links in Safari)
+            if let f = action.targetFrame, !f.isMainFrame { decisionHandler(.allow); return }
+            if u?.scheme?.lowercased() == Self.chatScheme { decisionHandler(.allow); return }
+            if let u = u, ["http", "https"].contains(u.scheme?.lowercased() ?? "") { UIApplication.shared.open(u) }
+            decisionHandler(.cancel)
+            return
+        }
         if let f = action.targetFrame, !f.isMainFrame { decisionHandler(.allow); return }   // (frames inside the page: the page's own business)
         if action.targetFrame != nil, Self.isGame(u) || u?.absoluteString == "about:blank" { decisionHandler(.allow); return }
         if let u = u, ["http", "https", "mailto"].contains(u.scheme?.lowercased() ?? ""), action.navigationType == .linkActivated || action.targetFrame == nil {
@@ -424,6 +590,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+        if let c = chatWeb, webView === c { chatReady = false; return }
         asks.removeAll()
         holding = false
     }
@@ -459,6 +626,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
     @objc func showMenu() {
         guard presentedViewController == nil else { return }
         let s = UIAlertController(title: label, message: nil, preferredStyle: .actionSheet)
+        if chatWeb != nil { s.addAction(UIAlertAction(title: "Chat", style: .default) { [weak self] _ in self?.showChat() }) }
         if !menu.isEmpty { s.addAction(UIAlertAction(title: "Add-on commands…", style: .default) { [weak self] _ in self?.showAddonMenu() }) }
         s.addAction(UIAlertAction(title: "Reload the game", style: .default) { [weak self] _ in self?.reload() })
         s.addAction(UIAlertAction(title: "The app's home screen", style: .default) { _ in Games.showHome() })
@@ -502,6 +670,25 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
         guard let w = web else { return nil }
         return try? await w.callAsyncJavaScript(js, arguments: [:], in: nil, contentWorld: .page)
     }
+}
+
+// (v0.14) the chat page's files, from the app itself (public/: chat.html and what it loads), as bccchat://app/<name>
+private final class ChatFiles: NSObject, WKURLSchemeHandler {
+    private static let types = ["html": "text/html; charset=utf-8", "js": "text/javascript; charset=utf-8", "css": "text/css; charset=utf-8",
+                                "png": "image/png", "svg": "image/svg+xml", "json": "application/json"]
+    func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
+        guard let u = task.request.url, u.host == "app", let base = Bundle.main.url(forResource: "public", withExtension: nil) else { return fail(task) }
+        let rel = String(u.path.drop(while: { $0 == "/" }))
+        guard rel.range(of: "^[A-Za-z0-9_.-]{1,80}$", options: .regularExpression) != nil, !rel.contains(".."),
+              let data = try? Data(contentsOf: base.appendingPathComponent(rel)) else { return fail(task) }
+        let type = Self.types[(rel as NSString).pathExtension.lowercased()] ?? "application/octet-stream"
+        guard let r = HTTPURLResponse(url: u, statusCode: 200, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": type, "Content-Length": String(data.count), "Cache-Control": "no-store"]) else { return fail(task) }
+        task.didReceive(r)
+        task.didReceive(data)
+        task.didFinish()
+    }
+    func webView(_ webView: WKWebView, stop task: WKURLSchemeTask) {}
+    private func fail(_ task: WKURLSchemeTask) { task.didFailWithError(NSError(domain: NSURLErrorDomain, code: NSURLErrorFileDoesNotExist)) }
 }
 
 // (WebKit keeps its message handlers for as long as the web view lives: this one doesn't keep the game alive with it)

@@ -27,7 +27,7 @@ async function connect(page) {
   const ws = new WebSocket(page.webSocketDebuggerUrl);
   await new Promise((res, rej) => { ws.onopen = res; ws.onerror = () => rej(new Error("couldn't connect to " + page.url)); });
   let seq = 0; const waiting = new Map();
-  const tag = page.url.startsWith("https://localhost") ? "home" : "game";
+  const tag = page.url.startsWith("https://localhost") ? "home" : /appassets\.androidplatform\.net/.test(page.url) ? "chat" : "game";
   ws.onmessage = (m) => {
     const d = JSON.parse(m.data);
     if (d.id && waiting.has(d.id)) { waiting.get(d.id)(d); waiting.delete(d.id); return; }
@@ -98,6 +98,37 @@ async function main() {
   log("in the game: " + JSON.stringify(st));
   if (!st.bridge || !st.helper) throw new Error("the client's bridge or helper isn't in the game's page");
   shot("3-game");
+
+  // (v0.14) the chat over the game: the game's page has the chat's hooks, the chat page is up for this account, and two
+  // chat servers inside it join over a real direct connection (the self-test); then it's shown from the Back menu
+  const hooks = await P.eval(`typeof window.__bcc.chat === "function" && typeof window.__bcc.net === "function"`);
+  if (!hooks) throw new Error("the game's page has no chat hooks (bcc/shim.js)");
+  const chatPg = await until("the chat page", async () => (await pages()).find((p) => /appassets\.androidplatform\.net\/assets\/public\/chat\.html/.test(p.url)), 30000);
+  const C = await connect(chatPg);
+  const cst = await until("the chat page to start", () => C.eval(`window.__bccChatState && window.__bccChatState().panel ? window.__bccChatState() : null`), 30000);
+  log("chat page: " + JSON.stringify(cst));
+  if (!cst.secure || !cst.webrtc) throw new Error("the chat page can't lock or connect (" + JSON.stringify(cst) + ")");
+  const selfTest = await C.eval("window.__bccChatSelfTest()");
+  log("chat self-test: " + JSON.stringify(selfTest));
+  if (!selfTest || !selfTest.ok) throw new Error("the chat's self-test failed: " + JSON.stringify(selfTest));
+  adb("shell", "input", "keyevent", "KEYCODE_BACK");
+  await sleep(1500);
+  const tapText = (text) => {
+    adb("shell", "uiautomator", "dump", "/sdcard/bcc-ui.xml");
+    const xml = adb("exec-out", "cat", "/sdcard/bcc-ui.xml");
+    const m = xml.match(new RegExp('text="' + text + '"[^>]*bounds="\\[(\\d+),(\\d+)\\]\\[(\\d+),(\\d+)\\]"'));
+    if (!m) return false;
+    adb("shell", "input", "tap", String((+m[1] + +m[3]) >> 1), String((+m[2] + +m[4]) >> 1));
+    return true;
+  };
+  if (!tapText("Chat")) { shot("3b-menu"); throw new Error("no Chat in the game's menu"); }
+  await until("the chat shown", () => C.eval("window.__bccChatState().shown"), 10000);
+  await sleep(1000);
+  shot("3c-chat");
+  adb("shell", "input", "keyevent", "KEYCODE_BACK");
+  await until("the chat hidden by Back", async () => !(await C.eval("window.__bccChatState().shown")), 10000);
+  log("chat: shown from the menu, hidden by Back");
+  C.close();
 
   // leave the game: it should shrink into its small window, the game's whole picture (not in a room).
   // (Android gives the app a moment to draw its small window and gives up if it can't: a test phone still busy starting

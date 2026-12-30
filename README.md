@@ -77,8 +77,20 @@ client: channels, private messages, and the lines kept for whoever was away (30 
   Files): sent from the sharer's computer while they're online, or the host's client also keeps copies (if the sharer
   says yes) so they open while the sharer's away, up to a size, for a number of days, in room the host sets. Only
   pictures, films and sound go, checked by what's in them, not their names.
-- The host and moderators can take lines down, kick, ban, add channels (and ones only moderators post in). A few
-  networks won't let two computers connect straight to each other; those members can't reach that host yet.
+- The host and moderators can take lines down, kick, ban, add channels (and ones only moderators post in).
+- **A second way in** (👥 → A second way in, for hosts): a few networks (some phone networks and workplaces) won't let
+  two clients connect straight to each other. With this on, the host's client also opens a door on this computer
+  (port 47823 unless you pick another) and asks the router to open it; a member whose straight connection doesn't
+  open in a few seconds comes in through the door instead. It's still locked so only the host's client and that member
+  can read it, and only members the host has let in (or are asking) get through. If the router won't open the port it
+  says how to do it by hand; if your internet provider shares one address between homes it says so, and a tunnel
+  you run yourself works: put its address in the box.
+- **Lines wait for the server.** Say something in a server you've joined while it's away and the line waits (greyed,
+  with ✕ to take it back), and goes by itself when the server's back.
+- **On a phone** (Back → Chat on Android, the ⋯ menu on an iPhone): the same chat, full screen over the game, with the
+  servers you've joined. A phone joins servers but doesn't host one. On Android they stay connected while the game
+  does; on an iPhone only while the app's on screen. Whispers, beeps and private messages that come while the chat's
+  hidden show as the phone's own notifications.
 
 **More power for drawing.**
 - The client asks Windows for the fast graphics card. On a laptop with two, browsers usually get the power-saving one;
@@ -281,7 +293,9 @@ npm start
 | `src/main/hosts.js` | the game's sites and finding its newest version |
 | `src/main/hub.js` | a player-hosted chat server's rules: who's in, asks to join, channels, lines, bans, moderators |
 | `src/main/servers.js` | the servers this client hosts or is in: the handshake through the game, the direct connections, locked private messages, what's kept |
-| `src/net/` | the hidden window the direct connections live in (WebRTC) |
+| `src/main/door.js` | (v0.14) the second way in: the host's door (a small locked web socket server) and a member's knock |
+| `src/main/upnp.js` | (v0.14) asking the router to open the door's port (UPnP), and this home's address (STUN) |
+| `src/net/` | the hidden window the direct connections live in (WebRTC), and `seal.js`, the second way in's lock |
 | `src/main/mediafind.js` | a film's own file from a RedGIFs, Pixeldrain or archive.org link |
 | `src/launcher/media.js` | what a link is (picture, film, a tube site's player), and which sites show at once |
 | `src/game/preload.js` | the bridge in each game page: runs first, puts the helper and the add-ons in at the right moment |
@@ -290,6 +304,7 @@ npm start
 | `docs/` | the v0.2 plan, and the page API for add-ons |
 | `src/catalog.json` | the add-ons it knows by name, with their real addresses |
 | `mobile/`, `android/` | the phone app: its home screen, and the Android side (game windows, saved passwords, the small window). See [docs/ANDROID.md](docs/ANDROID.md) |
+| `mobile/src/chat*.`, `nodeshim.js` | (v0.14) the chat on a phone: the desktop's chat panel and its chat and server code (packed by tools/build-mobile.js) on a stand-in for the computer's files |
 
 Ground rules:
 - The game always comes from its own site, unchanged.

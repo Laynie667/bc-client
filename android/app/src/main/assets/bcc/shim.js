@@ -52,6 +52,9 @@ var api = {
   provided: function () { /* the phone has no Farm page yet */ },
   notify: function (n) { post({ t: "notify", n: n }); },
   answer: function (ask, v) { post({ t: "answer", ask: ask, v: v }); },
+  // (v0.14) for the chat over the game: the lines the game showed, and chat servers' handshakes the game delivered
+  chat: function (b) { post({ t: "chat", b: b }); },
+  net: function (b) { post({ t: "net", b: b }); },
   // (no shared fits on a phone: the helper leaves __bccAgent.fits out, and the farm keeps them in the page's own storage)
   conf: Object.freeze(Object.assign({}, BOOT.conf || {})),
   onEvent: function (fn) { if (!listener && typeof fn === "function") listener = fn; },

@@ -29,6 +29,37 @@ BCC.mods[${JSON.stringify(name)}] = (function () {
 `;
 }
 
+// (v0.14) the desktop's own files the phone's chat runs, each as a module, with require() finding the others and
+// nodeshim.js's stand-ins for Node's own
+const CHAT_MODULES = ["src/main/chat.js", "src/main/servers.js", "src/main/hub.js", "src/main/door.js", "src/main/upnp.js", "src/net/seal.js", "src/launcher/media.js"];
+function chatNode() {
+  const defs = CHAT_MODULES.map((f) => `defs[${JSON.stringify(f)}] = function (module, exports, require, Buffer) {\n${fs.readFileSync(path.join(root, f), "utf8")}\n};`).join("\n");
+  return `// Made by tools/build-mobile.js: don't edit (edit the files it names). The desktop's chat and server code, for the
+// phone's chat page (see mobile/src/nodeshim.js).
+"use strict";
+(function (root) {
+  var S = root.BCCShim, defs = {}, cache = {};
+  function resolve(from, n) {
+    var parts = from.split("/").slice(0, -1);
+    n.split("/").forEach(function (x) { if (x === "..") parts.pop(); else if (x !== ".") parts.push(x); });
+    var p = parts.join("/");
+    return /\\.js$/.test(p) ? p : p + ".js";
+  }
+  function req(from) {
+    return function (n) {
+      if (S.mods[n]) return S.mods[n];
+      var p = resolve(from, n);
+      if (!defs[p]) throw new Error("no " + n);
+      if (!cache[p]) { var m = { exports: {} }; cache[p] = m; defs[p].call(root, m, m.exports, req(p), S.Buffer); }
+      return cache[p].exports;
+    };
+  }
+${defs}
+  root.BCCNode = { require: req("src/main/index.js") };
+})(typeof self !== "undefined" ? self : globalThis);
+`;
+}
+
 function build() {
   fs.rmSync(www, { recursive: true, force: true });
   fs.mkdirSync(www, { recursive: true });
@@ -50,6 +81,11 @@ ${wrapModule("hosts", "src/main/hosts.js")}
 ${wrapModule("clashes", "src/main/clashes.js")}
 `;
   fs.writeFileSync(path.join(www, "shared.js"), shared);
+  // (v0.14) the phone's chat page (mobile/src/chat.html): the desktop's chat panel, and its chat and server code, run
+  // in the page with nodeshim.js standing in for Node
+  for (const f of ["common.js", "chatcore.js", "media.js", "players.js", "chatsrv.js", "chatui.js", "launcher.css"]) fs.copyFileSync(path.join(root, "src", "launcher", f), path.join(www, f));
+  fs.copyFileSync(path.join(root, "src", "net", "net.js"), path.join(www, "net.js"));
+  fs.writeFileSync(path.join(www, "chatnode.js"), chatNode());
 
   fs.mkdirSync(assets, { recursive: true });
   fs.copyFileSync(path.join(root, "src", "game", "agent.js"), path.join(assets, "agent.js"));
@@ -61,7 +97,7 @@ ${wrapModule("clashes", "src/main/clashes.js")}
   return { www, files: fs.readdirSync(www) };
 }
 
-module.exports = { build };
+module.exports = { build, chatNode };
 if (require.main === module) {
   const r = build();
   console.log("mobile/www: " + r.files.join(", ") + "\nandroid assets/bcc/agent.js: copied" + (fs.existsSync(iosAssets) ? "\nios App/bcc: shim.js, runner.js, agent.js" : ""));

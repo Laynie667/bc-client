@@ -31,8 +31,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationC
 
     // an alert tapped: that game to the front
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
-        if let acct = response.notification.request.content.userInfo["acct"] as? String {
-            DispatchQueue.main.async { Games.show(acct) }
+        let info = response.notification.request.content.userInfo
+        if let acct = info["acct"] as? String {
+            let chat = info["chat"] as? Bool ?? false
+            DispatchQueue.main.async { Games.show(acct); if chat { Games.root?.games[acct]?.showChat() } }
         }
         done()
     }

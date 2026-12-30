@@ -1,0 +1,25 @@
+/* (v0.14) The chat on a phone: the desktop's panel (launcher.css), filling the screen, with room for fingers and for
+   the phone's own edges (the notch, the home bar, the keyboard). */
+html, body.phone { height: 100%; }
+body.phone { height: 100dvh; padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing: border-box;
+  -webkit-text-size-adjust: 100%; touch-action: manipulation; overscroll-behavior: none; }
+body.phone #chat { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+body.phone .chat-panel { --chat-font: 15px; }
+body.phone .chat-head { padding: 6px 8px; gap: 6px; }
+body.phone .chat-head select.chat-acct { font-size: 15px; padding: 6px 8px; max-width: 55%; }
+body.phone .chat-panel button.icon { min-width: 38px; height: 38px; font-size: 18px; }
+body.phone .chat-back { font-size: 20px; }
+body.phone .chat-chans { gap: 6px; padding: 6px 8px; overflow-x: auto; flex-wrap: nowrap; scrollbar-width: none; }
+body.phone .chat-chans::-webkit-scrollbar { display: none; }
+body.phone .chat-chan { padding: 5px 12px; font-size: 14px; }
+body.phone .chat-foot { padding: 8px; gap: 8px; }
+body.phone .chat-input { font-size: 16px; min-height: 40px; }   /* (16px: an iPhone zooms in on anything smaller) */
+body.phone .chat-foot button { min-height: 40px; min-width: 44px; }
+body.phone .btn.sm { padding: 7px 12px; font-size: 14px; }
+body.phone .srv-pane, body.phone .chat-gear { font-size: 14px; }
+body.phone .srv-pane .row input:not([type=checkbox]), body.phone .chat-gear input:not([type=checkbox]), body.phone select { font-size: 16px; }
+body.phone .chat-menu { max-width: calc(100vw - 24px); }
+body.phone .chat-menu button { padding: 10px 12px; font-size: 15px; }
+body.phone #toast { left: 12px; right: 12px; bottom: calc(70px + env(safe-area-inset-bottom)); text-align: center; }
+body.phone .srv-pane .row { flex-wrap: wrap; }
+body.phone .srv-pane .row input:not([type=checkbox]) { flex: 1 1 150px; }

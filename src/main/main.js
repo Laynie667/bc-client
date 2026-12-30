@@ -389,7 +389,7 @@ app.whenReady().then(async () => {
     me: (acct) => (chatStore.meta(acct) || {}).me,
     emit: (d) => { for (const wc of chatPages()) wc.send("L:srv", d); },
     log: (k, s) => { try { logbook.event(null, k, s); } catch (e) { /* fine */ } } });
-  serversFlush = () => servers.flush();
+  serversFlush = () => { servers.flush(); servers.stop(); };
   // (0.12.3) a server that won't start is said in the logbook, and the client opens anyway
   try { servers.boot(accounts.all().map((a) => a.id)); } catch (e) { try { logbook.event(null, "error", "Couldn't start the chat servers: " + ((e && e.message) || e)); } catch (e2) { /* fine */ } }
   ipcMain.on("bcc:net", (e, b) => { const w = games.fromSender(e.sender); if (w) servers.fromGame(w.id, b); });
@@ -766,6 +766,8 @@ app.whenReady().then(async () => {
   L("srv-join", (acct, hostMn, note) => servers.join(String(acct || ""), Number(hostMn), String(note || "")));
   L("srv-do", (acct, hostMn, m) => servers.act(String(acct || ""), Number(hostMn), m && typeof m === "object" ? m : null));
   L("srv-dm", (acct, hostMn, to, text) => servers.sendDm(String(acct || ""), Number(hostMn), Number(to), String(text || "")));
+  // (v0.14) the second way in, for every server this client hosts: on or off, its port, an address of the host's own
+  L("srv-door", (o) => (o && typeof o === "object" ? servers.doorSet({ on: o.on, port: o.port, addr: o.addr }) : servers.doorGet()));
   // (v0.13) sharing your own files. The page never names a file on this computer: it gets a one-time ticket for one the
   // person picked in the file box or dropped (the preload makes that ticket from the real file, which a page's own
   // script can't make up), or sends the bytes of a picture they pasted.
