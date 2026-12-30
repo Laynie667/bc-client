@@ -52,7 +52,13 @@ and everyone on it can be right-clicked); close it and the game's chat, and your
   never goes anywhere to be translated. Each language is a download, once, of about 20-35 MB from the Bergamot
   project, only when you click Get, checked against its fingerprint before it's kept; remove it with 🗑. A line in a
   language you haven't got has a faint 🌐 that takes you there. Room lines, whispers, beeps, emotes, chat-server lines
-  and private messages; your own lines stay as you typed them. (Computers only for now.)
+  and private messages. (Computers only for now.)
+- **Writing in their language** (v0.16, the 🌐 by Send, while translating's on): pick a language for whoever you're
+  talking to (the room you're in, a person, a group, a chat-server channel or private message; each is remembered),
+  type in yours, and it goes in theirs, ending with 🌐 so they know it's a translation (that can be turned off). When
+  someone writes to you in another language the button suggests it (🌐 RU?). An emote keeps its *, (OOC) keeps its
+  brackets, and commands (/…) go as they are. Your own lines that went translated have 🌐 by them: click for what you
+  typed. Each language you write in is its own download (Write, in the list).
 
 **Chat servers players host themselves** (🏠 in the chat's channel bar). Any account can host one, right from the
 client: channels, private messages, and the lines kept for whoever was away (30 days unless the host picks otherwise).

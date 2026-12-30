@@ -84,9 +84,13 @@ app.whenReady().then(async () => {
       media: ["trusted", "all", "click"].includes(o.media) ? o.media : d.media,
       // (v0.12) whispers across a map room, with others on the BC Client who have it on too
       farWhisper: o.farWhisper !== false,
-      // (v0.15) lines in other languages in yours: on, your language, by themselves or on a click
+      // (v0.15) lines in other languages in yours: on, your language, by themselves or on a click; (v0.16) what you type,
+      // in the language picked for whoever it goes to (the room, a person, a group, a server channel or private message),
+      // ending with 🌐 unless that's off
       translate: (() => { const t = o.translate && typeof o.translate === "object" ? o.translate : {}; const L = ["en", "de", "fr", "es", "it", "pt", "cs", "et", "ru", "uk", "bg"];
-        return { on: !!t.on, to: L.includes(t.to) ? t.to : "en", auto: t.auto !== false }; })(),
+        const sendIn = Object.fromEntries(Object.entries(t.sendIn && typeof t.sendIn === "object" ? t.sendIn : {})
+          .filter(([k, v]) => typeof k === "string" && k.length <= 100 && /^(room:|p:\d{1,9}$|c:[a-z0-9_:-]{1,40}$|s:\d{1,9}\|)/i.test(k) && L.includes(v)).slice(-100));
+        return { on: !!t.on, to: L.includes(t.to) ? t.to : "en", auto: t.auto !== false, mark: t.mark !== false, sendIn }; })(),
       // (v0.9.1) the look: channels left out, colours, a colour of your own for some names, people whose lines are hidden here
       hidden: (Array.isArray(o.hidden) ? o.hidden : []).filter((c) => CHAT_CHANS.includes(c)),
       colors: Object.fromEntries(CHAT_COLORS.filter((k) => o.colors && /^#[0-9a-f]{6}$/i.test(String(o.colors[k]))).map((k) => [k, String(o.colors[k]).toLowerCase()])),

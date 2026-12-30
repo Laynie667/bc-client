@@ -7,7 +7,8 @@
 "use strict";
 
 function createSrvView(x) {
-  // x: { st, el, input, prefs, popup, item, closeMenu, hhmm, linkify, words (v0.15: linkify, translated when it's another language), redraw, drawChans }
+  // x: { st, el, input, prefs, popup, item, closeMenu, hhmm, linkify, words (v0.15: linkify, translated when it's another language),
+  //      mine (v0.16: your own line, 🌐 when it went translated), redraw, drawChans }
   const st = x.st;
   st.srv = new Map();     // account -> { list, hosting }
   st.srvData = new Map(); // "acct|host" -> what servers.js says about it (view, lines, dms…)
@@ -151,7 +152,7 @@ function createSrvView(x) {
       const mn = Number(ch.slice(3)), list = (d.dms || []).filter((m) => (m.mine ? m.to : m.from) === mn);
       return list.length ? list.map((m) => h("div", { class: "chat-line k-whisper" + (m.mine ? " mine" : "") },
         p.times ? h("span", { class: "chat-time" }, x.hhmm(m.t, p.clock === "12")) : null,
-        h("span", { class: "chat-body" }, m.mine ? "✉️ to " + nameIn(d, mn) + ": " : "✉️ " + (m.name || nameIn(d, mn)) + ": ", m.locked ? h("i", null, m.text) : m.mine || !x.words ? x.linkify(m.text) : x.words(m.text))))
+        h("span", { class: "chat-body" }, m.mine ? "✉️ to " + nameIn(d, mn) + ": " : "✉️ " + (m.name || nameIn(d, mn)) + ": ", m.locked ? h("i", null, m.text) : m.mine ? (x.mine || x.linkify)(m.text) : (x.words || x.linkify)(m.text))))
         : [h("div", { class: "chat-empty" }, "Private messages with " + nameIn(d, mn) + " show here. They're locked on your computer for them alone: the host's client passes them on but can't read them.")];
     }
     const list = d.lines.filter((m) => m.ch === ch);
@@ -163,7 +164,7 @@ function createSrvView(x) {
       out.push(h("div", { class: "chat-line k-chat" + (me ? " mine" : "") + (m.del ? " srv-del" : "") },
         p.times ? h("span", { class: "chat-time", title: new Date(m.t).toLocaleString() }, x.hhmm(m.t, p.clock === "12")) : null,
         h("span", { class: "chat-body" }, h("span", { class: "chat-name", style: "color:" + nameColor(m.from), title: "#" + m.from, onclick: (e) => personMenu(host, d, m.from, m.name, e.currentTarget, m) }, m.name || "#" + m.from), ": ",
-          m.del ? h("i", null, "(taken down)") : m.film ? ["📺 put on a film to watch together: ", filmName(d, m), " ", watchJoinBtn(host, d, m)] : m.file ? fileHead(m) : me || !x.words ? x.linkify(m.text) : x.words(m.text)),
+          m.del ? h("i", null, "(taken down)") : m.film ? ["📺 put on a film to watch together: ", filmName(d, m), " ", watchJoinBtn(host, d, m)] : m.file ? fileHead(m) : me ? (x.mine || x.linkify)(m.text) : (x.words || x.linkify)(m.text)),
         m.del || m.film ? null : m.file ? fileBox(host, d, m) : mediaOf(host, d, m)));
     }
     return out;
@@ -604,11 +605,19 @@ function createSrvView(x) {
     const can = c && (c.post !== "mods" || isMod(host));
     return { placeholder: can ? "Message #" + ch + " on " + d.name + "…" : "Only moderators post in #" + ch, disabled: !can, label: "🏠 #" + ch };
   }
+  // (v0.16) who a line here goes to (its send language is kept under the key), and what they've said lately
+  function target() {
+    const host = hostOf(st.ch), d = data(host), ch = chOf(host), key = "s:" + host + "|" + ch;
+    if (!d || !d.view) return { key, name: "#" + ch, recent: [] };
+    const me = d.view.me && d.view.me.member;
+    if (ch.startsWith("dm:")) { const mn = Number(ch.slice(3)); return { key, name: nameIn(d, mn), recent: (d.dms || []).filter((m) => !m.mine && !m.locked && m.from === mn).slice(-12).map((m) => m.text), one: true }; }
+    return { key, name: "#" + ch, recent: (d.lines || []).filter((m) => m.ch === ch && m.from !== me && !m.del && !m.file && !m.film && m.text).slice(-20).map((m) => m.text) };
+  }
   async function say(text) {
     const host = hostOf(st.ch), ch = chOf(host);
     if (ch.startsWith("dm:")) return bcc.ask("srv-dm", st.acct, host, Number(ch.slice(3)), text);
     return bcc.ask("srv-do", st.acct, host, { t: "say", ch, text });
   }
 
-  return { isSrv, tabs, draw, foot, send: say, loadAll, seenNow, drawWatch };
+  return { isSrv, tabs, draw, foot, send: say, target, loadAll, seenNow, drawWatch };
 }

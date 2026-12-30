@@ -44,7 +44,9 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   const toBtn = h("button", { class: "chat-to", title: "Who it goes to: the room, a whisper or a beep", onclick: (e) => pickTarget(e.currentTarget) });
   const sendBtn = h("button", { class: "btn main sm", onclick: () => send() }, "Send");
   const findBox = h("input", { class: "chat-find", type: "search", placeholder: "Search this account's chat and its log…", oninput: findSoon });
-  put(el.foot, toBtn, input, sendBtn);
+  // (v0.16) the language what you type goes in, for whoever it goes to (shown when translating's on)
+  const trBtn = h("button", { class: "chat-to chat-trsend", hidden: true, onclick: (e) => pickSendLang(e.currentTarget) }, "🌐");
+  put(el.foot, toBtn, trBtn, input, sendBtn);
   // (v0.15) lines in other languages, in yours (chattr.js; the translating is done in the client, on this computer)
   const tr = window.BccTr ? BccTr.createTr({ ask: (...a) => bcc.ask(...a), prefs: () => prefs(), h, onLangs: () => { if (st.gear) drawGear(); if (prefs().translate && prefs().translate.on) drawList(); },
     onWant: () => { st.gear = true; st.parts.add("tr"); drawGear(); drawHead(); setTimeout(() => { const t = el.gear.querySelector(".chat-part[data-part=tr]"); if (t) t.scrollIntoView({ block: "start" }); }, 0); } }) : null;
@@ -66,7 +68,7 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   });
   // (v0.10) player-hosted chat servers: their buttons in the channel bar, their lines, people and private messages
   const srv = createSrvView({ st, el, input, prefs: () => prefs(), popup: (...a) => popup(...a), item: (...a) => item(...a), closeMenu: () => closeMenu(),
-    hhmm: (t, twelve) => C.hhmm(t, twelve), linkify: (t) => text(t), words: (t) => words(t), redraw: () => { drawList(); drawFoot(); drawChans(); }, drawChans: () => drawChans(), pick: (id) => pickChan(id) });
+    hhmm: (t, twelve) => C.hhmm(t, twelve), linkify: (t) => text(t), words: (t) => words(t), mine: (t) => (tr ? tr.mine(t, text) : text(t)), redraw: () => { drawList(); drawFoot(); drawChans(); }, drawChans: () => drawChans(), pick: (id) => pickChan(id) });
   root.classList.add("chat-panel", "chat-" + mode);
   put(root, el.head, el.chans, el.gear, el.search, el.watch, el.list, el.foot);
   // (0.12.2) whether the list follows the newest line is yours to say, by scrolling: the film box coming back above it
@@ -170,13 +172,13 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     const nameCol = (mn, game) => { const mine = p.people && p.people[String(mn)]; return mine ? C.readable(mine, bgOf(p)) : p.nameColors === false ? "" : game ? C.readable(game, bgOf(p)) : ""; };
     const col = nameCol(m.from, m.color);
     const colorOf = (mn, dd) => { const x = (dd.people || []).find((q) => q.member === mn); return x ? x.color : ""; };
-    const say = (t) => (m.mine ? text(t) : words(t));
+    const say = (t) => (m.mine ? (tr ? tr.mine(t, text) : text(t)) : words(t));
     let body;
-    if (grp) body = ["🤫 to ", grp.map((x, i) => [i ? ", " : "", x.k === "beep" ? "🔔" : "", nm(x.toName, x.to, nameCol(x.to, colorOf(x.to, d)))]), ": ", text(m.text)];
+    if (grp) body = ["🤫 to ", grp.map((x, i) => [i ? ", " : "", x.k === "beep" ? "🔔" : "", nm(x.toName, x.to, nameCol(x.to, colorOf(x.to, d)))]), ": ", say(m.text)];
     else switch (m.k) {
       case "chat": body = [bs, nm(m.name, m.from, col), ": ", say(m.text)]; break;
-      case "whisper": body = m.mine ? ["🤫 to ", bs, nm(m.toName, m.to, nameCol(m.to, colorOf(m.to, d))), ": ", text(m.text)] : ["🤫 ", bs, nm(m.name, m.from, col), ": ", say(m.text)]; break;
-      case "beep": body = m.mine ? ["🔔 to ", bs, nm(m.toName, m.to, nameCol(m.to, "")), ": ", m.text ? text(m.text) : h("i", null, "a beep")]
+      case "whisper": body = m.mine ? ["🤫 to ", bs, nm(m.toName, m.to, nameCol(m.to, colorOf(m.to, d))), ": ", say(m.text)] : ["🤫 ", bs, nm(m.name, m.from, col), ": ", say(m.text)]; break;
+      case "beep": body = m.mine ? ["🔔 to ", bs, nm(m.toName, m.to, nameCol(m.to, "")), ": ", m.text ? say(m.text) : h("i", null, "a beep")]
         : ["🔔 ", bs, nm(m.name, m.from, nameCol(m.from, "")), m.room ? h("span", { class: "chat-where" }, " in " + m.room) : null, ": ", m.text ? say(m.text) : h("i", null, "a beep")]; break;
       case "emote": body = [bs, h("span", { class: "chat-emote", style: col && !(p.colors && p.colors.emote) ? "color:" + col : null }, say(m.text))]; break;
       case "action": case "activity": body = [bs, text(m.text)]; break;
@@ -224,7 +226,8 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   // ── who it goes to ──
   function inRoomNow(mn) { return (cur().people || []).some((p) => p.member === mn); }
   function aim(mn, name) { st.to = mn ? { kind: inRoomNow(mn) ? "whisper" : "beep", member: mn, name: name || "#" + mn, auto: true } : null; drawFoot(); }
-  function drawFoot() {
+  function drawFoot() { drawFoot0(); drawTrBtn(); }
+  function drawFoot0() {
     if (srv.isSrv(st.ch)) {
       const f = srv.foot();
       toBtn.textContent = f.label; input.placeholder = f.placeholder; input.title = "Enter sends. Up arrow: what you sent before.";
@@ -250,6 +253,64 @@ function createChatPanel(root, { mode = "dock" } = {}) {
     input.title = st.to ? "Enter sends. Esc goes back to the room. Up arrow: what you sent before." : "Enter sends. * starts an emote, ( out of character, / a command. Up arrow: what you sent before.";
     input.disabled = !st.acct || (!st.to && !live.room);
     sendBtn.disabled = input.disabled;
+  }
+  // ── (v0.16) sending in someone else's language ──
+  // who a line goes to (the key its language is kept under), and what they've said lately (for the suggestion)
+  function sendTarget() {
+    if (srv.isSrv(st.ch)) return srv.target();
+    const lock = locked(), ms = cur().msgs || [];
+    const said = (m) => !m.mine && (m.k === "chat" || m.k === "whisper" || m.k === "beep" || m.k === "emote") && m.text;
+    const from = (mn) => ms.filter((m) => said(m) && m.from === mn).slice(-12).map((m) => m.text);
+    if (lock && !lock.group) return { key: "p:" + lock.members[0].member, name: lock.label, recent: from(lock.members[0].member), one: true };
+    if (lock) return { key: "c:" + st.ch, name: lock.label, recent: ms.filter((m) => said(m) && lock.members.some((x) => x.member === m.from)).slice(-15).map((m) => m.text) };
+    if (st.to) return { key: "p:" + st.to.member, name: st.to.name, recent: from(st.to.member), one: true };
+    const room = liveOf(st.acct).room || "";
+    let at = 0; for (let i = ms.length - 1; i >= 0; i--) if (ms[i].k === "room") { at = i; break; }
+    return { key: "room:" + room.slice(0, 60), name: room ? "the room (" + room + ")" : "the room", recent: ms.slice(at).filter((m) => said(m) && (m.k === "chat" || m.k === "emote")).slice(-20).map((m) => m.text) };
+  }
+  const langName = (c) => (window.BccDetect && BccDetect.NAMES[c]) || c;
+  const shortName = (c) => langName(c).replace(/ \(.*\)$/, "");
+  function drawTrBtn() {
+    const c = tr && tr.conf(), L = tr && tr.langs();
+    if (tr && c.on && L === null) tr.refresh();
+    const on = !!(tr && c.on && L && L.length && st.acct);
+    trBtn.hidden = !on;
+    if (!on) return;
+    const T = sendTarget(), lang = c.sendIn[T.key] || "", g = lang ? "" : tr.guess(T.recent, T.one ? 1 : 2);
+    trBtn.classList.toggle("on", !!lang); trBtn.classList.toggle("hint", !!g);
+    trBtn.textContent = lang ? "🌐 " + lang.toUpperCase() : g ? "🌐 " + g.toUpperCase() + "?" : "🌐";
+    trBtn.title = lang ? "What you type to " + T.name + " goes in " + shortName(lang) + " (translated here, on this computer). Click to change."
+      : g ? T.name.replace(/^./, (x) => x.toUpperCase()) + " writes in " + shortName(g) + ". Click to send yours in " + shortName(g) + "."
+        : "What you type goes as you type it. Click to send it to " + T.name + " in another language.";
+  }
+  function setSend(key, lang) {
+    const t = prefs().translate || {}, c = tr.conf(), sendIn = { ...c.sendIn };
+    delete sendIn[key];
+    if (lang) sendIn[key] = lang;
+    const keys = Object.keys(sendIn); for (const k of keys.slice(0, Math.max(0, keys.length - 100))) delete sendIn[k];
+    return act(bcc.ask("chat-prefs", { translate: { ...t, sendIn } }));
+  }
+  // get what a language needs, and say so
+  function getFor(lang, why) {
+    const L = tr.langs() || [], pairs = new Map(); for (const x of L) { pairs.set(x.into.pair, x.into); pairs.set(x.out.pair, x.out); }
+    const need = (tr.route(tr.conf().to, lang) || []).map((p) => pairs.get(p)).filter((x) => x && !x.got);
+    if (!need.length) return;
+    for (const x of need) { trGets.set(x.pair, { pair: x.pair, done: 0, size: x.size }); bcc.ask("tr-get", x.pair).then((r) => { if (!r || !r.ok || r.got) { trGets.delete(x.pair); if (r && !r.ok) toast("🌐 " + (r.why || "It couldn't be got"), 5000); tr.refresh(); } }, () => { trGets.delete(x.pair); tr.refresh(); }); }
+    toast("🌐 Getting " + shortName(lang) + " (" + Math.round(need.reduce((n, x) => n + x.size, 0) / 1048576) + " MB, once)" + (why || "") + ". The ⚙ → 🌐 Translate list shows how far it is.", 6000);
+  }
+  function pickSendLang(anchor) {
+    const c = tr.conf(), T = sendTarget(), lang = c.sendIn[T.key] || "", g = tr.guess(T.recent, T.one ? 1 : 2), mineL = c.to;
+    const pick = (L) => { setSend(T.key, L); if (L && !tr.can(mineL, L)) getFor(L, ": what you send waits until it's here"); input.focus(); };
+    const row = (L) => item((L === lang ? "✓ " : "　") + langName(L) + (tr.can(mineL, L) ? "" : "  · get it first") + (L === g ? "  (they write in it)" : ""), () => pick(L));
+    popup(anchor, [
+      h("div", { class: "chat-menu-head" }, "What you type to " + T.name + " goes in…"),
+      item((lang ? "　" : "✓ ") + "As you type it (" + shortName(mineL) + ")", () => pick("")),
+      g && g !== lang ? row(g) : null,
+      (window.BccDetect ? BccDetect.LANGS : []).filter((L) => L !== mineL && L !== g).map(row),
+      h("div", { class: "chat-menu-head" }, "Lines that go translated"),
+      item((c.mark ? "☑ " : "☐ ") + "End them with 🌐 (so they know)", () => act(bcc.ask("chat-prefs", { translate: { ...(prefs().translate || {}), mark: !c.mark } }))),
+      h("div", { class: "muted small chat-menu-note" }, "Translated here, on this computer, from " + shortName(mineL) + " (your language, in ⚙ → 🌐 Translate). Commands (/…) go as they are; an emote's * and (OOC) brackets stay."),
+    ], true);
   }
   function pickTarget(anchor) {
     if (srv.isSrv(st.ch)) return;
@@ -316,11 +377,26 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   }
   async function send() {
     const t = input.value.replace(/\s*\n\s*/g, " ").trim();
-    if (!t || !st.acct || sendBtn.disabled) return;
+    if (!t || !st.acct || sendBtn.disabled || st.sending) return;
+    // (v0.16) in their language, when one's picked for whoever it goes to
+    let say = t;
+    const c = tr && tr.conf(), lang = c && c.on ? c.sendIn[sendTarget().key] || "" : "";
+    if (lang) {
+      st.sending = true; sendBtn.disabled = true;
+      let r;
+      try { r = await tr.out(t, lang); } finally { st.sending = false; }
+      if (!r.ok) {
+        if (r.need && r.need.length) getFor(lang, ": your line is still here, to send when it's come");
+        else toast("🌐 Couldn't put it in " + shortName(lang) + ": " + r.why + ". It wasn't sent.", 6000);
+        drawFoot(); input.focus(); return;
+      }
+      if (r.text.length > 1000) { toast("🌐 It's too long once it's in " + shortName(lang) + " (" + r.text.length + " letters; the game takes 1000). It wasn't sent."); drawFoot(); input.focus(); return; }
+      say = r.text;
+    }
     if (srv.isSrv(st.ch)) {
       sendBtn.disabled = true;
       try {
-        const r = await srv.send(t);
+        const r = await srv.send(say);
         if (r && r.ok) { st.history.push(t); if (st.history.length > 50) st.history.shift(); st.hi = -1; input.value = ""; grow(); }
         else toast("Didn't go: " + ((r && r.why) || "no answer"));
       } catch (e) { toast("Didn't go: " + String(e && e.message || e)); }
@@ -328,8 +404,8 @@ function createChatPanel(root, { mode = "dock" } = {}) {
       return;
     }
     const lock = locked();
-    if (lock) return sendTo(lock, t);
-    const o = st.to ? { kind: st.to.kind, to: st.to.member, text: t } : { kind: "room", text: t };
+    if (lock) return sendTo(lock, say, t);
+    const o = st.to ? { kind: st.to.kind, to: st.to.member, text: say } : { kind: "room", text: say };
     sendBtn.disabled = true;
     try {
       const r = await bcc.ask("chat-send", st.acct, o);
@@ -341,14 +417,14 @@ function createChatPanel(root, { mode = "dock" } = {}) {
 
   // to a person's tab or a private group: a whisper to each (a beep to anyone not in the room), a moment apart so the game
   // never sees a flood; never the room
-  async function sendTo(lock, t) {
+  async function sendTo(lock, say, t) {
     sendBtn.disabled = true; st.sending = true;
     const bad = []; let went = 0;
     try {
       for (const [i, x] of lock.members.slice(0, 10).entries()) {
         if (i) await new Promise((r) => setTimeout(r, 350));
         try {
-          const r = await bcc.ask("chat-send", st.acct, { kind: inRoomNow(x.member) ? "whisper" : "beep", to: x.member, text: t });
+          const r = await bcc.ask("chat-send", st.acct, { kind: inRoomNow(x.member) ? "whisper" : "beep", to: x.member, text: say });
           if (r && r.ok) went++; else bad.push(x.name + ": " + ((r && r.why) || "no answer"));
         } catch (e) { bad.push(x.name + ": " + String(e && e.message || e)); }
       }
@@ -462,42 +538,45 @@ function createChatPanel(root, { mode = "dock" } = {}) {
   function trPart(p, set, tick) {
     const t = p.translate || {}, to = t.to || "en", D = window.BccDetect, L = tr.langs();
     const MB = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0) + " MB";
-    const conf = (o) => set({ translate: { on: !!t.on, to, auto: t.auto !== false, ...o } });
+    const conf = (o) => set({ translate: { ...t, to, ...o } });
     const out = [
       h("div", { class: "muted small" }, "Lines people write in another language, shown in yours. Mozilla's translator (the one Firefox uses) does it here, on this computer: the chat never goes anywhere to be translated. Each language is a download, once, from the Bergamot project's own files, only when you click Get."),
-      tick(t.on, "Show lines in other languages in mine (🌐 by them; click it for what they wrote)", (v) => ({ translate: { on: v, to, auto: t.auto !== false } })),
+      tick(t.on, "Show lines in other languages in mine (🌐 by them; click it for what they wrote), and a 🌐 by Send to send yours in theirs", (v) => ({ translate: { ...t, on: v, to } })),
       h("div", { class: "row" }, "My language ", h("select", { onchange: (e) => { e.target.blur(); conf({ to: e.target.value }); } },
         (D ? D.LANGS : ["en"]).map((c) => h("option", { value: c, selected: c === to }, D ? D.NAMES[c] : c)))),
-      tick(t.auto !== false, "Translate them as they come (off: a 🌐 button by each, to translate it when you want)", (v) => ({ translate: { on: !!t.on, to, auto: v } })),
+      tick(t.auto !== false, "Translate them as they come (off: a 🌐 button by each, to translate it when you want)", (v) => ({ translate: { ...t, to, auto: v } })),
+      tick(t.mark !== false, "End lines I send translated with 🌐, so they know it's a translation", (v) => ({ translate: { ...t, to, mark: v } })),
     ];
     if (L === null) { tr.refresh(); out.push(h("div", { class: "muted small" }, "Looking at what's on this computer…")); return out; }
     if (!L.length) { out.push(h("div", { class: "muted small" }, "Translating isn't on this one yet (it's on the computer client).")); return out; }
-    // a row a language: what it takes to read it in yours (into English, then English into yours when yours isn't English)
+    // a row a language: reading it (its lines in yours) and writing it (yours in it); every language goes through English
     const pairs = new Map(); for (const x of L) { pairs.set(x.into.pair, x.into); pairs.set(x.out.pair, x.out); }
     const rows = (to === "en" ? [] : ["en"]).concat(L.map((x) => x.code)).filter((c) => c !== to);
-    const need = (c) => (c === "en" ? ["en" + to] : to === "en" ? [c + "en"] : [c + "en", "en" + to]).map((k) => pairs.get(k)).filter(Boolean);
-    const own = (c) => pairs.get(c === "en" ? "en" + to : c + "en");
-    out.push(h("div", { class: "chat-menu-head" }, "Languages to read in " + (D ? D.NAMES[to].replace(/ \(.*\)$/, "") : to)));
+    const via = (from, into) => (from === into ? [] : from === "en" || into === "en" ? [from + into] : [from + "en", "en" + into]).map((k) => pairs.get(k)).filter(Boolean);
+    const own = (c) => (c === "en" ? ["en" + to, to + "en"] : [c + "en", "en" + c]).map((k) => pairs.get(k)).filter((x) => x && x.got);
+    out.push(h("div", { class: "chat-menu-head" }, "Languages (read: their lines in " + shortName(to) + "; write: yours in theirs, with 🌐 by Send)"));
     let used = 0; for (const x of pairs.values()) if (x.got) used += x.size;
+    const cell = (ps, word) => {
+      const miss = ps.filter((x) => !x.got), busy = ps.filter((x) => x.busy || trGets.has(x.pair));
+      if (busy.length) return h("span", { class: "muted small chat-trcell", "data-trget": busy.map((x) => x.pair).join(" ") }, "Getting…");
+      if (!miss.length) return h("span", { class: "muted small chat-trcell" }, "✓ " + word);
+      return h("button", { class: "btn sm chat-trcell", title: "Downloads " + miss.map((x) => x.pair.slice(0, 2) + " → " + x.pair.slice(2)).join(" and ") + " from the Bergamot project, checked against its fingerprint", onclick: () => {
+        for (const x of miss) {
+          trGets.set(x.pair, { pair: x.pair, done: 0, size: x.size });
+          bcc.ask("tr-get", x.pair).then((r) => { if (!r || !r.ok || r.got) { trGets.delete(x.pair); if (r && !r.ok) toast("🌐 " + (r.why || "It couldn't be got"), 5000); tr.refresh(); } },
+            (e) => { trGets.delete(x.pair); toast("🌐 " + ((e && e.message) || e), 5000); tr.refresh(); });
+        }
+        drawGear();
+      } }, word.replace(/^./, (x) => x.toUpperCase()) + " · " + MB(miss.reduce((n, x) => n + x.size, 0)));
+    };
     for (const c of rows) {
-      const ps = need(c), miss = ps.filter((x) => !x.got), busy = ps.filter((x) => x.busy || trGets.has(x.pair)), mine = own(c);
-      const name = c === "en" ? "English" : D ? D.NAMES[c] : c;
-      const right = busy.length ? h("span", { class: "muted small", "data-trget": busy.map((x) => x.pair).join(" ") }, "Getting…")
-        : miss.length ? h("button", { class: "btn sm", title: "Downloads " + miss.map((x) => x.pair.slice(0, 2) + " → " + x.pair.slice(2)).join(" and ") + " from the Bergamot project, checked against its fingerprint", onclick: () => {
-          for (const x of miss) {
-            trGets.set(x.pair, { pair: x.pair, done: 0, size: x.size });
-            bcc.ask("tr-get", x.pair).then((r) => { if (!r || !r.ok || r.got) { trGets.delete(x.pair); if (r && !r.ok) toast("🌐 " + (r.why || "It couldn't be got"), 5000); tr.refresh(); } },
-              (e) => { trGets.delete(x.pair); toast("🌐 " + ((e && e.message) || e), 5000); tr.refresh(); });
-          }
-          drawGear();
-        } }, "Get · " + MB(miss.reduce((n, x) => n + x.size, 0)))
-          : h("span", { class: "muted small" }, "✓ ready");
-      out.push(h("div", { class: "row" }, h("span", { class: "grow" }, name),
-        right,
+      const rd = via(c, to), wr = via(to, c), all = [...rd, ...wr], busy = all.filter((x) => x.busy || trGets.has(x.pair)), mine = own(c);
+      out.push(h("div", { class: "row chat-trrow" }, h("span", { class: "grow" }, c === "en" ? "English" : langName(c)),
+        cell(rd, "read"), cell(wr, "write"),
         busy.length ? h("button", { class: "btn sm", onclick: () => { for (const x of busy) act(bcc.ask("tr-cancel", x.pair)); } }, "Stop") : null,
-        mine && mine.got && !busy.length ? h("button", { class: "icon", title: "Remove it from this computer (" + MB(mine.size) + ")", onclick: () => act(bcc.ask("tr-drop", mine.pair)) }, "🗑") : null));
+        mine.length && !busy.length ? h("button", { class: "icon", title: "Remove it from this computer (" + MB(mine.reduce((n, x) => n + x.size, 0)) + ")" + (c === "en" ? ": every other language needs it too" : ""), onclick: () => { for (const x of mine) act(bcc.ask("tr-drop", x.pair)); } }, "🗑") : h("span", { class: "chat-trbin" })));
     }
-    if (to !== "en") out.push(h("div", { class: "muted small" }, "Every language goes through English, so reading them in yours also takes English → " + D.NAMES[to].replace(/ \(.*\)$/, "") + " (got once, for all of them)."));
+    if (to !== "en") out.push(h("div", { class: "muted small" }, "Every language goes through English, so the others also take English ↔ " + shortName(to) + " (got once, for all of them)."));
     out.push(h("div", { class: "muted small" }, used ? "On this computer: " + MB(used) + "." : "None on this computer yet."));
     return out;
   }

@@ -1040,5 +1040,52 @@ fs.rmSync(tmp, { recursive: true, force: true });
   }
 }
 
+// ── (v0.16) what you type, in someone else's language: the panel's part (chattr.js) with a stand-in translator ──
+{
+  const vm = require("node:vm");
+  const win = { BccDetect: require("../src/translate/detect.js") };
+  vm.runInNewContext(fs.readFileSync(new URL("../src/launcher/chattr.js", import.meta.url), "utf8"), { window: win, Node: class {}, document: { querySelectorAll: () => [] } });
+  const prefs = { translate: { on: true, to: "en", mark: true, sendIn: {} } };
+  const asked = [];
+  const langs = ["de", "fr", "es", "it", "pt", "cs", "et", "ru", "uk", "bg"].map((c) => ({ code: c, into: { pair: c + "en", got: c === "ru" || c === "de" }, out: { pair: "en" + c, got: c === "ru" } }));
+  const ask = async (name, ...a) => { asked.push([name, ...a]); if (name === "tr-langs") return langs; if (name === "tr-text") return { ok: true, text: "[" + a[2] + "] " + a[0] }; return null; };
+  const h = (tag, attrs, ...kids) => ({ tag, attrs, kids });
+  const T = win.BccTr.createTr({ ask, prefs: () => prefs, h });
+  T.refresh(); await new Promise((r) => setTimeout(r, 10));
+  ok(T.langs() && T.langs().length === 10 && T.can("en", "ru") && !T.can("en", "fr"), "the panel knows which languages it can write in");
+  const o1 = await T.out("hello there, my friend", "ru");
+  ok(o1.ok && o1.text === "[ru] hello there, my friend 🌐" && o1.orig === "hello there, my friend", "a line goes in their language, ending with 🌐", o1);
+  ok((await T.out("*smiles at you warmly", "ru")).text === "*[ru] smiles at you warmly 🌐", "an emote keeps its star");
+  ok((await T.out("**waves to everyone", "ru")).text === "**[ru] waves to everyone 🌐", "...and two stars");
+  ok((await T.out("(brb, getting coffee)", "ru")).text === "([ru] brb, getting coffee) 🌐", "OOC keeps its brackets");
+  ok((await T.out("I'm happy :)", "ru")).text === "[ru] I'm happy :) 🌐", "a smiley at the end stays in the line");
+  const n0 = asked.length;
+  for (const c of ["/me waves", ".bcx help", "!roll 2d6"]) ok((await T.out(c, "ru")).text === c, "a command goes as it is: " + c);
+  ok((await T.out("https://example.com/x.png", "ru")).same && (await T.out(":) <3", "ru")).same, "a link or a smiley alone goes as it is");
+  ok(asked.length === n0, "...without asking the translator");
+  const miss = await T.out("good morning everyone", "fr");
+  ok(!miss.ok && JSON.stringify(miss.need) === '["enfr"]' && /French/.test(miss.why), "a language not on the computer yet: nothing goes, and it says what's needed", miss);
+  prefs.translate.mark = false;
+  ok((await T.out("see you tomorrow", "ru")).text === "[ru] see you tomorrow", "the 🌐 at the end can be left off");
+  prefs.translate.mark = true;
+  ok((await T.out("hello", "en")).same, "your own language goes as it is");
+  // your own lines as the game shows them
+  const mk = (t) => "TEXT:" + t;
+  const m1 = T.mine("[ru] hello there, my friend 🌐", mk);
+  ok(m1 && m1.tag === "span" && JSON.stringify(m1).includes("hello there, my friend") && JSON.stringify(m1).includes("🌐"), "your own line that went translated gets 🌐 (and knows what you typed)");
+  ok(T.mine("Hosty [ru] smiles at you warmly", mk).tag === "span", "...an emote too, with your name in front");
+  ok(T.mine("just a line I typed", mk) === "TEXT:just a line I typed", "a line that went as you typed it is left alone");
+  // which language someone writes in
+  ok(T.guess(["Привет, как дела? Я очень устала сегодня"], 1) === "ru", "someone writing in Russian is spotted");
+  ok(T.guess(["Привет, как дела? Я очень устала сегодня"], 2) === "", "...a room needs more than one line");
+  ok(T.guess(["Good morning everyone, is the trough full yet?", "I think she went to the barn"], 1) === "", "English (yours) is never suggested");
+  ok(T.guess(["Guten Morgen, wie geht es dir heute?", "Das ist sehr schön, danke!", "Привет, как дела? Я очень устала сегодня"], 2) === "de", "the language most of their lines are in");
+  // a German speaker writing to someone in Russian goes German → English → Russian
+  prefs.translate.to = "de";
+  ok(JSON.stringify(T.route("de", "ru")) === '["deen","enru"]' && T.can("de", "ru"), "from another language of your own, through English");
+  ok((await T.out("Ich bin gleich wieder da", "ru")).text === "[ru] Ich bin gleich wieder da 🌐" && asked.some((x) => x[0] === "tr-text" && x[2] === "de" && x[3] === "ru"), "...asked from German into Russian");
+  prefs.translate.to = "en";
+}
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

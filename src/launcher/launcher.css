@@ -196,6 +196,13 @@ body.chat-page #chat { flex: 1; display: flex; flex-direction: column; min-heigh
 .chat-trbtn:hover { opacity: 1; }
 .chat-trbtn.want { opacity: 0.3; filter: grayscale(1); }
 .chat-trbtn.want:hover { opacity: 0.9; filter: none; }
+/* (v0.16) the language what you type goes in, by Send; and read/write in the settings */
+.chat-trsend { padding: 0 8px; }
+.chat-trsend.on { color: var(--pink); border-color: var(--pink); font-weight: 600; }
+.chat-trsend.hint { opacity: 0.75; font-style: italic; }
+.chat-trrow .chat-trcell { min-width: 92px; text-align: center; }
+.chat-trrow .chat-trbin { display: inline-block; width: 26px; }
+.chat-menu-note { padding: 4px 10px 6px; max-width: 300px; }
 .chat-where { color: var(--faint); font-size: 0.85em; }
 .chat-panel { --c-bg: #211b25; --c-text: #ece6ef; --c-emote: #e8c8f0; --c-action: #b9a6c6; --c-whisper: #f0a8e4; --c-beep: #f3d08a; --c-ooc: #a99bb3; --c-farm: #b8d4a0; --c-system: #8f8398; --c-mention: #e0609e; }
 .chat-list { background: var(--c-bg); color: var(--c-text); }

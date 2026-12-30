@@ -3,6 +3,11 @@
 // translating itself happens in the client, on this computer (src/main/translate.js), only for languages the player
 // got (chat ⚙ → 🌐 Translate). Which language a line is in: src/translate/detect.js (window.BccDetect).
 //
+// (v0.16) And the other way: what you type, sent in someone else's language (Laynie, Dec 30: "for me connecting with
+// speakers of various languages like i do in BC"). out() translates a line before it goes (emote stars, OOC brackets
+// and commands kept as they are), mine() puts 🌐 on your own lines that went translated (a click shows what you
+// typed), and guess() is which language someone writes in, for the send button's suggestion.
+//
 // A line's words are drawn in a <span data-trk>, filled in again where it is when its translation comes, so nothing
 // else in the list is redrawn and the scroll stays where it was.
 "use strict";
@@ -10,8 +15,9 @@
   function createTr({ ask, prefs, h, onLangs, onWant }) {
     const D = window.BccDetect;
     let langs = null, loading = false, n = 0;
-    const done = new Map(), asking = new Map(), shown = new Set(), ids = new Map(), makers = new Map();
-    const conf = () => { const t = (prefs() || {}).translate || {}; return { on: !!t.on, to: t.to || "en", auto: t.auto !== false }; };
+    const done = new Map(), asking = new Map(), shown = new Set(), ids = new Map(), makers = new Map(), renders = new Map();
+    const sent = new Map();   // what went, translated -> { text: what you typed, to }
+    const conf = () => { const t = (prefs() || {}).translate || {}; return { on: !!t.on, to: t.to || "en", auto: t.auto !== false, mark: t.mark !== false, sendIn: t.sendIn && typeof t.sendIn === "object" ? t.sendIn : {} }; };
     const nameOf = (c) => ((D && D.NAMES[c]) || c).replace(/ \(.*\)$/, "");
     function refresh() {
       if (loading) return;
@@ -23,7 +29,10 @@
     const route = (from, to) => (from === to ? null : from === "en" || to === "en" ? [from + to] : [from + "en", "en" + to]);
     const can = (from, to) => { const r = route(from, to); return !!r && r.every(got); };
     const idOf = (key) => { let i = ids.get(key); if (!i) { i = "t" + (++n); ids.set(key, i); } return i; };
-    function trim() { if (done.size > 800) for (const k of [...done.keys()].slice(0, 200)) { done.delete(k); ids.delete(k); makers.delete(k); shown.delete(k); } }
+    function trim() {
+      if (done.size > 800) for (const k of [...done.keys()].slice(0, 200)) { done.delete(k); ids.delete(k); makers.delete(k); shown.delete(k); }
+      if (sent.size > 300) for (const k of [...sent.keys()].slice(0, 100)) { sent.delete(k); ids.delete("me|" + k); renders.delete("me|" + k); shown.delete("me|" + k); }
+    }
 
     // a line's words: as they are, or in a span that becomes the translation
     function words(text, mk) {
@@ -53,7 +62,54 @@
     }
     function fill(key) {
       const i = ids.get(key); if (!i) return;
-      for (const el of document.querySelectorAll('[data-trk="' + i + '"]')) { el.textContent = ""; const kids = [].concat(inner(key)).flat(Infinity).filter((x) => x != null); for (const k of kids) el.append(k instanceof Node ? k : document.createTextNode(String(k))); }
+      const draw = renders.get(key) || (() => inner(key));
+      for (const el of document.querySelectorAll('[data-trk="' + i + '"]')) { el.textContent = ""; const kids = [].concat(draw()).flat(Infinity).filter((x) => x != null); for (const k of kids) el.append(k instanceof Node ? k : document.createTextNode(String(k))); }
+    }
+
+    // ── (v0.16) what you type, in their language ──
+    const MARK = " 🌐";
+    // a line to send, in `lang`: { ok, text } (text as it is when there's nothing to translate), or { ok: false, why, need }
+    async function out(t, lang) {
+      const c = conf(), from = c.to;
+      t = String(t || "");
+      if (!lang || lang === from || !D) return { ok: true, text: t, same: true };
+      if (/^\s*[/.!]/.test(t)) return { ok: true, text: t, same: true, cmd: true };   // a command stays a command
+      // the emote's star(s) and the OOC brackets stay as they are; only the words between are translated
+      const m = /^(\s*\*{1,2}\s*|\s*\(\s*)?([\s\S]*?)(\s*\)\s*)?$/.exec(t) || [t, "", t, ""];
+      const pre = m[1] || "", ooc = pre.includes("(");
+      const body = ooc ? m[2] : m[2] + (m[3] || ""), post = ooc ? m[3] || "" : "";
+      if (!/[\p{L}]/u.test(body.replace(/https?:\/\/\S+/g, ""))) return { ok: true, text: t, same: true };   // (only a link, or a smiley)
+      if (!can(from, lang)) { const r = route(from, lang) || []; return { ok: false, why: nameOf(lang) + " isn't on this computer yet", need: r.filter((p) => !got(p)) }; }
+      let r;
+      try { r = await ask("tr-text", body.trim(), from, lang); } catch (e) { r = { ok: false, why: String(e && e.message || e) }; }
+      if (!r || !r.ok || !r.text) return { ok: false, why: (r && r.why) || "the translator didn't answer" };
+      const said = pre + r.text + post;
+      sent.set(said, { text: t, to: lang }); sent.set(r.text, { text: t, to: lang });
+      trim();
+      return { ok: true, text: c.mark ? said + MARK : said, orig: t };
+    }
+    // your own line as the game (or a server) shows it: 🌐 when it went translated, a click for what you typed
+    function mine(text, mk) {
+      const s0 = String(text || ""), k0 = s0.endsWith(MARK) ? s0.slice(0, -MARK.length) : s0;
+      let k = sent.has(k0) ? k0 : "";
+      // (an emote comes back with your name in front)
+      if (!k) for (const x of [...sent.keys()].slice(-40)) if (x.length > 3 && k0.endsWith(x)) { k = x; break; }
+      if (!k) return mk(text);
+      const o = sent.get(k), key = "me|" + k;
+      renders.set(key, () => {
+        const back = shown.has(key);
+        return [h("span", { class: "chat-trmark", title: back ? "What you typed. Click for what was sent." : "Sent in " + nameOf(o.to) + ", translated here from what you typed. Click for yours.",
+          onclick: (e) => { e.stopPropagation(); if (back) shown.delete(key); else shown.add(key); fill(key); } }, back ? "🔤" : "🌐"), mk(back ? o.text : text)];
+      });
+      return h("span", { class: "chat-tr", "data-trk": idOf(key) }, renders.get(key)());
+    }
+    // the language someone writes in, from their last lines (not yours, and only when it's clear)
+    function guess(texts, least) {
+      if (!D) return "";
+      const n = {}; let sure = 0;
+      for (const t of (texts || []).slice(-20)) { const d = D.detect(t); if (d.sure) { sure++; n[d.lang] = (n[d.lang] || 0) + 1; } }
+      const best = Object.keys(n).sort((a, b) => n[b] - n[a])[0];
+      return best && best !== conf().to && n[best] >= (least || 2) && n[best] >= 0.6 * sure ? best : "";
     }
     function go(key) {
       const m = makers.get(key); if (!m || asking.has(key)) return;
@@ -68,7 +124,7 @@
       if (d.tr.got || d.tr.dropped || d.tr.failed) { langs = null; refresh(); }
       return true;
     }
-    return { words, news, refresh, langs: () => langs, conf, can, route, nameOf };
+    return { words, news, refresh, langs: () => langs, conf, can, route, nameOf, got, out, mine, guess };
   }
   window.BccTr = { createTr };
 })();
