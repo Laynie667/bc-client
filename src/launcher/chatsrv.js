@@ -54,7 +54,9 @@ function createSrvView(x) {
     if (d && d.door) { st.door = d.door; if (st.smembers) x.redraw(); return; }   // (v0.14) the second way in changed
     if (!d || !d.acct) return;
     if (d.file) { fileNews(d); return; }   // (v0.13) a file coming in, piece by piece
-    if (d.ask && d.acct === st.acct) toast("🏠 " + T("{0} #{1} asks to join your server", d.ask.name || T("Someone"), d.ask.member), 6000);
+    // (v0.20) whichever account the window's on: a host shouldn't miss someone asking, or knocking
+    if (d.ask) toast("🏠 " + T("{0} #{1} asks to join your server", d.ask.name || T("Someone"), d.ask.member), 8000);
+    if (d.knock) toast("🚪 " + T("{0} #{1} is knocking at your server: connecting…", d.knock.name || T("Someone"), d.knock.member), 6000);
     if (d.dm && d.acct === st.acct && !(st.ch === "s:" + d.host && chOf(d.host) === "dm:" + d.dm.from)) toast("✉️ " + T("A private message from {0}", d.dm.name || "#" + d.dm.from), 5000);
     if (d.err && d.acct === st.acct) toast("🏠 " + d.err, 5000);
     if (d.watch && d.watch.w && d.acct === st.acct && !(W.key === d.acct + "|" + d.host + "|" + d.watch.ch)) {
@@ -79,7 +81,10 @@ function createSrvView(x) {
     for (const l of (s && s.list) || []) {
       const d = data(l.host), seen = st.sseen.get(key(l.host) + "|*") || 0;
       const unread = st.ch === "s:" + l.host || !d ? 0 : d.lines.filter((m) => m.seq > seen && m.from !== (d.view && d.view.me && d.view.me.member) && !m.del).length;
-      out.push({ id: "s:" + l.host, name: l.name, icon: STATUS[l.status] || "⚪", srv: l.host, about: (l.local ? T("{0} (your server).", l.name) : T("{0} (hosted by #{1}).", l.name, l.host)) + " " + T(ABOUT[l.status] || ""), unread });
+      // (v0.20) someone asking to be let in (or knocking) shows on the server's own button, with a bell
+      const waits = (l.asks || 0) + (l.knocks || 0);
+      out.push({ id: "s:" + l.host, name: l.name, icon: waits ? "🔔" : STATUS[l.status] || "⚪", srv: l.host,
+        about: (l.local ? T("{0} (your server).", l.name) : T("{0} (hosted by #{1}).", l.name, l.host)) + " " + T(ABOUT[l.status] || "") + (l.asks ? " " + T.n(l.asks, "{0} asking to join.", "{0} asking to join.") : ""), unread: unread + (l.asks || 0) });
     }
     out.push({ id: "s:+", name: out.length ? "" : T("Servers"), icon: "🏠＋", about: T("Host a server of your own, or ask to join someone's") });
     return out;
@@ -118,8 +123,11 @@ function createSrvView(x) {
   }
   function statusText(d) {
     if (d.status === "no") return [h("div", null, "⛔ " + (d.why || T("Not let in."))), h("div", { class: "row" }, h("button", { class: "btn sm", onclick: () => doIt(d.host, { t: "retry" }) }, T("Ask again")), h("button", { class: "btn sm", onclick: () => forget(d) }, T("Remove it")))];
-    if (d.status === "off") return [h("div", null, "⚪ " + (d.why ? T("Not connected ({0}). It tries again by itself every so often, while this account's game is open.", d.why) : T("Not connected. It tries again by itself every so often, while this account's game is open."))),
-      h("div", { class: "muted small" }, T("The hello goes through the game: be in the same room as the host, or friends with them both ways.")),
+    if (d.status === "off") return [h("div", null, "⚪ " + (d.why ? T("Not connected ({0}). It tries again by itself every so often, while this account's game is open.", T(d.why)) : T("Not connected. It tries again by itself every so often, while this account's game is open."))),
+      // (v0.20) two homes whose networks can't meet: what gets round it
+      d.cant === "nodoor" ? h("div", { class: "srv-warn" }, T("The host can turn on “A second way in” (with Cloudflare's tunnel, if their internet shares one address between homes). Or host a server yourself and have them join you."))
+        : d.cant ? h("div", { class: "srv-warn" }, T("The host's Cloudflare tunnel gets round this (under “A second way in”). Or host a server yourself and have them join you.")) : null,
+      d.cant ? null : h("div", { class: "muted small" }, T("The hello goes through the game: be in the same room as the host, or friends with them both ways.")),
       h("div", { class: "row" }, h("button", { class: "btn sm", onclick: () => doIt(d.host, { t: "retry" }) }, T("Try now")), h("button", { class: "btn sm", onclick: () => forget(d) }, T("Leave it")))];
     return h("div", null, (STATUS[d.status] || "") + " " + (ABOUT[d.status] ? T(ABOUT[d.status]) : d.status));
   }
@@ -128,7 +136,7 @@ function createSrvView(x) {
     const chans = v ? v.channels.map((c) => h("button", { class: "chat-chan" + (ch === c.id && !st.smembers ? " on" : ""), title: c.topic || (c.post === "mods" ? T("#{0} (only moderators post here)", c.name) : "#" + c.name), onclick: () => { st.smembers = false; st.sch.set(key(host), c.id); x.redraw(); } }, "#" + c.name)) : [];
     const dmWith = [...new Set((d.dms || []).map((m) => (m.mine ? m.to : m.from)))].slice(-6);
     const dms = dmWith.map((mn) => h("button", { class: "chat-chan person" + (ch === "dm:" + mn && !st.smembers ? " on" : ""), title: T("Private messages with {0} (locked: only the two of you can read them)", nameIn(d, mn)), onclick: () => { st.smembers = false; st.sch.set(key(host), "dm:" + mn); x.redraw(); } }, "✉️ " + nameIn(d, mn)));
-    const asks = v && v.asks ? v.asks.length : 0;
+    const asks = (v && v.asks ? v.asks.length : 0) + (d.knocks || []).filter((k) => k.state !== "failed").length;
     const film = h("input", { placeholder: T("a film's link: .mp4, .mkv, a live stream, YouTube, Vimeo, archive.org, Dropbox…") });
     const startFilm = () => startFrom(host, film.value, chOf(host).startsWith("dm:") ? "general" : chOf(host));
     film.addEventListener("keydown", (e) => { if (e.key === "Enter") { film.blur(); startFilm(); } });
@@ -417,27 +425,70 @@ function createSrvView(x) {
   // ── (v0.14) the second way in: a door on this computer for members whose network won't connect straight ──
   function doorPart() {
     if (!st.door) { st.door = { loading: true }; bcc.ask("srv-door").then((r) => { st.door = r || {}; x.redraw(); }, () => { st.door = {}; }); }
-    const D = st.door || {}, C = D.conf || {}, I = D.info || {};
+    const D = st.door || {}, C = D.conf || {}, I = D.info || {}, TU = D.tunnel || null;
     if (D.loading) return [h("div", { class: "chat-menu-head" }, T("A second way in")), h("div", { class: "muted small" }, "…")];
     const set = async (o) => { const r = await bcc.ask("srv-door", o).catch(() => null); if (r && !r.ok) toast("🚪 " + r.why); else if (r && r.door) { st.door = r.door; x.redraw(); } };
     const port = h("input", { type: "number", min: "1024", max: "65535", value: String(C.port || 47823), style: "width:7em" });
     const addr = h("input", { placeholder: T("an address of your own (optional): home.example.net, or wss://…"), value: C.addr || "", maxlength: "200" });
+    const tun = !!(C.tunnel && TU);
     const state = !C.on ? T("Off.") : I.checking ? T("Opening it…") : !I.open ? "⚠ " + (I.why ? T("It didn't open: {0}", I.why) : T("It didn't open.")) :
+      I.router === "tunnel" ? T("Open on this computer only, for the tunnel (port {0}).", I.port) :
       [I.router === "opened" ? "✅ " + T("Open, and your router opened port {0} for it.", I.port) :
         I.router === "none" ? T("Open on port {0}. Your router didn't answer when asked to open the port, so it may need opening by hand (below).", I.port) :
         I.router === "shared" ? T("Open on port {0}, for your home network only: the router wasn't asked to open it (see below).", I.port) :
         I.router ? T("Open on port {0}. Your router said {1}, so it may need opening by hand (below).", I.port, I.router.replace(/^no: /, "no")) : T("Open on port {0}.", I.port),
-      I.sharedAddr && !C.addr ? h("div", { class: "srv-warn" }, "⚠ " + T("Your internet provider shares one address between many homes, so members outside your home can't reach a port here. A tunnel would work: if you run one (Cloudflare's, playit, ngrok…), put its address in the box below.")) : null];
+      I.sharedAddr && !C.addr ? h("div", { class: "srv-warn" }, "⚠ " + (TU && TU.can ? T("Your internet provider shares one address between many homes, so members outside your home can't reach a port here. Tick “Reach me through Cloudflare's tunnel” below: that works.")
+        : T("Your internet provider shares one address between many homes, so members outside your home can't reach a port here. A tunnel would work: if you run one (Cloudflare's, playit, ngrok…), put its address in the box below."))) : null];
     return [h("div", { class: "chat-menu-head" }, T("A second way in")),
       h("div", { class: "muted small" }, T("For members whose network won't make the direct connection (some phone networks and workplaces). They come in through a door on this computer instead, still locked so only you and they can read it. They're given its address only after the game introduces you, but it's your home's internet address, so it's off to start.")),
       h("label", { class: "tick" }, h("input", { type: "checkbox", checked: !!C.on, onchange: (e) => set({ on: e.target.checked }) }), " " + T("Open a second way in, for every server this client hosts")),
       h("div", { class: "small" }, state),
-      C.on ? [h("div", { class: "row" }, T.parts("Port {0}", port), h("button", { class: "btn sm", onclick: () => set({ port: Number(port.value) }) }, T("Use this port"))),
+      C.on && TU && TU.can ? tunnelPart(C, I, TU, set) : null,
+      C.on && !tun ? [h("div", { class: "row" }, T.parts("Port {0}", port), h("button", { class: "btn sm", onclick: () => set({ port: Number(port.value) }) }, T("Use this port"))),
         h("div", { class: "row" }, addr, h("button", { class: "btn sm", onclick: () => set({ addr: addr.value }) }, T("Save"))),
         I.open && I.router !== "opened" && !I.sharedAddr ? h("div", { class: "muted small" }, I.lan && I.lan.length
           ? T("By hand: in your router's settings (often called port forwarding), send TCP port {0} to this computer ({1}). Windows may ask whether BC Client can use your network: say yes for it to work.", I.port, I.lan[0])
-          : T("By hand: in your router's settings (often called port forwarding), send TCP port {0} to this computer. Windows may ask whether BC Client can use your network: say yes for it to work.", I.port)) : null,
-        I.urls && I.urls.length ? h("div", { class: "muted small" }, T("Members are given: {0}", I.urls.map((u) => u.replace(/\/bcc$/, "")).join(" · "))) : null] : null];
+          : T("By hand: in your router's settings (often called port forwarding), send TCP port {0} to this computer. Windows may ask whether BC Client can use your network: say yes for it to work.", I.port)) : null] : null,
+      C.on && I.urls && I.urls.length ? h("div", { class: "muted small" }, T("Members are given: {0}", I.urls.map((u) => u.replace(/\/bcc$/, "")).join(" · "))) : null];
+  }
+  // (v0.20) through Cloudflare's tunnel: for a home whose internet shares one address (nothing outside can reach a port
+  // there). Cloudflare's own program does it; the client fetches it only when the player says yes, and checks it.
+  function tunnelPart(C, I, TU, set) {
+    const mb = (n) => (n / 1048576).toFixed(n >= 10485760 ? 0 : 1) + " MB";
+    if (C.tunnel && !TU.have && !TU.latest && !TU.busy && !st.tunCheck) {
+      st.tunCheck = true;
+      bcc.ask("srv-tunnel-check").then((r) => { if (r && r.door) { st.door = r.door; x.redraw(); } else if (r && !r.ok) toast("🚪 " + r.why); }, () => {});
+    }
+    const getIt = async () => {
+      const L = TU.latest;
+      if (!L) { toast("🚪 " + T("Still asking GitHub about cloudflared: try again in a moment.")); return; }
+      if (!confirm(T("Download {0} ({1}) from Cloudflare's GitHub (github.com/cloudflare/cloudflared)? It's checked against GitHub's checksum before it's kept, in this client's own folder.", TU.name + " " + L.version, mb(L.size)))) return;
+      const r = await bcc.ask("srv-tunnel-get").catch((e) => ({ ok: false, why: String(e && e.message || e) }));
+      if (r && r.door) st.door = r.door;
+      toast("🚪 " + (r && r.ok ? T("Got cloudflared {0}.", r.version) : T("Couldn't get cloudflared: {0}", (r && r.why) || "?")), 7000);
+      x.redraw();
+    };
+    const drop = async () => {
+      if (!confirm(T("Take Cloudflare's cloudflared off this computer? The tunnel stops, and the second way in goes back to your home's address."))) return;
+      const r = await bcc.ask("srv-tunnel-remove").catch(() => null); if (r && r.door) { st.door = r.door; x.redraw(); }
+    };
+    const host = (u) => String(u || "").replace(/^https:\/\//, "");
+    const line = !C.tunnel ? null : TU.busy ? T("Downloading cloudflared… {0}%", Math.round((TU.progress || 0) * 100))
+      : !TU.have ? (TU.latest ? null : T("Asking GitHub about Cloudflare's cloudflared…"))
+      : TU.state === "up" ? "✅ " + T("Open through Cloudflare: {0}", host(TU.url))
+      : TU.state === "starting" ? T("Starting the tunnel…")
+      : TU.state === "down" ? "⚠ " + T("The tunnel stopped ({0}). It starts again by itself.", TU.why || "?")
+      : null;
+    return [h("label", { class: "tick" }, h("input", { type: "checkbox", checked: !!C.tunnel, onchange: (e) => set({ tunnel: e.target.checked }) }),
+        " " + T("Reach me through Cloudflare's tunnel (for when your internet shares one address between homes)")),
+      h("div", { class: "muted small" }, T("Members are given a Cloudflare address instead of your home's, and what goes through stays locked so only you and they can read it. It needs Cloudflare's own program, cloudflared, on this computer. Cloudflare's free quick tunnels come with no uptime promise.")),
+      line ? h("div", { class: "small" }, line) : null,
+      C.tunnel && TU.error ? h("div", { class: "srv-warn" }, "⚠ " + TU.error) : null,
+      C.tunnel && !TU.have && !TU.busy && TU.latest ? h("div", { class: "row" }, h("button", { class: "btn sm main", onclick: getIt }, T("Get cloudflared ({0}, from Cloudflare's GitHub)", mb(TU.latest.size)))) : null,
+      C.tunnel && TU.have && !TU.busy ? h("div", { class: "row" },
+        h("span", { class: "muted small grow" }, T("cloudflared {0} on this computer", TU.version)),
+        TU.newer ? h("button", { class: "btn sm", onclick: getIt }, T("Get the newer one ({0})", TU.latest.version)) : null,
+        h("button", { class: "btn sm", onclick: drop }, T("Take it away"))) : null];
   }
 
   // ── (v0.11) watching together: one film at a time, docked at the top of the panel, in step with whoever steers it ──
@@ -544,6 +595,11 @@ function createSrvView(x) {
         v.asks.map((a) => h("div", { class: "row" }, h("span", { class: "grow" }, (a.name || "") + " #" + a.member, a.note ? h("span", { class: "muted small" }, " · " + a.note) : null),
           h("button", { class: "btn sm main", onclick: () => doIt(host, { t: "let", member: a.member, yes: true }) }, T("Let in")),
           h("button", { class: "btn sm", onclick: () => doIt(host, { t: "let", member: a.member, yes: false }) }, T("Turn away"))))] : null,
+      // (v0.20) knocks heard that haven't got in: still connecting, trying the second way in, or failed (and why)
+      mod && d.knocks && d.knocks.length ? [h("div", { class: "chat-menu-head" }, T("Knocking")),
+        d.knocks.map((k) => h("div", { class: "srv-knock" }, h("div", null, (k.name || "") + " #" + k.mn + " · ",
+          h("span", { class: k.state === "failed" ? "" : "muted" }, k.state === "failed" ? "⚠ " + T("couldn't get in: {0}", T(k.why)) : k.state === "door" ? T("trying your second way in…") : T("connecting…"))))),
+        d.knocks.some((k) => k.state === "failed") ? h("div", { class: "muted small" }, T("When two homes' networks can't meet: tick “Reach me through Cloudflare's tunnel” under “A second way in” below (it's for when your internet shares one address between homes), or let them host and you join them.")) : null] : null,
       h("div", { class: "chat-menu-head" }, T("People ({0} here, {1} in all)", people.filter((q) => q.on).length, people.length)),
       people.map((q) => h("div", { class: "row srv-person" }, h("span", { class: "srv-dot" + (q.on ? " on" : "") }),
         h("span", { class: "grow chat-name", style: "color:" + nameColor(q.member), onclick: (e) => personMenu(host, d, q.member, q.name, e.currentTarget) }, (q.name || "#" + q.member) + (q.member === me.member ? " " + T("(you)") : "")),

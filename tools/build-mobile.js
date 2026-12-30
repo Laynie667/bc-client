@@ -33,7 +33,7 @@ BCC.mods[${JSON.stringify(name)}] = (function () {
 
 // (v0.14) the desktop's own files the phone's chat runs, each as a module, with require() finding the others and
 // nodeshim.js's stand-ins for Node's own
-const CHAT_MODULES = ["src/main/chat.js", "src/main/servers.js", "src/main/hub.js", "src/main/door.js", "src/main/upnp.js", "src/net/seal.js", "src/launcher/media.js"];
+const CHAT_MODULES = ["src/main/chat.js", "src/main/servers.js", "src/main/hub.js", "src/main/door.js", "src/main/upnp.js", "src/net/seal.js", "src/launcher/media.js", "src/launcher/i18n.js"];
 function chatNode() {
   const defs = CHAT_MODULES.map((f) => `defs[${JSON.stringify(f)}] = function (module, exports, require, Buffer) {\n${fs.readFileSync(path.join(root, f), "utf8")}\n};`).join("\n");
   return `// Made by tools/build-mobile.js: don't edit (edit the files it names). The desktop's chat and server code, for the

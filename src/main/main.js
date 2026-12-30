@@ -51,6 +51,7 @@ const { createGameWindows } = require("./gamewin");
 const { createTabs } = require("./tabs");
 const { createTools } = require("./tools");
 const { createStudioPack } = require("./studiopack");
+const { createTunnel } = require("./tunnel");
 const { createFitStore } = require("./fitstore");
 const Report = require("./report");
 const Q = require("./quick");
@@ -418,7 +419,9 @@ app.whenReady().then(async () => {
     if (netWin && !netWin.isDestroyed() && BrowserWindow.getAllWindows().every((x) => x === netWin || x.isDestroyed())) netWin.destroy();
   })));
   const { createServers } = require("./servers");
-  const servers = createServers({ dir: dataDir, games, netWindow: makeNetWin,
+  // (v0.20) Cloudflare's tunnel, for a host whose internet shares one address between homes (src/main/tunnel.js)
+  const tunnel = createTunnel({ dir: dataDir, log: (k, s) => { try { logbook.event(null, k, s); } catch (e) { /* fine */ } } });
+  const servers = createServers({ dir: dataDir, games, netWindow: makeNetWin, tunnel,
     me: (acct) => (chatStore.meta(acct) || {}).me,
     emit: (d) => { for (const wc of chatPages()) wc.send("L:srv", d); },
     log: (k, s) => { try { logbook.event(null, k, s); } catch (e) { /* fine */ } } });
@@ -649,7 +652,7 @@ app.whenReady().then(async () => {
   // the home window may ask anything below; a popped-out game's own bar only a few things, and only about its own game
   const BAR_ASKS = new Set(["state", "stage", "tab-menu", "pop-in", "quick", "show-home", "close", "reload", "tab"]);
   const CHAT_ASKS = new Set(["state", "chat-get", "chat-send", "chat-search", "chat-prefs", "chat-dock", "chat-folder", "tab", "srv-list", "srv-get", "srv-host", "srv-stop", "srv-join", "srv-do", "srv-dm", "media-find",
-    "srv-ticket", "srv-share", "srv-fetch", "tr-langs", "tr-get", "tr-cancel", "tr-drop", "tr-text", "tr-spotter", "tr-others", "tr-key-info", "tr-key-set", "tr-key-test"]);
+    "srv-ticket", "srv-share", "srv-fetch", "srv-door", "srv-tunnel-get", "srv-tunnel-check", "srv-tunnel-remove", "tr-langs", "tr-get", "tr-cancel", "tr-drop", "tr-text", "tr-spotter", "tr-others", "tr-key-info", "tr-key-set", "tr-key-test"]);
   const L = (name, fn) => ipcMain.handle("L:" + name, async (e, ...a) => {
     if (home && !home.isDestroyed() && e.sender === home.webContents) return fn(...a);
     if (chatWin && !chatWin.isDestroyed() && e.sender === chatWin.webContents) { if (CHAT_ASKS.has(name)) return fn(...a); throw new Error("the chat window can't ask that"); }
@@ -858,7 +861,12 @@ app.whenReady().then(async () => {
     if (f.includes("CATS") && !on.some((n) => /CATS/.test(n))) on.push("CATS (Chat Auto Translator, in FUSAM)");
     return [...new Set(on)];
   });
-  L("srv-door", (o) => (o && typeof o === "object" ? servers.doorSet({ on: o.on, port: o.port, addr: o.addr }) : servers.doorGet()));
+  L("srv-door", (o) => (o && typeof o === "object" ? servers.doorSet({ on: o.on, port: o.port, addr: o.addr, tunnel: o.tunnel }) : servers.doorGet()));
+  // (v0.20) Cloudflare's program for the tunnel: the panel asks the player before "get" (it names the file, where it's
+  // from and its size), and the download is checked against GitHub's checksum
+  L("srv-tunnel-get", () => servers.tunnelGet());
+  L("srv-tunnel-check", () => servers.tunnelCheck());
+  L("srv-tunnel-remove", () => servers.tunnelRemove());
   // (v0.13) sharing your own files. The page never names a file on this computer: it gets a one-time ticket for one the
   // person picked in the file box or dropped (the preload makes that ticket from the real file, which a page's own
   // script can't make up), or sends the bytes of a picture they pasted.

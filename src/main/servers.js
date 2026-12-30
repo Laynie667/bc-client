@@ -29,6 +29,7 @@ const { createDoor, PATH: DOOR_PATH } = require("./door.js");
 const Up = require("./upnp.js");
 const Seal = require("../net/seal.js");
 const { pathToFileURL } = require("node:url");
+const { T } = require("../launcher/i18n.js");   // (T.k: words the chat window shows in the player's language)
 const subtle = nodeCrypto.webcrypto.subtle;
 
 const KEEP_LINES = 400, KEEP_DMS = 300, RETRY_MIN = 30000, RETRY_MAX = 300000;
@@ -65,7 +66,9 @@ const pieceLen = (size, i) => Math.min(CH, size - i * CH);
 
 // (v0.14) doorOpts, for the tests: { bind: "127.0.0.1", upnp: false, stun: false, urls(port) → the addresses to give,
 // wait: how long a member waits for the direct connection, knockGap: how soon a host takes a member's next knock }
-function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow, now = () => Date.now(), doorOpts = {} }) {
+// (v0.20) tunnel: tunnel.js's createTunnel (or the tests' stand-in): when the host turns it on, the door is reached through
+// Cloudflare instead of the home's address
+function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow, now = () => Date.now(), doorOpts = {}, tunnel = null }) {
   const meSet = new Map();   // (the live test) accounts with a member number of their own, not from a signed-in game
   const me = (acct) => meSet.get(acct) || meGame(acct);
   const root = path.join(dir, "servers");
@@ -115,6 +118,7 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
         const h = hosted.get(acct); if (!h) return;
         if (m && m.t === "fget") { hostFget(acct, mn, m); return; }
         if (m && m.t === "fgone") { hostFgone(acct, mn, str(m.id, 24)); return; }
+        if (m && m.t === "hello") knockSet(acct, mn, null);
         route(acct, m && m.t === "hello" ? h.hub.come(mn, (pend.get(d.key) || {}).name || h.names.get(mn) || "", m) : h.hub.msg(mn, m));
       }
       else { const l = links.get(acct + "|" + mn); if (l) heard(l, m); }
@@ -136,16 +140,53 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
     if (type === "closed" || type === "error") {
       if (type === "error") log("servers", d.key + ": " + str(d.why, 200));
       if (type === "error" && /not connected/.test(d.why || "")) return;
-      if (side === "h") { pend.delete(d.key); const h = hosted.get(acct); if (h) route(acct, h.hub.gone(mn)); }
+      if (side === "h") { pend.delete(d.key); const h = hosted.get(acct); if (h) route(acct, h.hub.gone(mn)); knockFailed(acct, mn, d); }
       else {
         const l = links.get(acct + "|" + mn);
         // (v0.14) the direct connection didn't come up: the host's door, if it gave one
         if (l && !d.door && l.status === "knocking" && l.alt && l.alt.cid === l.cid && !l.alt.tried) { goDoor(l); return; }
-        if (l && l.status !== "no") { l.watch = {}; l.via = ""; l.status = "off"; l.why = type === "error" ? str(d.why, 200) : ""; l.nextAt = now() + backoff(l); changed(l); }
+        if (l && l.status !== "no") {
+          // (v0.20) a knock that never got in says why, plainly (the most usual: two homes' networks that can't meet)
+          const never = l.status === "knocking" || l.status === "dialing";
+          l.cant = never && l.answered ? cantWhy(l, d.door) : "";
+          l.watch = {}; l.via = ""; l.status = "off"; l.why = l.cant ? CANT[l.cant] : type === "error" ? str(d.why, 200) : ""; l.nextAt = now() + backoff(l); changed(l);
+        }
       }
     }
   }
   const backoff = (l) => Math.min(RETRY_MAX, RETRY_MIN * Math.pow(2, Math.min(4, l.tries || 0)));
+  // (v0.20) why a member's knock didn't get in, when the host did answer: "nodoor" (the direct connection couldn't be
+  // made and the host has no second way in), "door" (nor through the second way in), "direct" (it couldn't be made)
+  const CANT = {
+    nodoor: T.k("your network and the host's couldn't connect directly, and the host has no second way in"),
+    door: T.k("your network and the host's couldn't connect directly, nor through the host's second way in"),
+    direct: T.k("your network and the host's couldn't connect directly"),
+  };
+  const cantWhy = (l, byDoor) => (byDoor || (l.alt && l.alt.tried) ? "door" : l.alt ? "direct" : "nodoor");
+
+  // (v0.20) knocks this client heard as a host that haven't got in (yet): so the host sees somebody's trying, and why
+  // it didn't work when it doesn't (before, a knock that never connected left the host seeing nothing at all)
+  const knocks = new Map();   // "acct|member" -> { mn, name, at, state: "connecting" | "door" | "failed", why, t }
+  const hostChanged = (acct, more) => { const h = hosted.get(acct); if (h) emit({ acct, host: h.member, ...(more || {}) }); };
+  function knockSet(acct, mn, o) {
+    const k = acct + "|" + mn, was = knocks.get(k);
+    if (was) clearTimeout(was.t);
+    if (!o) { if (was) { knocks.delete(k); hostChanged(acct); } return; }
+    const e = { mn, name: o.name || (was && was.name) || "", at: (was && was.at) || now(), state: o.state, why: o.why || "", t: null };
+    // (one that's still trying gives up after a while; one that failed is shown for a quarter of an hour)
+    e.t = setTimeout(() => { if (knocks.get(k) !== e) return; if (e.state === "failed") knockSet(acct, mn, null); else knockSet(acct, mn, { state: "failed", why: T.k("the connection didn't come up") }); },
+      e.state === "failed" ? 15 * 60000 : e.state === "door" ? 30000 : 60000);
+    e.t.unref?.();
+    knocks.set(k, e); hostChanged(acct, !was && e.state === "connecting" ? { knock: { name: e.name, member: mn } } : null);
+  }
+  // a knock's connection closed before it got in: they may still come by the door; otherwise it failed, and why
+  function knockFailed(acct, mn, d) {
+    const e = knocks.get(acct + "|" + mn); if (!e || e.state === "failed") return;
+    if (!d.door && e.state === "connecting" && doorInfo.urls.length) return knockSet(acct, mn, { state: "door" });
+    knockSet(acct, mn, { state: "failed", why: d.door || e.state === "door" ? T.k("your network and theirs couldn't connect directly, and they couldn't reach your second way in either")
+      : doorInfo.urls.length ? T.k("your network and theirs couldn't connect directly") : T.k("your network and theirs couldn't connect directly, and your second way in is off") });
+  }
+  const knocksOf = (acct) => [...knocks].filter(([k]) => k.startsWith(acct + "|")).map(([, e]) => ({ mn: e.mn, name: e.name, at: e.at, state: e.state, why: e.why }));
 
   // ── handshakes through the game ──
   async function signal(acct, to, data) {
@@ -184,12 +225,14 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
       pend.set(key, { cid, name: str(b.name, 80), x: typeof d.x === "string" ? str(d.x, 120) : "" });
       quiet.delete(key);
       if (b.name) h.names.set(from, str(b.name, 80));
+      knockSet(acct, from, { name: str(b.name, 80), state: "connecting" });
       netDo("offer", { key, sdp: str(d.s, 20000) });
       return;
     }
     const l = links.get(acct + "|" + from);
     if (!l || l.cid !== cid) return;
     if (d.k === "answer") {
+      l.answered = true;
       // (v0.14) the host's door, if it's open: knock there if the direct connection hasn't come up in a few seconds
       if (Array.isArray(d.w) && typeof d.x === "string" && l.eph) {
         l.alt = { urls: d.w.filter((u) => typeof u === "string").map((u) => str(u, 200)).slice(0, 4), x: str(d.x, 120), cid, tried: false };
@@ -204,9 +247,12 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
 
   // ── (v0.14) the second way in ──
   const doorFile = path.join(root, "door.json");
-  const doorConf = Object.assign({ on: false, port: DOOR_PORT, addr: "" }, readJson(doorFile) || {});
+  const doorConf = Object.assign({ on: false, port: DOOR_PORT, addr: "", tunnel: false }, readJson(doorFile) || {});
   const blankInfo = () => ({ open: false, port: 0, why: "", checking: false, router: "", wan: "", stun: "", lan: [], urls: [], sharedAddr: false });
-  let doorInfo = blankInfo(), router = null, renewT = null, syncing = null;
+  let doorInfo = blankInfo(), router = null, renewT = null, syncing = null, doorBind = "";
+  // (v0.20) through the tunnel: the door listens on this computer only, and members get Cloudflare's address for it
+  const viaTunnel = () => !!(tunnel && doorConf.tunnel);
+  if (tunnel) tunnel.watch(() => { if (viaTunnel() && door.isOpen) doorInfo.urls = doorUrls(door.port); emitDoor(); });
   const door = createDoor({ tell: (type, d) => fromDoor(type, d), log, now, ...(doorOpts.WebSocket ? { WebSocket: doorOpts.WebSocket } : {}) });
   function fromDoor(type, d) {
     const k = d.key, [side, acct, other] = k.split("|"), l = side === "m" ? links.get(acct + "|" + Number(other)) : null;
@@ -243,7 +289,9 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
   // the addresses a member is given: the one the host typed, or the home's internet address, then the home network's
   // own (for a member in the same home)
   function doorUrls(port) {
-    if (typeof doorOpts.urls === "function") return doorOpts.urls(port);
+    if (typeof doorOpts.urls === "function" && !viaTunnel()) return doorOpts.urls(port);
+    // (v0.20) through the tunnel: only Cloudflare's address (never the home's, nor the home network's)
+    if (viaTunnel()) return tunnel.url ? [tunnel.url.replace(/^https:/, "wss:") + DOOR_PATH] : [];
     const out = [];
     const a = String(doorConf.addr || "").trim();
     if (a) out.push(/^wss?:\/\//.test(a) ? a.replace(/\/+$/, "") + (/\/bcc$/.test(a) ? "" : DOOR_PATH) : "ws://" + a + (/:\d+$/.test(a) ? "" : ":" + port) + DOOR_PATH);
@@ -254,21 +302,33 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
     return out.slice(0, 4);
   }
   const emitDoor = () => emit({ door: doorGet() });
-  function doorGet() { return { conf: { ...doorConf }, info: { ...doorInfo, lan: [...doorInfo.lan], urls: [...doorInfo.urls] }, hosting: hosted.size > 0 }; }
+  function doorGet() { return { conf: { ...doorConf }, info: { ...doorInfo, lan: [...doorInfo.lan], urls: [...doorInfo.urls] }, hosting: hosted.size > 0, tunnel: tunnel ? tunnel.info() : null }; }
   function doorSync() {
     if (syncing) return syncing.then(() => doorSync2());
     return (syncing = doorSync2().finally(() => { syncing = null; }));
   }
   async function doorSync2() {
     const want = !!doorConf.on && hosted.size > 0;
-    if (!want || (door.isOpen && door.port !== doorConf.port)) {
+    // (v0.20) through the tunnel the door listens on this computer only (Cloudflare's program reaches it from here)
+    const bind = viaTunnel() ? (doorOpts.bind || "127.0.0.1") : (doorOpts.bind || "");
+    if ((!want || !viaTunnel()) && tunnel) tunnel.stop();
+    if (!want || (door.isOpen && (door.port !== doorConf.port || doorBind !== bind))) {
       if (door.isOpen) { const r = router, p = door.port; door.shut(); clearInterval(renewT); renewT = null; router = null; if (r) Up.unmap(r, p).catch(() => {}); }
       doorInfo = blankInfo();
       if (!want) { emitDoor(); return; }
     }
-    if (door.isOpen) { doorInfo.urls = doorUrls(door.port); emitDoor(); return; }
+    if (door.isOpen) { if (viaTunnel()) tunnel.start(door.port); doorInfo.urls = doorUrls(door.port); emitDoor(); return; }
     doorInfo = { ...blankInfo(), checking: true }; emitDoor();
-    const r = await door.open(doorConf.port, doorOpts.bind);
+    const r = await door.open(doorConf.port, bind || undefined);
+    doorBind = bind;
+    if (r.ok && viaTunnel()) {
+      // no router asked and no address looked up: the tunnel is the way in
+      doorInfo = { ...blankInfo(), open: true, port: r.port, router: "tunnel" };
+      tunnel.start(r.port);
+      doorInfo.urls = doorUrls(r.port);
+      log("servers", "the second way in is open on port " + r.port + ", through the tunnel");
+      emitDoor(); return;
+    }
     if (!r.ok) { doorInfo = { ...blankInfo(), why: r.why }; log("servers", "the second way in didn't open: " + r.why); emitDoor(); return; }
     doorInfo.open = true; doorInfo.port = r.port;
     // the router, and the address the internet sees (asked first: a router behind a shared address isn't asked for a
@@ -299,6 +359,7 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
   function doorSet(o) {
     if (!o || typeof o !== "object") return { ok: false, why: "nothing to change" };
     if (o.on !== undefined) doorConf.on = !!o.on;
+    if (o.tunnel !== undefined) doorConf.tunnel = !!o.tunnel && !!tunnel;
     if (o.port !== undefined) { const p = Number(o.port); if (!(Number.isInteger(p) && p >= 1024 && p <= 65535)) return { ok: false, why: "a port is a number from 1024 to 65535" }; doorConf.port = p; }
     if (o.addr !== undefined) {
       const a = str(o.addr, 200).trim();
@@ -397,7 +458,7 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
   function dial(l) {
     if (l.local || l.status === "no") return;
     l.cid = nodeCrypto.randomBytes(8).toString("hex");
-    l.status = "dialing"; l.why = ""; l.tries = (l.tries || 0) + 1; l.nextAt = now() + backoff(l);
+    l.status = "dialing"; l.why = ""; l.cant = ""; l.answered = false; l.tries = (l.tries || 0) + 1; l.nextAt = now() + backoff(l);
     // (v0.14) a new half of a key for the host's door, for this knock only
     clearTimeout(l.altT); l.alt = null; l.eph = null; l.via = "";
     l.ephP = Seal.pair().then((p) => { l.eph = p; return p; }, () => null);
@@ -755,11 +816,14 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
 
   // ── for the chat panel ──
   function list(acct) {
-    return [...links.values()].filter((l) => !acct || l.acct === acct).map((l) => ({ acct: l.acct, host: l.host, name: l.name || ("#" + l.host), status: l.status, why: l.why, local: !!l.local, me: l.view && l.view.me ? l.view.me : null, unread: 0, via: l.via || "", waiting: (l.out || []).length }));
+    return [...links.values()].filter((l) => !acct || l.acct === acct).map((l) => ({ acct: l.acct, host: l.host, name: l.name || ("#" + l.host), status: l.status, why: l.why, local: !!l.local, me: l.view && l.view.me ? l.view.me : null, unread: 0, via: l.via || "", waiting: (l.out || []).length,
+      // (v0.20) on the host's own server: how many are asking to be let in, and how many are knocking (still connecting)
+      asks: l.local && l.view && Array.isArray(l.view.asks) ? l.view.asks.length : 0, knocks: l.local ? knocksOf(l.acct).filter((k) => k.state !== "failed").length : 0, cant: l.cant || "" }));
   }
   function get(acct, hostMn) {
     const l = links.get(acct + "|" + Number(hostMn)); if (!l) return null;
-    return { acct: l.acct, host: l.host, name: l.name || ("#" + l.host), status: l.status, why: l.why, local: !!l.local, view: l.view, lines: l.lines.slice(-KEEP_LINES), dms: l.dms.slice(-KEEP_DMS), more: l.more, watch: l.watch || {}, out: l.out || [], via: l.via || "" };
+    return { acct: l.acct, host: l.host, name: l.name || ("#" + l.host), status: l.status, why: l.why, local: !!l.local, view: l.view, lines: l.lines.slice(-KEEP_LINES), dms: l.dms.slice(-KEEP_DMS), more: l.more, watch: l.watch || {}, out: l.out || [], via: l.via || "",
+      knocks: l.local ? knocksOf(l.acct) : [], cant: l.cant || "" };
   }
   function act(acct, hostMn, m) {
     const l = links.get(acct + "|" + Number(hostMn)); if (!l) return { ok: false, why: "no such server" };
@@ -802,7 +866,8 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
       // gives up after a while and tries again later, instead of "saying hello" for ever
       if (!l.local && l.status === "knocking" && l.knockAt && t - l.knockAt > KNOCK_MS && via.get("m|" + l.acct + "|" + l.host) !== "door") {
         netDo("close", { key: "m|" + l.acct + "|" + l.host }); clearTimeout(l.altT);
-        l.status = "off"; l.why = "no answer from the host"; l.nextAt = t + backoff(l); changed(l); continue;
+        l.cant = l.answered ? cantWhy(l, false) : "";
+        l.status = "off"; l.why = l.cant ? CANT[l.cant] : T.k("no answer from the host"); l.nextAt = t + backoff(l); changed(l); continue;
       }
       if (!l.local && l.status === "off" && l.nextAt && t >= l.nextAt && games.get(l.acct)) dial(l);
     }
@@ -846,8 +911,12 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
   return {
     boot, flush, host, stopHosting, join, act, sendDm, list, get, fromGame, fromNet, blacklist, signedIn,
     hosting: (acct) => { const h = hosted.get(acct); return h ? { member: h.member, name: h.hub.data().name, online: h.hub.online().length } : null; },
-    stop: () => { clearInterval(ticker); clearInterval(fileTicker); const r = router, p = door.port; door.stop(); clearInterval(renewT); if (r) Up.unmap(r, p).catch(() => {}); },
+    stop: () => { clearInterval(ticker); clearInterval(fileTicker); const r = router, p = door.port; door.stop(); if (tunnel) tunnel.stop(); clearInterval(renewT); if (r) Up.unmap(r, p).catch(() => {}); },
     doorGet, doorSet, doorSync,
+    // (v0.20) Cloudflare's program: get it (the panel asks the player first), look for a newer one, or take it away
+    tunnelGet: async () => { if (!tunnel) return { ok: false, why: "no tunnel here" }; const r = await tunnel.get(); if (r.ok) doorSync(); return { ...r, door: doorGet() }; },
+    tunnelCheck: async () => { if (!tunnel) return { ok: false, why: "no tunnel here" }; try { await tunnel.check(); return { ok: true, door: doorGet() }; } catch (e) { return { ok: false, why: String(e && e.message || e), door: doorGet() }; } },
+    tunnelRemove: async () => { if (!tunnel) return { ok: false, why: "no tunnel here" }; doorConf.tunnel = false; writeJson(doorFile, doorConf); await tunnel.remove(); doorSync(); return { ok: true, door: doorGet() }; },
     share, fetchFile, sniff,
     // (the live test) handshakes straight between two of this client's accounts, without the game
     __loop(fn) { sendSignal = fn; },

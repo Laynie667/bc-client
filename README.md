@@ -107,8 +107,18 @@ client: channels, private messages, and the lines kept for whoever was away (30 
   (port 47823 unless you pick another) and asks the router to open it; a member whose straight connection doesn't
   open in a few seconds comes in through the door instead. It's still locked so only the host's client and that member
   can read it, and only members the host has let in (or are asking) get through. If the router won't open the port it
-  says how to do it by hand; if your internet provider shares one address between homes it says so, and a tunnel
-  you run yourself works: put its address in the box.
+  says how to do it by hand; if your internet provider shares one address between homes it says so.
+- **Through Cloudflare's tunnel** (v0.20, a tickbox under A second way in): for when your internet shares one address
+  between homes (no port here can be reached from outside), or the two homes are far apart and their networks won't
+  meet. The client fetches Cloudflare's own program, cloudflared, from Cloudflare's GitHub when you say so (it says
+  the size first, and keeps it only if it matches GitHub's checksum), and runs a free quick tunnel to the door, which
+  then listens on this computer only. Members are given the tunnel's address, never your home's, and what goes
+  through is still locked so only you and they can read it. It starts again by itself if it drops; "Take it away"
+  removes the program. A tunnel you run yourself still works too: put its address in the box.
+- **Knocks you can see** (v0.20): the host sees who's knocking while it connects, and why it didn't if it doesn't
+  ("your second way in is off", "they couldn't reach your second way in either"), with a note on screen and a 🔔 on
+  the server's button for asks and knocks, from any of your accounts. The member is told plainly why too, with what
+  would help.
 - **Lines wait for the server.** Say something in a server you've joined while it's away and the line waits (greyed,
   with ✕ to take it back), and goes by itself when the server's back.
 - **On a phone** (Back → Chat on Android, the ⋯ menu on an iPhone): the same chat, full screen over the game, with the
@@ -323,6 +333,7 @@ npm start
 | `src/main/hub.js` | a player-hosted chat server's rules: who's in, asks to join, channels, lines, bans, moderators |
 | `src/main/servers.js` | the servers this client hosts or is in: the handshake through the game, the direct connections, locked private messages, what's kept |
 | `src/main/door.js` | (v0.14) the second way in: the host's door (a small locked web socket server) and a member's knock |
+| `src/main/tunnel.js` | (v0.20) Cloudflare's quick tunnel to the door: cloudflared fetched from Cloudflare's GitHub on the host's say-so, checked against GitHub's checksum, run with a home of its own, restarted if it drops |
 | `src/main/upnp.js` | (v0.14) asking the router to open the door's port (UPnP), and this home's address (STUN) |
 | `src/net/` | the hidden window the direct connections live in (WebRTC), and `seal.js`, the second way in's lock |
 | `src/main/translate.js` | (v0.15) translating chat on this computer: getting a language (checked by its fingerprint), the engine in a worker thread (at most three languages loaded), lines through English |

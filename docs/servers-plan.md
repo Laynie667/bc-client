@@ -70,6 +70,20 @@ join with the host's OK, talk in channels and private messages, share pictures a
    router for the port (renewed every 30 minutes, taken back on stop), STUN tells the home's address, a shared
    (CGNAT) address is spotted and said. An old client never sees a door. The outbox keeps up to 50 lines per server
    and sends 8 at a time once it's back. Phones run the same code (see docs/ANDROID.md).
+   **0.20.0:** Cloudflare's quick tunnel, for hosts whose internet shares one address between homes (a live test:
+   a host behind CGNAT and a member far off never met directly, and the door couldn't be reached). The
+   host ticks it under A second way in; src/main/tunnel.js fetches cloudflared from Cloudflare's GitHub releases on
+   the host's say-so (the API's `digest` must be a sha256, the file's address must be Cloudflare's own, the size sane;
+   streamed to a .part file and kept only if the sha256 matches; a Mac's .tgz unpacked after the check), and runs
+   `cloudflared tunnel --no-autoupdate --url http://127.0.0.1:<port>` with a small environment and a HOME of its own,
+   reading the trycloudflare.com address from its output, restarting with backoff (5 s, 15 s, 1 min, 5 min) if it
+   stops. In tunnel mode the door binds 127.0.0.1, no UPnP or STUN is asked, and the answer's `w` holds only
+   `wss://<tunnel>/bcc`; the seal is unchanged, so Cloudflare passes only sealed bytes. Also: the host keeps knocks
+   (offer seen → "connecting", the door → "trying your second way in", then gone on hello or "failed" with a reason
+   for 15 minutes), the window is told of each (a note on screen; asks from any account get one too, and both count
+   on the server's button with a 🔔); a member whose knock fails is told why (`cant`: "direct", "door" or "nodoor")
+   with what would help; and the detached chat window may now ask for the door's settings (it showed the door off
+   and couldn't change it).
 
 ## Translating chat
 

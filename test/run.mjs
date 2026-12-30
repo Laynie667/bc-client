@@ -1427,5 +1427,158 @@ createServer((req, res) => { if (req.url.startsWith("/__studio/fits/")) return r
   ok(rm.ok && !P.info().have && fs.existsSync(path.join(data, "kept.txt")), "Turn it off: the pack goes, what was saved in it stays");
 }
 
+// (v0.20) whatever the chat window asks of the client, the client lets it ask (the second way in's panel couldn't
+// before: "srv-door" wasn't on the list, so a detached chat window showed the door off and couldn't turn it on)
+{
+  const mainSrc = fs.readFileSync(new URL("../src/main/main.js", import.meta.url), "utf8");
+  const allowed = new Set((/const CHAT_ASKS = new Set\(\[([\s\S]*?)\]\)/.exec(mainSrc) || [, ""])[1].match(/"[a-z0-9-]+"/g).map((s) => s.slice(1, -1)));
+  const own = new Set([...mainSrc.matchAll(/ipcMain\.handle\("L:([a-z0-9-]+)"/g)].map((m) => m[1]));
+  const onlyDockedOrPhone = new Set(["chat-hide", "chat-pop"]);
+  const missing = [];
+  for (const f of ["chatcore.js", "media.js", "players.js", "chatsrv.js", "chattr.js", "chatui.js", "chatwin.js"]) {
+    const s = fs.readFileSync(new URL("../src/launcher/" + f, import.meta.url), "utf8");
+    for (const m of s.matchAll(/bcc\.ask\("([a-z0-9-]+)"/g)) if (!allowed.has(m[1]) && !own.has(m[1]) && !onlyDockedOrPhone.has(m[1])) missing.push(f + ": " + m[1]);
+  }
+  ok(allowed.size > 20 && !missing.length, "the chat window may ask everything its own pages ask (the second way in's panel too)", missing);
+}
+
+// ── (v0.20) Cloudflare's tunnel (tunnel.js), and knocks a host can see, with plain reasons when they can't get in ──
+{
+  const { createTunnel, assetFor, readRelease, URL_RE } = require("../src/main/tunnel.js");
+  const { createServers } = require("../src/main/servers.js");
+  const crypto = require("node:crypto"), http = require("node:http"), { EventEmitter } = require("node:events"), { Readable } = require("node:stream");
+  const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
+  const until = async (f, ms = 4000) => { const t0 = Date.now(); while (!f()) { if (Date.now() - t0 > ms) return false; await new Promise((r) => setTimeout(r, 10)); } return true; };
+  ok(assetFor("win32", "x64") === "cloudflared-windows-amd64.exe" && assetFor("win32", "arm64") === "cloudflared-windows-amd64.exe" && assetFor("darwin", "arm64") === "cloudflared-darwin-arm64.tgz"
+    && assetFor("darwin", "x64") === "cloudflared-darwin-amd64.tgz" && assetFor("linux", "arm64") === "cloudflared-linux-arm64" && assetFor("android", "arm64") === "", "the tunnel: Cloudflare's file for each kind of computer (none for phones)");
+  const prog = crypto.randomBytes(2 * 1048576 + 17), WIN = "cloudflared-windows-amd64.exe";
+  const rel = (o = {}, name = WIN) => ({ tag_name: "2026.12.2", assets: [{ name, size: prog.length, digest: "sha256:" + sha(prog), browser_download_url: "https://github.com/cloudflare/cloudflared/releases/download/2026.12.2/" + name, ...o }] });
+  const bad = (o) => { try { readRelease(rel(o), WIN); return false; } catch (e) { return true; } };
+  ok(bad({ digest: undefined }) && bad({ digest: "sha256:abc" }) && bad({ browser_download_url: "https://example.com/cloudflared.exe" }) && bad({ size: 10 }) && bad({ name: "other.exe" }),
+    "...GitHub's record has to give a checksum, Cloudflare's own address and a sensible size");
+  ok(readRelease(rel(), WIN).sha256 === sha(prog), "...and a good record reads");
+  let body = prog; const asked = [];
+  const fetchImpl = async (url) => { asked.push(url); if (url.startsWith("https://api.github.com/")) return { ok: true, status: 200, json: async () => rel() }; return { ok: true, status: 200, body: Readable.from([body.subarray(0, 1048576), body.subarray(1048576)]) }; };
+  const kids = [];
+  const spawnImpl = (exe, args, opts) => { const c = new EventEmitter(); c.stdout = new EventEmitter(); c.stderr = new EventEmitter(); Object.assign(c, { exe, args, opts, killed: false }); c.kill = () => { c.killed = true; setImmediate(() => c.emit("exit", null)); }; kids.push(c); return c; };
+  const tdir = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-"));
+  const TU = createTunnel({ dir: tdir, fetchImpl, spawnImpl, platform: "win32", arch: "x64", backoff: [30, 60] });
+  ok(TU.info().can && !TU.info().have && TU.start(5000).ok === false && TU.info().state === "need" && !kids.length, "...before it's downloaded nothing runs, and the panel's told it's needed");
+  body = Buffer.concat([prog.subarray(0, prog.length - 1), Buffer.from([prog[prog.length - 1] ^ 1])]);
+  const g1 = await TU.get();
+  ok(!g1.ok && /checksum/.test(g1.why) && !TU.info().have && !fs.existsSync(path.join(tdir, "tunnel", "cloudflared.exe")) && !fs.existsSync(path.join(tdir, "tunnel", "cloudflared.exe.part")), "...a download that doesn't match GitHub's checksum isn't kept", g1);
+  body = prog;
+  const g2 = await TU.get();
+  ok(g2.ok && TU.info().have && TU.info().version === "2026.12.2" && fs.readFileSync(path.join(tdir, "tunnel", "cloudflared.exe")).equals(prog), "...a good one is kept, in the client's own folder", g2);
+  ok(asked.length === 4 && asked.every((u) => u.startsWith("https://api.github.com/repos/cloudflare/cloudflared/") || u.startsWith("https://github.com/cloudflare/cloudflared/releases/download/")), "...and nothing was asked of anywhere but Cloudflare's GitHub", asked);
+  process.env.BCC_TEST_SECRET = "x";
+  ok(TU.start(4321).ok && kids.length === 1, "...started, to the door's port");
+  delete process.env.BCC_TEST_SECRET;
+  const k1 = kids[0], home = path.join(tdir, "tunnel", "home");
+  ok(k1.args.join(" ") === "tunnel --no-autoupdate --url http://127.0.0.1:4321" && k1.opts.env.HOME === home && k1.opts.env.USERPROFILE === home && !("BCC_TEST_SECRET" in k1.opts.env),
+    "...as a quick tunnel to this computer, with a home of its own and not the client's whole environment", { args: k1.args, env: Object.keys(k1.opts.env) });
+  k1.stderr.emit("data", "2026-12-30T10:00:00Z INF Requesting new quick Tunnel on trycloudflare.com...\n2026-12-30T10:00:01Z INF |  https://moo-barn-hay-loft.trycloudflare.com    |\n");
+  ok(TU.info().state === "up" && TU.url === "https://moo-barn-hay-loft.trycloudflare.com", "...its address is read from what it says", TU.info());
+  k1.stderr.emit("data", "2026-12-30T10:00:02Z ERR failed to sustain connection\n"); k1.emit("exit", 1);
+  ok(TU.info().state === "down" && TU.url === "" && /failed to sustain/.test(TU.info().why), "...when it stops, the panel's told why", TU.info());
+  ok(await until(() => kids.length === 2), "...and it starts again by itself");
+  kids[1].stdout.emit("data", "https://second-try.trycloudflare.com\n");
+  ok(TU.url === "https://second-try.trycloudflare.com", "...with its new address");
+  TU.stop();
+  ok(kids[1].killed && TU.info().state === "off" && TU.url === "", "...stopped: the program ends");
+  ok(URL_RE.exec("x https://ab-cd.trycloudflare.com.example.net/") [0] === "https://ab-cd.trycloudflare.com" && !URL_RE.test("https://example.net/trycloudflare.com"), "...only a trycloudflare.com address is ever taken from it");
+  // a Mac's comes packed
+  const ddir = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-")), MAC = "cloudflared-darwin-arm64.tgz";
+  const TM = createTunnel({ dir: ddir, platform: "darwin", arch: "arm64", spawnImpl,
+    fetchImpl: async (u) => (u.startsWith("https://api.github.com/") ? { ok: true, json: async () => rel({}, MAC) } : { ok: true, body: Readable.from([prog]) }),
+    untar: async (file, into) => { ok(fs.readFileSync(file).equals(prog), "...a Mac's packed one is unpacked only after it's checked"); fs.writeFileSync(path.join(into, "cloudflared"), "#!/bin/sh\n"); } });
+  const gm = await TM.get();
+  ok(gm.ok && fs.readFileSync(path.join(ddir, "tunnel", "cloudflared"), "utf8") === "#!/bin/sh\n" && !fs.existsSync(path.join(ddir, "tunnel", "cloudflared.part")) && !fs.existsSync(path.join(ddir, "tunnel", "unpack")), "...and kept as the program", gm);
+  await TU.remove();
+  ok(!TU.info().have && !fs.existsSync(path.join(tdir, "tunnel")), "...taken away: the program's gone");
+
+  // two clients: a host and a member (the game's part stood in for, as in the v0.14 test)
+  const free = await new Promise((res) => { const s = http.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-test-"));
+  const S = {}, peer = { A: { me: 100, name: "Hosty", acct: "h1" }, B: { me: 200, name: "Pip", acct: "m1" }, C: { me: 300, name: "Fern", acct: "m2" } };
+  let direct = true, doorAt = ""; const signals = [], emits = [];
+  const net = (who) => () => {
+    setImmediate(() => S[who].fromNet("ready", {}));
+    return { isDestroyed: () => false, destroy() {}, webContents: { isLoading: () => false, send(_c, type, d) {
+      if (type === "dial") setImmediate(() => S[who].fromNet("signal", { key: d.key, kind: "offer", sdp: "offer-sdp" }));
+      if (type === "offer") { setImmediate(() => S[who].fromNet("signal", { key: d.key, kind: "answer", sdp: "answer-sdp" })); if (!direct) setTimeout(() => S[who].fromNet("closed", { key: d.key, why: "failed" }), 90); }
+      if (type === "answer") { if (direct) setImmediate(() => { S[who].fromNet("open", { key: d.key }); const o = other(who, d.key); S[o[0]].fromNet("open", { key: o[1] }); }); else setTimeout(() => S[who].fromNet("closed", { key: d.key, why: "failed" }), 40); }
+      if (type === "send") { const o = other(who, d.key); setImmediate(() => S[o[0]].fromNet("data", { key: o[1], text: d.text })); }
+      if (type === "close") setImmediate(() => S[who].fromNet("closed", { key: d.key, why: "closed here" }));
+    } } };
+  };
+  // (what the direct connection would carry: the member's key and the host's for the same pair)
+  const other = (who, key) => { const [side, , n] = key.split("|");
+    if (side === "m") return ["A", "h|h1|" + peer[who].me];
+    const T2 = Object.keys(peer).find((k) => peer[k].me === Number(n)); return [T2, "m|" + peer[T2].acct + "|100"]; };
+  const fake = (() => { let url = "", started = 0, stops = 0; const w = new Set();
+    const info = () => ({ can: true, name: WIN, have: true, version: "2026.12.2", state: url ? "up" : "off", url, latest: null, newer: false, busy: false, progress: 0, error: "", why: "" });
+    return { info, watch: (f) => w.add(f), start(p) { started = p; setTimeout(() => { url = "https://moo-barn.trycloudflare.com"; for (const f of w) f(info()); }, 20); return { ok: true }; },
+      stop() { if (started) stops++; started = 0; url = ""; }, get url() { return url; }, get started() { return started; }, get stops() { return stops; },
+      check: async () => ({}), get: async () => ({ ok: true }), remove: async () => ({ ok: true }) }; })();
+  const mkS = (who, tunnel) => {
+    const P = peer[who];
+    const x = createServers({ dir: path.join(dir, who), games: { all: () => [], get: () => ({}) }, me: () => ({ member: P.me, name: P.name }), emit: (e) => emits.push({ who, ...e }), log: () => {}, netWindow: net(who), tunnel,
+      doorOpts: { upnp: false, stun: false, wait: 150, knockGap: 0, urls: (p) => [doorAt || "ws://127.0.0.1:" + p + "/bcc"] } });
+    x.__loop(async (acct, to, data) => { signals.push({ from: who, data }); const T2 = Object.keys(peer).find((k) => peer[k].me === to);
+      setImmediate(() => S[T2].fromGame(peer[T2].acct, { from: P.me, name: P.name, black: false, d: JSON.parse(JSON.stringify(data)) })); return { ok: true, how: "room" }; });
+    return x;
+  };
+  S.A = mkS("A", fake); S.B = mkS("B", null);
+  await S.A.__me("h1", 100, "Hosty"); await S.B.__me("m1", 200, "Pip");
+  S.A.host("h1", "The Barn");
+  // knocking, with no second way in, between two homes that can't meet
+  direct = false;
+  S.B.join("m1", 100, "hi");
+  ok(await until(() => (S.A.get("h1", 100).knocks || []).some((k) => k.mn === 200 && k.state === "connecting")), "a knock the host's client heard shows on the host's side while it connects", S.A.get("h1", 100).knocks);
+  ok(emits.some((e) => e.who === "A" && e.knock && e.knock.member === 200 && e.knock.name === "Pip"), "...and the host's window is told someone's knocking (for a note on screen)");
+  ok(S.A.list("h1")[0].knocks === 1, "...counted on the server's button");
+  ok(await until(() => (S.B.get("m1", 100) || {}).status === "off"), "two homes that can't meet: the member's knock ends");
+  await until(() => (S.A.get("h1", 100).knocks || []).some((k) => k.mn === 200 && k.state === "failed"));
+  const Bv = S.B.get("m1", 100), Ak = S.A.get("h1", 100).knocks.find((k) => k.mn === 200);
+  ok(Bv.cant === "nodoor" && /couldn't connect directly, and the host has no second way in/.test(Bv.why), "...and the member's told why, plainly (no second way in)", { cant: Bv.cant, why: Bv.why });
+  ok(Ak && Ak.state === "failed" && /your second way in is off/.test(Ak.why) && S.A.list("h1")[0].knocks === 0, "...and so is the host, with what would help", Ak);
+  // the same, getting in: the knock clears and the ask shows
+  direct = true;
+  S.B.act("m1", 100, { t: "retry" });
+  ok(await until(() => (S.B.get("m1", 100) || {}).status === "waiting"), "when it connects: asked to wait");
+  ok(await until(() => !(S.A.get("h1", 100).knocks || []).length && S.A.list("h1")[0].asks === 1), "...the knock's gone from the host's list, and the ask counts on the server's button", { k: S.A.get("h1", 100).knocks, l: S.A.list("h1")[0] });
+  S.A.act("h1", 100, { t: "let", member: 200, yes: true });
+  ok(await until(() => S.B.get("m1", 100).status === "in") && S.A.list("h1")[0].asks === 0, "let in");
+  // the second way in, through the tunnel
+  ok(S.A.doorSet({ on: true, port: free, tunnel: true }).ok, "the host turns on the second way in through Cloudflare's tunnel");
+  await S.A.doorSync();
+  ok(await until(() => (S.A.doorGet().info.urls || [])[0] === "wss://moo-barn.trycloudflare.com/bcc"), "...members are given Cloudflare's address for the door", S.A.doorGet().info);
+  const DG = S.A.doorGet();
+  ok(DG.info.router === "tunnel" && DG.info.urls.length === 1 && fake.started === free && DG.tunnel && DG.tunnel.state === "up", "...only that one (never the home's), with the tunnel led to the door", DG);
+  ok(await new Promise((res) => http.get("http://127.0.0.1:" + free + "/", (r) => { r.resume(); res(r.statusCode === 404); }).on("error", () => res(false))), "...and the door is open on this computer");
+  signals.length = 0;
+  S.B.act("m1", 100, { t: "forget" }); S.B.join("m1", 100, "again");
+  ok(await until(() => signals.some((s) => s.from === "A" && s.data.k === "answer")), "a new knock is answered");
+  const ans = signals.find((s) => s.from === "A" && s.data.k === "answer");
+  ok(ans && Array.isArray(ans.data.w) && ans.data.w.join() === "wss://moo-barn.trycloudflare.com/bcc", "...with the tunnel's address in it, and nothing of the home's", ans && ans.data.w);
+  S.A.doorSet({ tunnel: false }); await S.A.doorSync();
+  ok(fake.stops >= 1 && fake.started === 0 && S.A.doorGet().info.urls[0] === "ws://127.0.0.1:" + free + "/bcc" && S.A.doorGet().info.router !== "tunnel", "the tunnel turned off: it stops, and the door's back to the home's way", S.A.doorGet().info);
+  // a member who can't reach the second way in either
+  S.A.doorSet({ on: true, tunnel: false }); await S.A.doorSync();
+  const S2 = mkS("C", null); S.C = S2;
+  await S2.__me("m2", 300, "Fern");
+  const shut = await new Promise((res) => { const s = http.createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => res(p)); }); });
+  doorAt = "ws://127.0.0.1:" + shut + "/bcc";   // (members are given an address nobody answers at)
+  await S.A.doorSync();
+  direct = false;
+  S2.join("m2", 100, "from far off");
+  ok(await until(() => (S2.get("m2", 100) || {}).status === "off", 8000), "a member who can't reach the door either: the knock ends", { l: S2.get("m2", 100) && { st: S2.get("m2", 100).status, why: S2.get("m2", 100).why }, sig: signals.slice(-4).map((s) => s.from + ":" + s.data.k + ":" + JSON.stringify(s.data.w || "")), door: S.A.doorGet().info });
+  ok(S2.get("m2", 100).cant === "door" && /nor through the host's second way in/.test(S2.get("m2", 100).why), "...and they're told it was tried", { cant: S2.get("m2", 100).cant, why: S2.get("m2", 100).why });
+  ok(await until(() => (S.A.get("h1", 100).knocks || []).some((k) => k.mn === 300 && k.state === "door")), "...and the host sees them trying the door", S.A.get("h1", 100).knocks);
+  S.A.stop(); S.B.stop(); S2.stop();
+  await new Promise((r) => setTimeout(r, 50));
+}
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
