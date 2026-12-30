@@ -27,6 +27,10 @@ on:
         description: "Put the installers up as this version's release (only if it has none yet)"
         type: boolean
         default: false
+      mac_intel:
+        description: "Build the Mac files on GitHub's Intel Macs (when no Apple-chip Mac comes free: both kinds are built either way)"
+        type: boolean
+        default: false
 
 concurrency:
   group: build-${{ github.ref }}
@@ -68,7 +72,9 @@ jobs:
             files: |
               dist/BC-Client-Setup-*.exe
               dist/BC-Client-*-portable.exe
-          - os: macos-15
+          # (Dec 29: twice in a day no Apple-chip Mac came free in 15 minutes and GitHub gave up. Run workflow with
+          # "mac_intel" ticked builds the same two Macs' files on an Intel one, and they go on the release by themselves)
+          - os: ${{ inputs.mac_intel && 'macos-15-intel' || 'macos-15' }}
             name: mac
             dist: --mac
             files: |
@@ -135,7 +141,7 @@ jobs:
         timeout-minutes: 12
         run: |
           security delete-generic-password -s "BC Client Safe Storage" > /dev/null 2>&1 || true
-          APP="dist/mac-arm64/BC Client.app"
+          APP="dist/mac-arm64/BC Client.app"; [ "$(uname -m)" = arm64 ] || APP="dist/mac/BC Client.app"   # the one this Mac can run
           codesign -dv --verbose=2 "$APP" 2>&1 | grep -E "Signature|Identifier|Format"
           codesign --verify --deep --strict "$APP" && echo "signature holds"
           "$APP/Contents/MacOS/BC Client" --smoke
