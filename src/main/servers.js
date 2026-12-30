@@ -255,7 +255,8 @@ function createServers({ dir, games, me: meGame, emit, log = () => {}, netWindow
       if (b.name) h.names.set(from, str(b.name, 80));
       knockSet(acct, from, { name: str(b.name, 80), state: "connecting" });
       const sdp = str(d.s, 20000);
-      withIce(() => { if (pend.has(key)) netDo("offer", { key, sdp }); });
+      const mine = pend.get(key);
+      withIce(() => { if (pend.get(key) === mine) netDo("offer", { key, sdp }); });   // (a newer offer replaces this one)
       return;
     }
     const l = links.get(acct + "|" + from);

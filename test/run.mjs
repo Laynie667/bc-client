@@ -1668,8 +1668,8 @@ createServer((req, res) => { if (req.url.startsWith("/__studio/fits/")) return r
   ok(i1.length === 2 && i1[1].username === "u".repeat(40) && i1[1].urls.length === 3 && RL.info().ready, "...and the connections are given the relay with it");
   await RL.ice(); clock += 20 * 3600 * 1000; await RL.ice();
   ok(asked.length === 1, "...the pass is kept while it's good");
-  clock += 3 * 3600 * 1000; await RL.ice();
-  ok(asked.length === 2, "...and asked again before it runs out");
+  clock += 3 * 3600 * 1000; const iR = await RL.ice(); await new Promise((r) => setTimeout(r, 20));
+  ok(asked.length === 2 && iR.length === 2, "...and asked again before it runs out (the old one used meanwhile, so nobody waits)");
   answer = () => ({ ok: false, status: 401, json: async () => ({}) });
   const r2 = await RL.set({ kind: "cloudflare", id: KID, secret: "k1" + "Wrong".repeat(8) });
   const i2 = await RL.ice();

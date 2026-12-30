@@ -107,6 +107,8 @@ function createRelay({ dir, safeStorage, fetchImpl = (...a) => globalThis.fetch(
   async function cfPass(fresh) {
     if (!fresh && pass && passUntil - now() > RENEW_BEFORE) return pass;
     if (!fresh && failedAt && now() - failedAt < RETRY) return pass && passUntil > now() ? pass : null;
+    // still good for a while: used now, and a new one's asked for meanwhile (a connection doesn't wait on Cloudflare)
+    if (!fresh && pass && passUntil - now() > 10 * 60 * 1000) { if (!asking) cfPass(true).catch(() => {}); return pass; }
     if (asking) return asking;
     asking = (async () => {
       try {
@@ -114,7 +116,7 @@ function createRelay({ dir, safeStorage, fetchImpl = (...a) => globalThis.fetch(
         const secret = await unlock(cf.secret);
         const r = await fetchImpl(CF + encodeURIComponent(cf.id) + "/credentials/generate-ice-servers", {
           method: "POST", headers: { authorization: "Bearer " + secret, "content-type": "application/json", "user-agent": "BC-Client" },
-          body: JSON.stringify({ ttl: TTL }), signal: AbortSignal.timeout(15000) });
+          body: JSON.stringify({ ttl: TTL }), signal: AbortSignal.timeout(10000) });
         if (r.status === 401 || r.status === 403 || r.status === 404) throw new Error(T.k("Cloudflare didn't accept that key (check the key ID and secret)"));
         if (!r.ok) throw new Error("Cloudflare said " + r.status);
         const p = readCf(await r.json());
