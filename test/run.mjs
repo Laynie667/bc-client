@@ -964,12 +964,13 @@ fs.rmSync(tmp, { recursive: true, force: true });
 // ── (v0.15) translating chat: which language a line is in, getting a language (checked by its fingerprint), the engine ──
 {
   const { detect, LANGS } = require("../src/translate/detect.js");
-  const said = [["de", "Guten Morgen, wie geht es dir heute? Ich bin noch müde."], ["fr", "Bonjour à tous, je suis très contente de vous voir"], ["es", "No sé qué hacer con esto"],
+  const said = [["de", "Guten Morgen, wie geht es dir heute? Ich bin noch müde."], ["de", "*lächelt und umarmt Moo ganz fest"], ["fr", "Bonjour à tous, je suis très contente de vous voir"], ["es", "No sé qué hacer con esto"],
     ["it", "Ciao a tutti, come state? Io sono molto stanca"], ["pt", "Olá, tudo bem? Eu estou muito cansada hoje"], ["cs", "Ahoj, jak se máš? Já jsem dobře, děkuji"],
     ["et", "Tere, kuidas läheb? Mul on väga hea meel"], ["ru", "Привет, как дела? Я очень устала сегодня"], ["uk", "Привіт, як справи? Я дуже втомилася сьогодні"], ["bg", "Здравей, как си? Аз съм много уморена днес"]];
   const wrong = said.filter(([l, t]) => { const r = detect(t); return !(r.sure && r.lang === l); });
   ok(!wrong.length, "each language is told apart", wrong.map(([l, t]) => [l, detect(t)]));
-  const plain = ["Good morning everyone, is the trough full yet?", "lol", "ok", "brb, getting coffee", "*smiles and hugs Moo tightly", "Moo: see you all tomorrow", "She said the café was nice", "https://example.com/a-long-link-here"];
+  const plain = ["Good morning everyone, is the trough full yet?", "lol", "ok", "brb, getting coffee", "*smiles and hugs Moo tightly", "Moo: see you all tomorrow", "She said the café was nice", "https://example.com/a-long-link-here",
+    "put it in the bin over there", "the war was over by then", "I will be back soon", "Hallo"];
   const moved = plain.filter((t) => { const r = detect(t); return r.sure && r.lang !== "en"; });
   ok(!moved.length, "English (and short chat, links, names) is never taken for another language", moved.map((t) => [t, detect(t)]));
   ok(LANGS.length === 11 && LANGS.includes("en"), "eleven languages");
