@@ -1339,5 +1339,93 @@ parentPort.on("message", ({ id, name, args }) => { let result = null;
   prefs.translate.how = "local";
 }
 
+// ── (v0.19) the farm's studio as a pack (studiopack.js): fetched, checked file by file, swapped in whole, run fenced ──
+{
+  const { createStudioPack, readManifest, fencedArgs, fencedEnv } = require("../src/main/studiopack.js");
+  const crypto = require("node:crypto"), http = require("node:http"), { spawn } = require("node:child_process");
+  const sha = (b) => crypto.createHash("sha256").update(b).digest("hex");
+  // a stand-in pack: a little studio that answers like the real one, and tells what the fence let it do
+  const SERVER = `import { createServer } from "node:http"; import fs from "node:fs"; import os from "node:os"; import path from "node:path";
+const DATA = process.env.FARM_STUDIO_DATA, port = Number(process.argv[3]), tries = {};
+const tryIt = (name, f) => { try { f(); tries[name] = "allowed"; } catch (e) { tries[name] = e.code || e.message; } };
+tryIt("readHome", () => fs.readdirSync(os.homedir()));
+tryIt("writeOutside", () => fs.writeFileSync(path.join(DATA, "..", "escaped.txt"), "x"));
+tryIt("writeData", () => fs.writeFileSync(path.join(DATA, "kept.txt"), "x"));
+tryIt("readOwn", () => fs.readFileSync(new URL(import.meta.url)));
+tryIt("program", () => { const cp = process.getBuiltinModule("node:child_process"); cp.execFileSync(process.execPath, ["-e", "1"]); });
+tryIt("writeOwn", () => fs.writeFileSync(new URL("./changed.txt", import.meta.url), "x"));
+tries.env = Object.keys(process.env).filter((k) => /SECRET/.test(k));
+createServer((req, res) => { if (req.url.startsWith("/__studio/fits/")) return res.end("null"); res.end(JSON.stringify(tries)); }).listen(port, "127.0.0.1");
+`;
+  const mkPack = (version, extra) => {
+    const files = { "studio/server.mjs": SERVER, "studio/web/page.html": "<p>studio " + version + "</p>", ...(extra || {}) };
+    const m = { name: "B&B Farm studio", version, hash: sha(version + JSON.stringify(Object.keys(files))).slice(0, 16), run: "studio/server.mjs", files: {} };
+    for (const [n, t] of Object.entries(files)) m.files[n] = { sha256: sha(Buffer.from(t)), size: Buffer.byteLength(t) };
+    return { m, files };
+  };
+  let site = mkPack("1.0.0"), fetched = [];
+  const fakeFetch = async (url) => {
+    const rel = decodeURIComponent(String(url).replace(/^https:\/\/x\.test\/pack\//, "").replace(/\?.*$/, "")); fetched.push(rel);
+    const body = rel === "manifest.json" ? JSON.stringify(site.m) : site.files[rel];
+    if (body == null) return { ok: false, status: 404, text: async () => "", arrayBuffer: async () => new ArrayBuffer(0) };
+    const b = Buffer.from(body); return { ok: true, status: 200, text: async () => b.toString(), arrayBuffer: async () => b.buffer.slice(b.byteOffset, b.byteOffset + b.length) };
+  };
+  // the list is checked before anything in it is fetched
+  const good = mkPack("1.0.0").m;
+  ok(readManifest(JSON.stringify(good)).count === 2, "a good pack list reads");
+  for (const [why, bad] of [["a file climbing out", { ...good, files: { ...good.files, "../evil.js": good.files["studio/server.mjs"] } }],
+    ["an absolute path", { ...good, files: { "/etc/x": good.files["studio/server.mjs"], ...good.files } }],
+    ["a backslash path", { ...good, files: { ...good.files, "studio\\x.js": good.files["studio/server.mjs"] } }],
+    ["a wrong fingerprint", { ...good, files: { ...good.files, "a.js": { sha256: "xyz", size: 1 } } }],
+    ["a huge file", { ...good, files: { ...good.files, "big.bin": { sha256: "a".repeat(64), size: 99 * 1048576 } } }],
+    ["something else to run", { ...good, run: "evil.mjs" }],
+    ["no fingerprint", { ...good, hash: "" }]]) {
+    let threw = false; try { readManifest(JSON.stringify(bad)); } catch (e) { threw = true; }
+    ok(threw, "a pack list with " + why + " is turned down");
+  }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-pack-"));
+  const P = createStudioPack({ dir, fetchImpl: fakeFetch, base: "https://x.test/pack/" });
+  ok(!P.info().have && P.current() === null, "no pack till it's turned on");
+  const g1 = await P.get();
+  ok(g1.ok && g1.version === "1.0.0" && P.info().have && P.info().count === 2, "Turn it on: the pack comes and is checked", g1);
+  const cur1 = P.current();
+  ok(cur1 && fs.readFileSync(path.join(cur1.dir, "studio/web/page.html"), "utf8").includes("1.0.0") && fs.existsSync(path.join(cur1.dir, "manifest.json")), "...into its own folder, with its list");
+  fetched = []; const g1b = await P.get();
+  ok(g1b.ok && g1b.same && fetched.length === 1, "the same pack again: only the list is read", fetched);
+  // a newer one: what didn't change is copied, not fetched; a file that doesn't match its list stops the whole swap
+  site = mkPack("1.0.1", { "studio/web/new.js": "// new" });
+  ok((await P.check()).newer === true && P.info().newer, "a newer one is seen");
+  const tampered = JSON.parse(JSON.stringify(site)); tampered.files["studio/web/new.js"] = "// changed on the way";
+  const real = site; site = tampered; fetched = [];
+  const gBad = await P.get();
+  ok(!gBad.ok && /didn't match/.test(gBad.why) && P.current().version === "1.0.0" && !fs.readdirSync(path.join(dir, "studio-pack")).some((n) => n.endsWith(".part")), "a file that doesn't match its list: nothing changes, nothing half-done is left", gBad);
+  site = real; fetched = [];
+  const g2 = await P.get();
+  ok(g2.ok && g2.version === "1.0.1" && g2.was === "1.0.0" && P.current().version === "1.0.1", "the newer one swaps in whole", g2);
+  ok(fetched.includes("studio/web/new.js") && !fetched.includes("studio/server.mjs"), "...fetching only what changed", fetched);
+  await P.tidy();
+  ok(fs.readdirSync(path.join(dir, "studio-pack")).sort().join() === [P.current().hash, "current.json"].sort().join(), "the old pack is tidied away");
+  // run it as tools.js does: the client's Node, fenced
+  const data = P.dataDir(); fs.mkdirSync(data, { recursive: true });
+  const port = 47900 + Math.floor(Math.random() * 90);
+  process.env.BCC_TEST_SECRET = "x";
+  const child = spawn(process.execPath, fencedArgs(P.current().dir, data, port), { cwd: data, env: fencedEnv(data), stdio: ["ignore", "pipe", "pipe"] });
+  let log = ""; child.stderr.on("data", (b) => (log += b));
+  let tries = null;
+  for (let i = 0; i < 50 && !tries; i++) {
+    await new Promise((r) => setTimeout(r, 150));
+    tries = await new Promise((done) => http.get({ host: "127.0.0.1", port, path: "/report" }, (res) => { let s = ""; res.on("data", (c) => (s += c)); res.on("end", () => { try { done(JSON.parse(s)); } catch (e) { done(null); } }); }).on("error", () => done(null)));
+  }
+  child.kill(); delete process.env.BCC_TEST_SECRET;
+  ok(tries && tries.readOwn === "allowed" && tries.writeData === "allowed", "the fenced studio reads its own folder and saves in its data folder", tries || log.slice(-300));
+  ok(tries && tries.readHome === "ERR_ACCESS_DENIED", "...but can't read your home folder", tries);
+  ok(tries && tries.writeOutside === "ERR_ACCESS_DENIED" && !fs.existsSync(path.join(data, "..", "escaped.txt")), "...nor write outside its data folder", tries);
+  ok(tries && tries.writeOwn === "ERR_ACCESS_DENIED", "...nor change its own files", tries);
+  ok(tries && tries.program === "ERR_ACCESS_DENIED", "...nor start another program", tries);
+  ok(tries && Array.isArray(tries.env) && tries.env.length === 0, "...and doesn't get the client's whole environment", tries);
+  const rm = await P.remove();
+  ok(rm.ok && !P.info().have && fs.existsSync(path.join(data, "kept.txt")), "Turn it off: the pack goes, what was saved in it stays");
+}
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);

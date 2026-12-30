@@ -90,4 +90,6 @@ original). **0.16.0 (Dec 30):** what you type, in the language picked for whoeve
 write). **0.17.0 (Dec 30):** online by default (Google; Laynie: "since BC is a online game, why would we need it to work
 offline for the chat?"), Firefox's language spotter (58 languages to pick from, any language Google knows read), the
 on-computer choice moved to Firefox's own newer files, and phones. **0.18.0:** your own DeepL or Microsoft key (Google
-standing in when it can't), and the client's own words in the game's seven languages, starting in the game's.
+standing in when it can't), and the client's own words in the game's seven languages, starting in the game's. **0.19.0:**
+the farm's studio (outfit studio, map studio, trance editor) as a pack anyone can turn on, downloaded from the farm's
+GitHub and run fenced (Node's permission model: its own folder and its save folder only, no other programs).

@@ -1,6 +1,7 @@
 // (v0.18) electron . --langshots <folder> [lang,lang…]: a picture of every Home page in each of the client's languages
 // (or the ones named), for checking the words fit their buttons and boxes. A throwaway data folder with two made-up
-// accounts; no game is opened and the window is never shown.
+// accounts; no game is opened and the window is never shown. (v0.19) With BCC_STUDIO_BASE (a pack served from this
+// computer), the Studio page is pictured before the pack is on (<lang>-studio-before.png), then the pack is turned on.
 "use strict";
 const path = require("node:path");
 const fs = require("node:fs");
@@ -8,7 +9,7 @@ const fs = require("node:fs");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const TABS = ["accounts", "farm", "addons", "quickbar", "studio", "health", "update", "report", "settings"];
 
-async function run({ app, accounts, makeHome, home, outDir, dataDir, langs, setLang }) {
+async function run({ app, accounts, makeHome, home, outDir, dataDir, langs, setLang, getPack }) {
   fs.mkdirSync(outDir, { recursive: true });
   const ask = process.argv[process.argv.indexOf("--langshots") + 2] || "";
   const want = /^[a-zA-Z,-]+$/.test(ask) ? ask.split(",").filter((c) => langs.includes(c)) : langs;
@@ -20,6 +21,12 @@ async function run({ app, accounts, makeHome, home, outDir, dataDir, langs, setL
     w.setContentSize(1320, 880);
     for (let i = 0; i < 60 && w.webContents.isLoading(); i++) await sleep(250);
     await sleep(1500);
+    if (process.env.BCC_STUDIO_BASE && getPack) {
+      setLang(want[0]); await sleep(1200);
+      w.webContents.send("L:tab", "studio", ""); await sleep(900);
+      fs.writeFileSync(path.join(outDir, want[0] + "-studio-before.png"), (await w.webContents.capturePage()).toPNG());
+      const r = await getPack(); console.log("  the studio pack: " + JSON.stringify(r));
+    }
     for (const lang of want) {
       setLang(lang);
       await sleep(1200);

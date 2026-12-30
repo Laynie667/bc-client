@@ -149,7 +149,11 @@ all open.
 
 **The studio, built in.** The farm's outfit studio, map studio and trance editor open as tabs (Home → Studio, the +
 at the end of the tabs, or a quick-bar button). The client runs the farm's own studio from its folder, on this
-computer only, or uses the one you already started from its .bat.
+computer only, or uses the one you already started from its .bat. (v0.19) Without the farm's folder, anyone can turn
+on **the farm's studio pack** (Home → Studio → Turn it on): the client downloads the studio from the farm's GitHub
+(about 1.3 MB; every file checked against the pack's list, and a newer one comes by itself) and runs it fenced: it can
+read only its own folder and the folder it saves in, write only that one, and can't start other programs. What you
+make in it stays on this computer; the farm's own map layouts and trance library are never in the pack.
 
 **Add-ons without Tampermonkey.** Put add-ons in from the built-in list, in four parts: the farm's own (Companion,
 Dispensary, Deed, Farm Watcher, and for the farm's bot account the Bot and its eight farm add-ons), the add-ons the
@@ -305,7 +309,8 @@ npm start
 | `src/main/tabs.js` | the tabs: the strip's order, choosing, popping out and back, the client's own keys |
 | `src/main/gamewin.js` | the games: one per account, crash/hang/memory guard, auto relog, rejoin, the tab's menu |
 | `src/main/quick.js` | the quick bar's rules: kinds of button, hotkeys, which buttons over which game |
-| `src/main/tools.js` | the studio: runs the farm's studio server, its pages as tabs |
+| `src/main/tools.js` | the studio: runs the farm's studio server (from the farm folder, or the pack, fenced), its pages as tabs |
+| `src/main/studiopack.js` | (v0.19) the farm's studio as a pack: fetched from the farm's GitHub, each file checked, swapped in whole |
 | `src/main/fitstore.js` | the drawn body's fits, kept once for every account |
 | `src/main/accounts.js` | accounts and their encrypted passwords |
 | `src/main/addons.js` | the add-on manager: list/address/file/pasted, a look before one goes in, kept copies, updates, per-account storage, each add-on's key |

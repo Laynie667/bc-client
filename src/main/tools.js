@@ -3,6 +3,10 @@
 // studio.bat" runs) as a program of its own, on this computer only (127.0.0.1), with the game's live files. If a
 // studio is already answering on that port (started from the .bat), the client simply uses it. The client never
 // changes the studio, and only ever stops a studio it started itself (when you say so, or when the client closes).
+// (v0.19) THE STUDIO PACK: without the farm's folder on this computer, anyone can turn on the farm's studio as a pack the
+// client downloads from the farm's GitHub (studiopack.js). That one runs fenced: it reads only its own folder and its data
+// folder, writes only the data folder, and can't start other programs. settings.studioFrom: "" = the farm folder when
+// there is one, else the pack; "farm"; "pack".
 "use strict";
 const PF = require("./platform");
 const path = require("node:path");
@@ -11,6 +15,7 @@ const os = require("node:os");
 const { spawn } = require("node:child_process");
 const { WebContentsView, Menu, shell, dialog } = require("electron");
 const { T } = require("../launcher/i18n.js");
+const { fencedArgs, fencedEnv } = require("./studiopack");
 
 const TOOLS = {
   studio: { path: "/", label: T.k("Outfit studio") },
@@ -19,9 +24,9 @@ const TOOLS = {
 };
 
 function createTools(ctx) {
-  // ctx: { tabs, settings(), save(), onChange(), event(text), home() }
+  // ctx: { tabs, settings(), save(), onChange(), event(text), home(), pack (studiopack.js) }
   const open = new Map();   // "tool:<name>" -> { id, tool, view, wc, title }
-  const studio = { state: "off", ours: false, child: null, out: [], why: "", startedAt: 0, starting: null };
+  const studio = { state: "off", ours: false, child: null, out: [], why: "", startedAt: 0, starting: null, from: "", packDir: "", packVersion: "" };
 
   const port = () => { const p = Number(ctx.settings().studioPort); return p >= 1024 && p <= 65535 ? p : 4780; };
   const base = () => "http://localhost:" + port();
@@ -34,6 +39,15 @@ function createTools(ctx) {
     if (set) return isFarm(set) ? set : "";
     for (const d of [path.join(os.homedir(), "farmhand"), path.join(os.homedir(), "Documents", "farmhand")]) if (isFarm(d)) return d;
     return "";
+  }
+
+  // where the studio comes from: the farm's folder, or the pack (v0.19)
+  const fromSet = () => { const v = String(ctx.settings().studioFrom || ""); return v === "farm" || v === "pack" ? v : ""; };
+  function source() {
+    const want = fromSet(), dir = want === "pack" ? "" : folder(), pk = ctx.pack && want !== "farm" ? ctx.pack.current() : null;
+    if (dir) return { kind: "farm", dir };
+    if (pk) return { kind: "pack", dir: pk.dir, version: pk.version };
+    return null;
   }
 
   // ── the studio server ───────────────────────────────────────────
@@ -50,18 +64,26 @@ function createTools(ctx) {
     if (studio.state === "up") return Promise.resolve({ ok: true });
     if (studio.starting) return studio.starting;
     studio.starting = (async () => {
-      if (await answering()) { studio.state = "up"; studio.ours = false; studio.why = ""; ctx.onChange(); return { ok: true }; }
-      const dir = folder();
-      if (!dir) { studio.state = "off"; studio.why = "the farm folder (the one with studio/server.mjs in it) wasn't found: pick it in Settings"; ctx.onChange(); return { ok: false, why: studio.why }; }
+      if (await answering()) { studio.state = "up"; studio.ours = false; studio.from = ""; studio.why = ""; ctx.onChange(); return { ok: true }; }
+      const src = source();
+      if (!src) { studio.state = "off"; studio.why = fromSet() === "farm" ? T.k("The farm folder (the one with studio/server.mjs in it) wasn't found: pick it here.") : T.k("Turn on the farm's studio pack here first (or pick the farm folder, if you have it)."); ctx.onChange(); return { ok: false, why: studio.why }; }
       studio.state = "starting"; studio.why = ""; studio.out = []; ctx.onChange();
-      note("Starting the studio from " + dir + " on port " + port() + "…");
       let child;
       try {
-        // (the client's own Node: nothing else needs to be on this computer)
-        child = spawn(process.execPath, [path.join(dir, "studio", "server.mjs"), "live", String(port())],
-          { cwd: dir, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+        if (src.kind === "pack") {
+          // the pack, fenced: its own folder and its data folder only, no other programs
+          const data = ctx.pack.dataDir(); fs.mkdirSync(data, { recursive: true });
+          note("Starting the farm's studio " + src.version + " (fenced to its own folder) on port " + port() + "…");
+          child = spawn(process.execPath, fencedArgs(src.dir, data, port()), { cwd: data, env: fencedEnv(data), windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+        } else {
+          note("Starting the studio from " + src.dir + " on port " + port() + "…");
+          // (the client's own Node: nothing else needs to be on this computer)
+          child = spawn(process.execPath, [path.join(src.dir, "studio", "server.mjs"), "live", String(port())],
+            { cwd: src.dir, env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" }, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+        }
       } catch (e) { studio.state = "off"; studio.why = "it couldn't start: " + e.message; ctx.onChange(); return { ok: false, why: studio.why }; }
       studio.child = child; studio.ours = true; studio.startedAt = Date.now();
+      studio.from = src.kind; studio.packDir = src.kind === "pack" ? src.dir : ""; studio.packVersion = src.version || "";
       child.stdout.on("data", (b) => note(b.toString("utf8")));
       child.stderr.on("data", (b) => note(b.toString("utf8")));
       child.on("exit", (code) => {
@@ -74,7 +96,11 @@ function createTools(ctx) {
       const t0 = Date.now();
       while (Date.now() - t0 < 90000) {
         if (!studio.child) return { ok: false, why: studio.why || "the studio stopped while starting" };
-        if (await answering()) { studio.state = "up"; ctx.event("The studio is up on port " + port() + "."); ctx.onChange(); return { ok: true }; }
+        if (await answering()) {
+          studio.state = "up"; ctx.event(studio.from === "pack" ? "The farm's studio " + studio.packVersion + " is up on port " + port() + "." : "The studio is up on port " + port() + "."); ctx.onChange();
+          if (studio.from === "pack") ctx.pack.tidy(studio.packDir).catch(() => {});
+          return { ok: true };
+        }
         await new Promise((r) => setTimeout(r, 600));
       }
       stop(); studio.why = "the studio didn't answer in 90 seconds"; ctx.onChange();
@@ -169,8 +195,7 @@ function createTools(ctx) {
   }
 
   function menuItems() {
-    const dir = folder();
-    if (!dir && studio.state !== "up") return [{ label: T("Studio: pick the farm folder in Settings…"), click: () => ctx.showHome("settings") }];
+    if (!source() && studio.state !== "up") return [{ label: T("Studio: turn it on in Home → Studio…"), click: () => ctx.showHome("studio") }];
     return Object.entries(TOOLS).map(([k, tl]) => ({ label: T(tl.label), click: () => openTool(k).then((r) => { if (!r.ok) dialog.showMessageBox(ctx.home(), { type: "warning", title: "BC Client", message: T("{0} couldn't open", T(tl.label)), detail: r.why }); }) }));
   }
 
@@ -183,12 +208,36 @@ function createTools(ctx) {
     return { ok: true, dir };
   }
 
+  // ── the pack (v0.19) ────────────────────────────────────────────
+  // get it, or a newer one. A studio already running from an older pack carries on; with no studio page open, it's
+  // restarted onto the new one straight away.
+  async function getPack() {
+    if (!ctx.pack) return { ok: false, why: "no pack here" };
+    const r = await ctx.pack.get(); ctx.onChange();
+    if (!r.ok || r.same) return r;
+    ctx.event(r.was ? "The farm's studio updated: " + r.was + " → " + r.version + "." : "The farm's studio " + r.version + " is here.");
+    if (studio.ours && studio.from === "pack" && studio.state === "up") { if (!open.size) await restart(); else r.restartToUse = true; }
+    return r;
+  }
+  async function removePack() {
+    if (!ctx.pack) return { ok: false };
+    if (studio.ours && studio.from === "pack") { stop(); for (let i = 0; i < 40 && studio.child; i++) await new Promise((r) => setTimeout(r, 100)); }
+    for (const id of [...open.keys()]) if (studio.from === "pack" || !source()) closeTool(id);
+    await ctx.pack.remove(); ctx.onChange();
+    return { ok: true };
+  }
+  function setFrom(v) {
+    ctx.settings().studioFrom = v === "farm" || v === "pack" ? v : ""; ctx.save(); ctx.onChange();
+    return { ok: true };
+  }
+
   return {
-    openTool, closeTool, toolMenu, menuItems, ensure, stop, restart, pickFolder, folder,
+    openTool, closeTool, toolMenu, menuItems, ensure, stop, restart, pickFolder, folder, getPack, removePack, setFrom,
     order: () => [...open.keys()],
     title: (id) => { const t = open.get(id); return t ? (T(TOOLS[t.tool].label) + " — BC Client") : "BC Client"; },
     tabs: () => [...open.values()].map((t) => ({ id: t.id, tool: t.tool, label: T(TOOLS[t.tool].label), title: t.title })),
-    state: () => ({ state: studio.state, ours: studio.ours, why: studio.why, port: port(), folder: folder(), set: String(ctx.settings().studioFolder || ""), out: studio.out.slice(-40), since: studio.startedAt }),
+    state: () => { const src = source(); return { state: studio.state, ours: studio.ours, why: studio.why, port: port(), folder: folder(), set: String(ctx.settings().studioFolder || ""), out: studio.out.slice(-40), since: studio.startedAt,
+      from: studio.from, fromSet: fromSet(), canRun: !!src, will: src ? src.kind : "", runningVersion: studio.packVersion, pack: ctx.pack ? ctx.pack.info() : null }; },
     has: (id) => open.has(id),
     quitting() { if (studio.ours && studio.child) { try { studio.child.kill(); } catch (e) { /* gone */ } } },
   };

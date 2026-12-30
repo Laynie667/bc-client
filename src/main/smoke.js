@@ -35,6 +35,28 @@ async function run({ app, games, accounts, addons, logbook, runCompat, gameCheck
       const bad = Object.entries(want).filter(([f, h]) => { try { return crypto.createHash("sha256").update(fs.readFileSync(path.join(fd, f))).digest("hex") !== h; } catch (e) { return true; } }).map(([f]) => f);
       ok(!bad.length && fs.existsSync(path.join(fd, "fasttext_wasm.js")), "the language spotter's files are here, whole", bad);
     }
+    // 0b. (v0.19) the studio pack's fence, with this very program as Node (as tools.js runs it): a stand-in studio reads its
+    // own folder and saves in its data folder, but can't read your home folder, write elsewhere or start a program
+    {
+      const os = require("node:os"), http = require("node:http"), { spawn } = require("node:child_process");
+      const { fencedArgs, fencedEnv } = require("./studiopack");
+      const root = fs.mkdtempSync(path.join(os.tmpdir(), "bcc-fence-")), pk = path.join(root, "pack"), data = path.join(root, "data");
+      fs.mkdirSync(path.join(pk, "studio"), { recursive: true }); fs.mkdirSync(data);
+      fs.writeFileSync(path.join(pk, "studio", "server.mjs"), `import { createServer } from "node:http"; import fs from "node:fs"; import os from "node:os"; import path from "node:path";
+const D = process.env.FARM_STUDIO_DATA, t = {}; const f = (n, g) => { try { g(); t[n] = "allowed"; } catch (e) { t[n] = e.code || e.message; } };
+f("own", () => fs.readFileSync(new URL(import.meta.url))); f("data", () => fs.writeFileSync(path.join(D, "x.txt"), "x"));
+f("home", () => fs.readdirSync(os.homedir())); f("out", () => fs.writeFileSync(path.join(D, "..", "y.txt"), "y"));
+f("program", () => process.getBuiltinModule("node:child_process").execFileSync(process.execPath, ["-e", "1"]));
+createServer((q, r) => r.end(JSON.stringify(t))).listen(Number(process.argv[3]), "127.0.0.1");`);
+      const port = 47700 + Math.floor(Math.random() * 90);
+      const c = spawn(process.execPath, fencedArgs(pk, data, port), { cwd: data, env: fencedEnv(data), windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+      let err = ""; c.stderr.on("data", (b) => (err += b));
+      const got = await waitFor(() => new Promise((done) => http.get({ host: "127.0.0.1", port, path: "/" }, (r) => { let s = ""; r.on("data", (x) => (s += x)); r.on("end", () => { try { done(JSON.parse(s)); } catch (e) { done(null); } }); }).on("error", () => done(null))), 15000, 300);
+      try { c.kill(); } catch (e) { /* gone */ }
+      ok(got && got.own === "allowed" && got.data === "allowed" && got.home === "ERR_ACCESS_DENIED" && got.out === "ERR_ACCESS_DENIED" && got.program === "ERR_ACCESS_DENIED",
+        "the studio pack's fence holds with this program as Node (own folder and data only, no programs)", got || err.slice(-300));
+      setTimeout(() => { try { fs.rmSync(root, { recursive: true, force: true }); } catch (e) { /* fine */ } }, 1500);
+    }
     // 1. the game's site (asked up to three times: it drops out for a moment now and then, and once was enough to sink a
     // whole test run. If it's still gone, everything after this needs it, so the test stops here and says why)
     let ver = null;

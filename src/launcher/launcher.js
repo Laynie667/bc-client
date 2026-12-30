@@ -632,27 +632,51 @@ const STUDIO_PAGES = [["studio", T.k("Outfit studio"), T.k("Fit outfits and body
   ["map", T.k("Map studio"), T.k("Lay out the farm's map: rooms, spots, zones and layouts the bot loads with ?layout.")],
   ["trance", T.k("Trance editor"), T.k("Write and order trance sessions, and publish them for the conditioning trance and the visor.")]];
 function drawStudio() {
-  const st = S.studio || { state: "off", out: [] };
+  const st = S.studio || { state: "off", out: [] }, P = st.pack;
   const label = { up: st.ours ? T("Running (the client started it)") : T("Running (started outside the client)"), starting: T("Starting…"), stopping: T("Stopping…"), off: T("Not running") }[st.state] || st.state;
   const kind = { up: "ok", starting: "info", stopping: "info" }[st.state] || "";
+  const kb = (n) => n >= 1048576 ? mb(Math.round(n / 104857.6) / 10) : T("{0} KB", Math.max(1, Math.round(n / 1024)));
+  const from = st.state === "up" && st.ours ? (st.from === "pack" ? T("from the farm's studio pack {0}, fenced", st.runningVersion) : T("from the farm folder")) : "";
+  // the pack (v0.19): for anyone without the farm's folder
+  const packCard = !P ? null : h("div", { class: "card" },
+    h("div", { class: "row" }, h("b", { class: "grow" }, T("The farm's studio pack")),
+      P.have ? chip(T("version {0}", P.version) + (P.newer ? " · " + T("a newer one's out ({0})", P.newest) : ""), P.newer ? "info" : "ok") : chip(T("not on this computer"))),
+    h("p", { class: "small", style: "margin:6px 0 0" }, T("The outfit studio, the map studio and the trance editor, downloaded from the B&B Farm's GitHub and kept up to date. It runs on this computer only, fenced: it can read only its own folder and the folder it saves in, and it can't start other programs. What you make in it stays on this computer.")),
+    P.busy ? h("p", { class: "small", style: "color:var(--info);margin:6px 0 0" }, T("Getting it… {0}", P.progress || "")) : null,
+    P.error && !P.busy ? h("p", { class: "small", style: "color:var(--warn);margin:6px 0 0" }, T("Couldn't get it: {0}", P.error)) : null,
+    P.have ? h("div", { class: "small muted", style: "margin-top:6px" }, T("{0} files, {1}, got {2}", P.count, kb(P.size), ago(P.at)) + (P.checkedAt ? " · " + T("checked {0}", ago(P.checkedAt)) : "")) : null,
+    h("div", { class: "row", style: "margin-top:10px" },
+      !P.have ? h("button", { class: "btn main", disabled: P.busy, onclick: () => act(bcc.ask("studio-pack-get"), (r) => r && r.ok ? T("The farm's studio {0} is here. Open a page below.", r.version) : r && r.why ? T("Couldn't get it: {0}", r.why) : "") }, T("Turn it on")) : null,
+      P.have && P.newer ? h("button", { class: "btn main", disabled: P.busy, onclick: () => act(bcc.ask("studio-pack-get"), (r) => r && r.ok ? (r.restartToUse ? T("Got {0}: Restart the studio to use it.", r.version) : T("Got {0}.", r.version)) : r && r.why ? T("Couldn't get it: {0}", r.why) : "") }, T("Get {0}", P.newest)) : null,
+      P.have ? h("button", { class: "btn", disabled: P.busy, onclick: () => act(bcc.ask("studio-pack-check"), (r) => r && r.ok ? (r.newer ? T("{0} is out: Get it above.", r.version) : T("It's the newest.")) : r && r.why ? T("Couldn't check: {0}", r.why) : "") }, T("Look for a newer one")) : null,
+      P.have ? h("button", { class: "btn", onclick: () => bcc.ask("studio-data-open") }, T("Open the folder it saves in")) : null,
+      P.have ? h("button", { class: "btn", disabled: P.busy, onclick: () => { if (confirm(T("Turn off the farm's studio? It's taken off this computer; what you saved in it stays in its folder, for if you turn it on again."))) act(bcc.ask("studio-pack-remove"), T("Turned off. What you saved is still in its folder.")); } }, T("Turn it off")) : null));
+  // the farm's own folder: for whoever has the farm on this computer
+  const folderCard = h("div", { class: "card" },
+    h("div", { class: "row" }, h("b", { class: "grow" }, T("The farm folder"))),
+    h("div", { class: "small muted", style: "margin-top:6px" }, st.folder ? (st.set ? T("Farm folder: {0}", st.folder) : T("Farm folder: {0} (found by itself)", st.folder)) : T("The farm folder (the one with studio in it) wasn't found.")),
+    h("div", { class: "row", style: "margin-top:10px" },
+      h("button", { class: "btn", onclick: () => act(bcc.ask("studio-folder"), (r) => r && r.ok ? T("Farm folder: {0}", r.dir) : r && r.why ? r.why : "") }, st.folder ? T("Change the folder…") : T("Pick the farm folder…")),
+      st.set ? h("button", { class: "btn", onclick: () => act(bcc.ask("studio-folder-clear"), T("The client looks for it by itself again.")) }, T("Find it by itself")) : null));
+  const both = st.folder && P && P.have;
   return [h("h1", null, T("Studio")),
-    h("p", { class: "lead" }, T("The farm's studio pages, as tabs here (or popped out into their own windows). The client runs the farm's own studio from its folder, on this computer only, with the live game's files; nothing about it changes. If you've already started it from its .bat, the client uses that one.")),
+    h("p", { class: "lead" }, T("The farm's studio pages, as tabs here (or popped out into their own windows): the outfit studio, the map studio and the trance editor, run on this computer only with the live game's files. With the farm's own folder on this computer, the client runs the studio from there; anyone else can turn on the farm's studio pack below. If you've already started a studio from its .bat, the client uses that one.")),
     h("div", { class: "card" },
       h("div", { class: "row" }, h("b", { class: "grow" }, T("The studio")), chip(label, kind),
-        st.state === "off" ? h("button", { class: "btn", disabled: !st.folder, onclick: () => act(bcc.ask("studio-start"), (r) => r && r.ok ? T("The studio is up.") : "") }, T("Start it")) : null,
+        st.state === "off" ? h("button", { class: "btn", disabled: !st.canRun, onclick: () => act(bcc.ask("studio-start"), (r) => r && r.ok ? T("The studio is up.") : "") }, T("Start it")) : null,
         st.ours && st.state === "up" ? h("button", { class: "btn", onclick: () => act(bcc.ask("studio-restart"), (r) => r && r.ok ? T("Restarted.") : "") }, T("Restart")) : null,
         st.ours && st.state === "up" ? h("button", { class: "btn", onclick: () => act(bcc.ask("studio-stop"), T("Stopped.")) }, T("Stop")) : null),
-      h("div", { class: "small muted", style: "margin-top:6px" }, st.folder ? (st.set ? T("Farm folder: {0}", st.folder) : T("Farm folder: {0} (found by itself)", st.folder)) : T("The farm folder (the one with studio in it) wasn't found."),
-        " · " + T("port {0}", st.port) + " · http://localhost:" + st.port),
-      st.why ? h("p", { class: "small", style: "color:var(--warn);margin:6px 0 0" }, st.why) : null,
-      h("div", { class: "row", style: "margin-top:10px" },
-        h("button", { class: "btn", onclick: () => act(bcc.ask("studio-folder"), (r) => r && r.ok ? T("Farm folder: {0}", r.dir) : r && r.why ? r.why : "") }, st.folder ? T("Change the folder…") : T("Pick the farm folder…")),
-        st.set ? h("button", { class: "btn", onclick: () => act(bcc.ask("studio-folder-clear"), T("The client looks for it by itself again.")) }, T("Find it by itself")) : null)),
+      h("div", { class: "small muted", style: "margin-top:6px" }, (from ? from + " · " : st.will === "pack" ? T("runs from the farm's studio pack") + " · " : st.will === "farm" ? T("runs from the farm folder") + " · " : "") + T("port {0}", st.port) + " · http://localhost:" + st.port),
+      both ? h("label", { class: "row small", style: "margin-top:8px" }, T("Run it from:"), h("select", { onchange: (e) => act(bcc.ask("studio-from", e.target.value), T("Saved. It's used the next time the studio starts.")) },
+        [["", T("The farm folder, when it's here")], ["farm", T("The farm folder")], ["pack", T("The farm's studio pack")]].map(([v, t]) => h("option", { value: v, selected: (st.fromSet || "") === v }, t)))) : null,
+      st.why ? h("p", { class: "small", style: "color:var(--warn);margin:6px 0 0" }, T(st.why)) : null),
+    !st.folder && !st.set && P && !P.have ? packCard : null,   // (nothing to run yet: turning it on comes first)
     h("div", { class: "studio-cards" }, STUDIO_PAGES.map(([k, name, about]) => {
       const tab = (S.toolTabs || []).find((t) => t.tool === k);
-      return h("div", { class: "card studio-card" }, h("h3", null, T(name)), h("p", { class: "small muted" }, T(about)),
-        h("button", { class: "btn main", disabled: !st.folder && st.state !== "up", onclick: () => act(bcc.ask("studio-open", k), (r) => r && r.ok ? "" : r && r.why ? T("Couldn't open it: {0}", r.why) : "") }, tab ? T("Go to its tab") : T("Open")));
+      return h("div", { class: "card studio-card" }, h("h3", null, T(name)), h("p", { class: "small muted" }, T(about).replace(/\?(?=[a-z])/g, "?\u2060")),   // (?layout stays whole)
+        h("button", { class: "btn main", disabled: !st.canRun && st.state !== "up", onclick: () => act(bcc.ask("studio-open", k), (r) => r && r.ok ? "" : r && r.why ? T("Couldn't open it: {0}", r.why) : "") }, tab ? T("Go to its tab") : T("Open")));
     })),
+    st.folder || st.set ? [folderCard, packCard] : [P && !P.have ? null : packCard, h("details", null, h("summary", { class: "small muted" }, T("Have the farm's own folder on this computer?")), folderCard)],
     h("p", { class: "small muted" }, T("Also from the + at the end of the tabs, and from your own quick-bar buttons (Quick bar → Add a button → Open a studio page). The studio's pages keep their own storage, apart from your accounts'. A studio the client started stops when the client closes.")),
     st.out && st.out.length ? [h("h2", null, T("What the studio said")), h("div", { class: "events mono" }, st.out.map((l) => h("div", null, l)))] : null];
 }

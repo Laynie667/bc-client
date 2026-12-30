@@ -50,12 +50,13 @@ const { createLogbook } = require("./logbook");
 const { createGameWindows } = require("./gamewin");
 const { createTabs } = require("./tabs");
 const { createTools } = require("./tools");
+const { createStudioPack } = require("./studiopack");
 const { createFitStore } = require("./fitstore");
 const Report = require("./report");
 const Q = require("./quick");
 
 const VERSION = require("../../package.json").version;
-const DEFAULTS = { site: "elementfx", gameCheckMin: 30, autoUpdateAddons: true, addonCheckHours: 6, crashReload: true, hangReloadSec: 90, memWarnMB: 3000, openIn: "tabs", bgFps: 60, gpu: "high", boost: true, studioFolder: "", studioPort: 4780, alerts: "all", alertsPrivate: false, lastGameVersion: "", compatFrom: "", uiLang: "" };
+const DEFAULTS = { site: "elementfx", gameCheckMin: 30, autoUpdateAddons: true, addonCheckHours: 6, crashReload: true, hangReloadSec: 90, memWarnMB: 3000, openIn: "tabs", bgFps: 60, gpu: "high", boost: true, studioFolder: "", studioPort: 4780, studioFrom: "", alerts: "all", alertsPrivate: false, lastGameVersion: "", compatFrom: "", uiLang: "" };
 
 if (!THROWAWAY && !app.requestSingleInstanceLock()) { app.quit(); }
 
@@ -479,8 +480,16 @@ app.whenReady().then(async () => {
   }
   function readAlerts(acct) { let n = 0; for (const a of alerts) if (!a.read && (!acct || a.acct === acct)) { a.read = true; n++; } if (n) changed(); }
   toolsQuit = () => tools && tools.quitting();
+  // (v0.19) the farm's studio as a pack, for anyone who turns it on (studiopack.js)
+  // (BCC_STUDIO_BASE: a test can serve a pack from this computer; only ever a local address)
+  const studioBase = /^http:\/\/(127\.0\.0\.1|localhost):\d{2,5}\/$/.test(process.env.BCC_STUDIO_BASE || "") ? process.env.BCC_STUDIO_BASE : undefined;
+  const studioPack = createStudioPack({ dir: dataDir, base: studioBase });
   tools = createTools({ tabs, settings: () => settings, save: () => saveSettings(), onChange: () => changed(), event: (text) => logbook.event(null, "studio", text),
-    home: makeHome, showHome: (t) => showHome(t), icon: ICON });
+    home: makeHome, showHome: (t) => showHome(t), icon: ICON, pack: studioPack });
+  // with the pack on, a look for a newer one a minute after starting and then twice a day; a newer one comes by itself
+  const studioPackTick = async () => { if (studioPack.current() && settings.studioFrom !== "farm") { const r = await studioPack.check(); if (r.ok && r.newer) await tools.getPack(); else changed(); } };
+  setTimeout(() => studioPackTick().catch(() => {}), 60000);
+  setInterval(() => studioPackTick().catch(() => {}), 12 * 3600000);
 
   // ── the Mac's menu bar (v0.3) ──
   // A Mac app without one has no Edit menu, and then ⌘C / ⌘V / ⌘A do nothing in the game's chat box. Electron's stand-in
@@ -696,6 +705,11 @@ app.whenReady().then(async () => {
   L("studio-restart", () => tools.restart());
   L("studio-folder", () => tools.pickFolder());
   L("studio-folder-clear", () => { settings.studioFolder = ""; saveSettings(); changed(); return true; });
+  L("studio-pack-get", () => tools.getPack());
+  L("studio-pack-check", async () => { const r = await studioPack.check(); changed(); return r; });
+  L("studio-pack-remove", () => tools.removePack());
+  L("studio-from", (v) => tools.setFrom(String(v || "")));
+  L("studio-data-open", () => { const d = studioPack.dataDir(); fs.mkdirSync(d, { recursive: true }); shell.openPath(d); return true; });
   // the Farm page: change an add-on's setting, or press one of its buttons, in one game (through the add-on's own set())
   L("provider-set", async (acctId, id, key, value) => {
     const w = games.get(String(acctId || "")); if (!w) return { ok: false, why: "that game isn't open" };
@@ -763,6 +777,7 @@ app.whenReady().then(async () => {
     settings.boost = settings.boost !== false;
     if (!/^(all|away|off)$/.test(settings.alerts)) settings.alerts = "all";
     if (!(Number.isInteger(settings.studioPort) && settings.studioPort >= 1024 && settings.studioPort <= 65535)) settings.studioPort = 4780;
+    if (!/^(|farm|pack)$/.test(settings.studioFrom)) settings.studioFrom = "";
     if (settings.uiLang && !I18N.LANGS.includes(settings.uiLang)) settings.uiLang = "";
     saveSettings(); games.confAll(); uiLangNow(); changed(); return settings;
   });
@@ -967,7 +982,7 @@ app.whenReady().then(async () => {
 
   // ── timers ───────────────────────────────────────────────────────
   if (LANGSHOTS) {
-    require("./langshots").run({ app, accounts, makeHome, home: () => home, outDir: LANGSHOTS, dataDir, langs: I18N.LANGS,
+    require("./langshots").run({ app, accounts, makeHome, home: () => home, outDir: LANGSHOTS, dataDir, langs: I18N.LANGS, getPack: () => tools.getPack(),
       setLang: (c) => { settings.uiLang = c; uiLangNow(); changed(); } });
   } else if (GUIDE) {
     require("./guide").run({ app, games, accounts, gameCheck, showHome, home: () => home, dataDir, outDir: GUIDE, tabs });
