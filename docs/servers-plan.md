@@ -83,3 +83,8 @@ join with the host's OK, talk in channels and private messages, share pictures a
 - **The client's own words** in other languages come after. Add-ons' words are harder: many draw straight onto the
   game's picture, so only some of them could be translated.
 - Desktop first; phones later (the translator is heavy for a phone).
+
+**Done in 0.15.0 (Dec 29-30):** lines in other languages shown in yours, on your own computer (Mozilla's Bergamot
+translator, 10 languages to and from English, each one fetched only when you click Get; a click on 🌐 shows the
+original). Still to come: turning what you type into the room's language before it goes, online services with your
+own key, the client's own words in other languages, and phones.
