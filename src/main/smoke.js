@@ -136,7 +136,35 @@ createServer((q, r) => r.end(JSON.stringify(t))).listen(Number(process.argv[3]),
     ok(w.gm[ad.id] && w.gm[ad.id].runs === "1", "the add-on's storage reached the client");
 
     // 5. full speed when you're not looking: on another tab, and with the whole window out of sight
+    // TEMP intel-speed diagnostics (not checks): how busy the page is, and what the system makes of its processes
+    const DIAG = "new Promise((r) => { const W = window, t0 = performance.now(); let n = 0, f = 0, gf = 0, frameMs = 0, maxFrame = 0, maxGap = 0, last = t0, longMs = 0, longN = 0, obs = null;"
+      + " try { obs = new PerformanceObserver((l) => { for (const e of l.getEntries()) { longMs += e.duration; longN++; } }); obs.observe({ type: 'longtask' }); } catch (e) { longN = -1; }"
+      + " const i = setInterval(() => { const now = performance.now(); if (now - last > maxGap) maxGap = now - last; last = now; n++; }, 20);"
+      + " const orig = W.requestAnimationFrame; W.requestAnimationFrame = function (cb) { return orig.call(W, (t) => { const s = performance.now(); try { cb(t); } finally { const d = performance.now() - s; frameMs += d; if (d > maxFrame) maxFrame = d; gf++; } }); };"
+      + " let go = true; const raf = () => { f++; if (go) orig.call(W, raf); }; orig.call(W, raf);"
+      + " setTimeout(() => { go = false; clearInterval(i); W.requestAnimationFrame = orig; try { obs && obs.disconnect(); } catch (e) { } r({ n, f, gf, frameMs: Math.round(frameMs), maxFrame: Math.round(maxFrame), longMs: Math.round(longMs), longN, maxGap: Math.round(maxGap), el: Math.round(performance.now() - t0), vis: document.visibilityState }); }, 3000); })";
+    const cp = require("node:child_process");
+    const procs = () => {
+      try {
+        const m = require("electron").app.getAppMetrics(), rpid = w.wc.getOSProcessId(), pri = {};
+        if (!PF.isWin) for (const line of cp.execFileSync("ps", ["-o", "pid=,pri=,nice=,state=", "-p", m.map((x) => x.pid).join(",")], { encoding: "utf8", timeout: 4000 }).trim().split("\n")) { const [pid, p, ni, st] = line.trim().split(/\s+/); pri[pid] = p + "/" + ni + "/" + st; }
+        return m.map((x) => x.type.slice(0, 3) + (x.pid === rpid ? "*" : "") + ":" + Math.round(x.cpu.percentCPUUsage) + "%" + (x.cpu.idleWakeupsPerSecond != null ? "," + x.cpu.idleWakeupsPerSecond + "w" : "") + (pri[x.pid] ? "," + pri[x.pid] : "")).join(" ");
+      } catch (e) { return "procs: " + String(e && e.message || e).slice(0, 100); }
+    };
+    const probe = async (label) => { procs(); const p = exec(DIAG); await sleep(1500); const mid = procs(); const r = await p; console.log("  [diag] " + label + " " + JSON.stringify(r) + "\n         procs mid: " + mid + "\n         procs end: " + procs()); return r; };
+    if (PF.isMac) { try { console.log("  [diag] machine: " + cp.execFileSync("sysctl", ["-n", "machdep.cpu.brand_string", "hw.ncpu", "hw.memsize"], { encoding: "utf8" }).trim().split("\n").join(" | ") + " | arch " + process.arch); } catch (e) { /* fine */ } }
+    console.log("  [diag] pumpMs " + Math.round(1000 / Math.min(120, Number(settings().bgFps) || 60)) + ", gpu " + JSON.stringify(require("electron").app.getGPUFeatureStatus()));
+    await probe("A in front (visible)");
     tabs.choose("home");
+    await sleep(800);
+    await probe("B another tab, pump on");
+    games.send(w, "conf", { pumpMs: 0 }); await sleep(600);
+    await probe("C another tab, pump OFF (timers alone)");
+    games.send(w, "conf", { pumpMs: Math.round(1000 / Math.min(120, Number(settings().bgFps) || 60)) }); await sleep(600);
+    const { powerSaveBlocker } = require("electron");
+    const psb = powerSaveBlocker.start("prevent-app-suspension"); await sleep(600);
+    await probe("D another tab, pump on, app suspension blocked");
+    powerSaveBlocker.stop(psb);
     await sleep(800);
     const offTab = await exec(SPEED);
     // (a browser gives a page it thinks is hidden 1 frame and 1 timer a second, so 3 of each in these 3 s. Over 45 frames is
@@ -147,6 +175,13 @@ createServer((q, r) => r.end(JSON.stringify(t))).listen(Number(process.argv[3]),
     home().minimize();
     await sleep(800);
     const minimized = await exec(SPEED);
+    await probe("F minimized, pump on");   // TEMP intel-speed
+    { const psb2 = require("electron").powerSaveBlocker.start("prevent-app-suspension"); await sleep(600); await probe("G minimized, app suspension blocked"); require("electron").powerSaveBlocker.stop(psb2); }   // TEMP intel-speed
+    if (PF.isMac && home().isMinimized()) {   // TEMP intel-speed
+      try { cp.execFileSync("taskpolicy", ["-B", "-p", String(w.wc.getOSProcessId())], { timeout: 4000 }); console.log("  [diag] taskpolicy -B on the game's page process: done"); } catch (e) { console.log("  [diag] taskpolicy -B: " + String(e && e.message || e).slice(0, 160)); }
+      await sleep(600);
+      await probe("H minimized, after taskpolicy -B");
+    }
     // (a screen with no window manager, as on a test machine with no desktop, can't minimize anything: said, not failed)
     // (the bar is lower here than on another tab: GitHub's Mac, minimized, ran about 21 timer ticks a second, which is
     // still twenty times what a browser allows a page it hides. Over 30 of each in 3 s is ten times that)
