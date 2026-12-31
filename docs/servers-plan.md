@@ -70,8 +70,8 @@ join with the host's OK, talk in channels and private messages, share pictures a
    router for the port (renewed every 30 minutes, taken back on stop), STUN tells the home's address, a shared
    (CGNAT) address is spotted and said. An old client never sees a door. The outbox keeps up to 50 lines per server
    and sends 8 at a time once it's back. Phones run the same code (see docs/ANDROID.md).
-   **0.20.0:** Cloudflare's quick tunnel, for hosts whose internet shares one address between homes (a live test:
-   a host behind CGNAT and a member far off never met directly, and the door couldn't be reached). The
+   **0.20.0:** Cloudflare's quick tunnel, for hosts whose internet shares one address between homes (CGNAT: members outside can't reach a
+   port there, so the door can't be reached directly). The
    host ticks it under A second way in; src/main/tunnel.js fetches cloudflared from Cloudflare's GitHub releases on
    the host's say-so (the API's `digest` must be a sha256, the file's address must be Cloudflare's own, the size sane;
    streamed to a .part file and kept only if the sha256 matches; a Mac's .tgz unpacked after the check), and runs
