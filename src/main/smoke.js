@@ -246,21 +246,27 @@ createServer((q, r) => r.end(JSON.stringify(t))).listen(Number(process.argv[3]),
     // 8. a hang: the game stops answering, and the client restarts it
     settings().hangReloadSec = 5;
     const hangsBefore = logbook.crashes(a.id).length;
-    exec("setTimeout(() => { const end = Date.now() + 120000; while (Date.now() < end) {} }, 100)").catch(() => {});
-    await sleep(600);
-    // (Chromium only calls a page stuck when input is waiting on it, so input keeps going until the client has seen it
-    // stuck: a key that comes before the stuck loop has begun is answered at once, and a page still busy settling after
-    // its reload can begin it seconds late. On GitHub's Intel Mac, Dec 31, six presses in under 2 s were all answered
-    // first. A mouse move may not wait for an answer, so a key press goes too: Shift, which does nothing on the sign-in
-    // screen)
+    // (Chromium only calls a page stuck when input is waiting on it, so the input goes once the stuck loop has begun: the
+    // page says so in its console first. A key that comes before the loop is answered at once, and a page still busy
+    // settling after its reload can begin the loop seconds late (GitHub's Intel Mac, still busy after the reload, missed
+    // it once, Dec 31). Then only a short burst: with a key every 0.3 s for 90 s, Windows never called the page stuck,
+    // Dec 31, while six and then none gets it called stuck about 15 s later on every system)
+    const loopBegun = new Promise((done) => {
+      const t = setTimeout(() => { w.wc.off("console-message", heard); done(false); }, 60000);
+      function heard(e) { if (e && e.message === "bcc-smoke: stuck from here") { clearTimeout(t); w.wc.off("console-message", heard); done(true); } }
+      w.wc.on("console-message", heard);
+    });
+    exec("setTimeout(() => { console.log('bcc-smoke: stuck from here'); const end = Date.now() + 120000; while (Date.now() < end) {} }, 100); 0").catch(() => {});
+    const begun = await loopBegun;
+    await sleep(300);
+    // (a mouse move may not wait for an answer, so a key press goes too: Shift, which does nothing on the sign-in screen)
     try { w.wc.focus(); } catch (e) { /* fine */ }
-    let nudge = 0;
-    const hung = await waitFor(() => {
-      if (logbook.crashes(a.id).length > hangsBefore) return true;
-      try { w.wc.sendInputEvent({ type: "mouseMove", x: 50 + (nudge++ % 20), y: 50 }); w.wc.sendInputEvent({ type: "keyDown", keyCode: "Shift" }); w.wc.sendInputEvent({ type: "keyUp", keyCode: "Shift" }); } catch (e) { /* fine */ }
-      return false;
-    }, 90000, 300);
-    ok(hung, "a game stuck for good is restarted", hung ? logbook.crashes(a.id).slice(-1)[0].reason : "never seen as stuck (Chromium only notices when input is waiting)");
+    for (let i = 0; i < 6; i++) {
+      try { w.wc.sendInputEvent({ type: "mouseMove", x: 50 + i, y: 50 }); w.wc.sendInputEvent({ type: "keyDown", keyCode: "Shift" }); w.wc.sendInputEvent({ type: "keyUp", keyCode: "Shift" }); } catch (e) { /* fine */ }
+      await sleep(300);
+    }
+    const hung = await waitFor(() => logbook.crashes(a.id).length > hangsBefore, 90000);
+    ok(hung, "a game stuck for good is restarted", hung ? logbook.crashes(a.id).slice(-1)[0].reason : begun ? "never seen as stuck (Chromium only notices when input is waiting)" : "the page never said its stuck loop had begun");
     settings().hangReloadSec = 90;
     await waitFor(() => w.status.screen === "Login", 120000);
 
