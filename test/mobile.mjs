@@ -104,6 +104,22 @@ ok(Object.keys(b.boot.tokens).sort().join() === ["farmhand-companion", put.id].s
 ok(b.boot.fetchers.join() === "farmhand-companion", "web requests only for the add-on that asked (@grant GM_xmlhttpRequest)");
 ok(b.boot.acct.id === a1.id && b.boot.acct.loginName === "player1" && !("password" in b.boot.acct) && !JSON.stringify(b.boot).includes("secret"), "the account part: no password");
 ok(b.boot.conf.pumpMs === 0 && b.boot.screen.full === true && b.boot.screen.pipAuto === true, "screen settings come along");
+// (v0.22, the phone list) which way up, the small window's chat lines, alerts, quick replies, away
+ok(b.boot.screen.orient === "turn" && b.boot.screen.pipChat === true, "turns with the phone, chat lines in the small window, to start with", b.boot.screen);
+ok(b.boot.phone && b.boot.phone.alerts === "me" && b.boot.phone.quick.length === 4 && b.boot.phone.away.bubble === true && b.boot.phone.away.reply === false, "...alerts for what's for you, four quick replies, the away bubble on, no note sent", b.boot.phone);
+{
+  const before = core.settings.get();
+  await core.settings.set({ orient: "upright", alerts: "name", quick: ["  one  ", "", "two\nlines", "x".repeat(300), "4", "5", "6", "7", "8", "9"], awayNote: " At work ", awayReply: true, pipChat: false });
+  const bu = (await core.boot(a1.id)).boot;
+  ok(bu.screen.orient === "upright" && bu.screen.pipChat === false && bu.phone.alerts === "name", "upright, busy, no chat lines: as set", { s: bu.screen, p: bu.phone.alerts });
+  ok(bu.phone.quick.length === 8 && bu.phone.quick[0] === "one" && bu.phone.quick[1] === "two lines" && bu.phone.quick[2].length === 120, "quick replies: blanks dropped, tidied, cut to size, eight at most", bu.phone.quick);
+  ok(bu.phone.away.note === "At work" && bu.phone.away.reply === true, "the away note, answered with", bu.phone.away);
+  await core.settings.set({ orient: "upside", alerts: "shout" });
+  ok(core.settings.get().orient === "upright" && core.settings.get().alerts === "name", "made-up ways and alerts are ignored");
+  await core.settings.set({ awayNote: "" });
+  ok((await core.boot(a1.id)).boot.phone.away.reply === false, "...and no note, nothing to answer with");
+  await core.settings.set({ orient: before.orient, alerts: before.alerts, quick: before.quick, awayNote: before.awayNote, awayReply: before.awayReply, pipChat: before.pipChat });
+}
 const b2 = await core.boot(a2.id);
 ok(b2.boot.url.startsWith("https://www.bondage-europe.com/") && b2.boot.conf.pumpMs === 100 && b2.boot.acct.keepAlive, "the bot account: its own site, kept running at 10 a second in the background", b2.boot.conf);
 const safe = await core.boot(a1.id, { safe: true });
@@ -129,6 +145,11 @@ function compose(boot, gm) {
   return "(function(){var BOOT=" + JSON.stringify(B) + ";\n" + shim + "\n})();\n" + agent + "\n;(function(){var ENTRIES=" + JSON.stringify(boot.entries) + ";\n" + runner + "\n})();\n";
 }
 
+// (v0.22) the farm's visor, playing a film of the given size or none
+function visorEl(v) {
+  const film = Array.isArray(v) ? { contentDocument: { querySelector: () => ({ videoWidth: v[0], videoHeight: v[1] }) } } : null;
+  return { id: "fhc-visor", getAttribute: () => null, querySelector: (q) => (/iframe\.film/.test(q) ? film : null), getBoundingClientRect: () => ({ width: 500, height: 480 }) };
+}
 function fakePage(opts) {
   const o = opts || {};
   const sent = [];
@@ -145,7 +166,7 @@ function fakePage(opts) {
     documentElement: { setAttribute(k, v) { attrs[k] = String(v); }, removeAttribute(k) { delete attrs[k]; }, getAttribute(k) { return attrs[k]; }, appendChild(c) { return head.appendChild(c); } },
     createElement: el,
     getElementById: (id) => els.get(id) || null,
-    querySelector: (s) => (o.visor && /fhc-visor/.test(s) ? { id: "fhc-visor" } : null),
+    querySelector: (s) => (o.visor && /fhc-visor/.test(s) ? visorEl(o.visor) : null),
     querySelectorAll: () => [],
     addEventListener: (t, f) => { if (t === "DOMContentLoaded") domListeners.push(f); },
     removeEventListener() {},
@@ -218,6 +239,71 @@ const V = fakePage({ visor: true, screen: "ChatRoom" });
 V.run(compose(comp2.boot));
 V.toPage("pip", { ask: "p3", on: true });
 ok(V.attrs["data-bcc-pip-mode"] === "view" && /#fhc-visor/.test(V.els.get("bcc-pip-css").textContent), "with the farm's visor on: the visor shows in the small window", V.attrs);
+ok(/\[data-bcc-pip-mode="view"\] #fhc-visor[^{]*\{[^}]*width: 100vw !important; height: 100vh !important/.test(V.els.get("bcc-pip-css").textContent), "...filling the whole small window, not the room's half of it (v0.22)");
+// (v0.22) the small window takes the film's shape: a wide film wide, a tall one tall, no film the visor's own box
+{
+  const F = fakePage({ visor: [1280, 720], screen: "ChatRoom" }), T = fakePage({ visor: [720, 1280], screen: "ChatRoom" });
+  F.run(compose(comp2.boot)); T.run(compose(comp2.boot));
+  await new Promise((r) => setTimeout(r, 2300));
+  const last = (X) => [...X.sent].reverse().find((m) => m.t === "status");
+  const sv = (last(V) || {}).s || {}, sf = (last(F) || {}).s || {}, st = (last(T) || {}).s || {};
+  ok(sf.pip && sf.pip.mode === "view" && sf.pip.aspect === 1.78, "a 16:9 film: the small window is asked for 16:9", sf.pip);
+  ok(st.pip && st.pip.aspect === 0.56, "...a phone-shaped film: tall", st.pip);
+  ok(sv.pip && sv.pip.mode === "view" && sv.pip.aspect === 1.04, "...no film: the visor's own box", sv.pip);
+  F.stop(); T.stop();
+}
+
+// (v0.22) the small window's chat strip and the away note, in a page with a real enough room
+{
+  const R = fakePage({ screen: "ChatRoom" });
+  const kids = (n) => n.children;
+  // (a little more of a page: text, rows that can be emptied, a chat log the helper reads lines from)
+  const mk = R.win.document.createElement;
+  R.win.document.createElement = (tag) => { const e = mk(tag); e.className = ""; Object.defineProperty(e, "firstChild", { get() { return this.children[0] || null; } }); e.removeChild = function (c) { this.children.splice(this.children.indexOf(c), 1); }; return e; };
+  R.win.document.createTextNode = (t) => ({ text: String(t) });
+  R.win.document.body.appendChild = function (c) { this.children.push(c); if (c.id) R.els.set(c.id, c); return c; };
+  const P = { MemberNumber: 4242, Nickname: "Pip", Name: "Pip", Appearance: [] };
+  let emo = "Wink"; const sent = [];
+  Object.assign(R.win, { Player: P, ServerIsConnected: true, ChatRoomData: { Name: "The Barn" }, ServerPlayerIsInChatRoom: () => true, ChatRoomCharacter: [P, { MemberNumber: 500, Nickname: "Moo" }],
+    InventoryGet: (C, g) => (g === "Emoticon" ? { Property: { Expression: emo } } : null), CharacterSetFacialExpression: (C, g, x) => { if (g === "Emoticon") emo = x; },
+    CharacterNickname: (C) => C.Nickname, ServerSendBeepMessage: (to, text) => sent.push({ beep: to, text }), FriendListBeepLog: [] });
+  R.run(compose(comp2.boot));
+  const bridgeChat = R.win.__bcc;
+  // lines come in as the helper reads them (beeps are the easy way in from outside: the game's own beep log)
+  await new Promise((r) => setTimeout(r, 1200));   // (what was in the log before the helper first looked is old: no strip for it)
+  R.win.FriendListBeepLog.push({ MemberNumber: 500, MemberName: "Moo", Message: "hi there", Time: new Date() });
+  await new Promise((r) => setTimeout(r, 1200));
+  R.toPage("pip", { ask: "q1", on: true, chat: true });
+  const strip = R.els.get("bcc-pip-chat");
+  ok(strip && kids(strip).length >= 1 && JSON.stringify(strip).includes("hi there") && JSON.stringify(strip).includes("Moo"), "the small window: the room's last lines along the bottom, with who said them", strip && kids(strip));
+  ok(/#bcc-pip-chat/.test(R.els.get("bcc-pip-css").textContent) && /bcc-pip-chat/.test(R.els.get("bcc-pip-css").textContent.split("\n")[0]), "...kept showing when everything else goes");
+  R.toPage("pip", { ask: "q2", on: false });
+  ok(!R.els.get("bcc-pip-chat"), "...and gone at full size");
+  R.toPage("pip", { ask: "q3", on: true, chat: false });
+  ok(!R.els.get("bcc-pip-chat"), "...and not there when it's switched off");
+  R.toPage("pip", { ask: "q4", on: false });
+  // away: the game's own away bubble, then back to what it was
+  R.toPage("away", { ask: "w1", on: true, note: "At work", reply: true, bubble: true });
+  ok(emo === "Afk" && R.sent.some((m) => m.t === "answer" && m.ask === "w1" && m.v && m.v.on === true), "away: the game's own away bubble goes up", emo);
+  R.win.FriendListBeepLog.push({ MemberNumber: 500, MemberName: "Moo", Message: "you there?", Time: new Date() });
+  await new Promise((r) => setTimeout(r, 2600));
+  ok(sent.length === 1 && sent[0].beep === 500 && sent[0].text === "(away) At work", "...a beep gets the note back", sent);
+  R.win.FriendListBeepLog.push({ MemberNumber: 500, MemberName: "Moo", Message: "hello??", Time: new Date() });
+  R.win.FriendListBeepLog.push({ MemberNumber: 600, MemberName: "Rex", Message: "(away) gone fishing", Time: new Date() });
+  await new Promise((r) => setTimeout(r, 2600));
+  ok(sent.length === 1, "...once a person (every 20 minutes), and never to someone else's away note", sent);
+  R.toPage("away", { ask: "w2", on: false });
+  ok(emo === "Wink", "back: the bubble goes back to what it was", emo);
+  emo = "Afk"; R.win.AfkTimerIsSet = true; R.win.AfkTimerOldEmoticon = null;
+  R.toPage("away", { ask: "w3", on: true, note: "", bubble: true });
+  R.win.AfkTimerOldEmoticon = "Afk";
+  R.toPage("away", { ask: "w4", on: false });
+  ok(R.win.AfkTimerOldEmoticon === null, "...with the game's own idle bubble up over it, the game's told what to go back to", R.win.AfkTimerOldEmoticon);
+  R.toPage("away", { ask: "w5", on: true, note: "", bubble: false });
+  ok(emo === "Afk" && R.sent.some((m) => m.ask === "w5"), "no bubble asked for: nothing changed");
+  R.stop();
+  void bridgeChat;
+}
 
 // safe mode, a broken add-on, a page with no app channel yet
 const broken = { entries: [{ id: "bad", name: "Bad", runAt: "document-start", code: "throw new Error('oops')" }, { id: "good", name: "Good", runAt: "document-start", code: "window.__good = 1" }], tokens: {}, conf: {} };

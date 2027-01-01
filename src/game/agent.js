@@ -370,18 +370,39 @@
   //   - anywhere else, the game's whole picture with nothing over it
   // pipHint() tells the client which, so it can shape the small window before it opens (in status, every couple of seconds).
   // (the room: the left half of the picture covers the window, never stretched; a window that isn't square loses a little edge)
-  const PIP_KEEP = "[data-bcc-pip], #fhc-visor, #fhc-visor-wm, #fhc-visor-after";
+  const PIP_KEEP = "[data-bcc-pip], #fhc-visor, #fhc-visor-wm, #fhc-visor-after, #bcc-pip-chat";
+  // (v0.22, Laynie: "the video also scales weird when put into picture in picture on a phone") a view fills the whole
+  // small window, and the window takes the view's shape: a film's own (the farm's visor playing one), a shape the view
+  // asks for (data-bcc-pip-aspect="16/9"), or the view's own box
+  const pipClamp = (a) => (Number.isFinite(a) && a > 0 ? Math.round(Math.max(0.42, Math.min(2.39, a)) * 100) / 100 : 0);
+  function pipAspectOf(el) {
+    if (!el) return 0;
+    const asked = String((el.getAttribute && el.getAttribute("data-bcc-pip-aspect")) || "");
+    if (asked) { const p = asked.split(/[/:x]/).map(Number); const a = p.length === 2 ? p[0] / p[1] : p[0]; if (pipClamp(a)) return pipClamp(a); }
+    const fr = el.querySelector && el.querySelector("iframe.film");
+    if (fr) {
+      const v = safe(() => fr.contentDocument && fr.contentDocument.querySelector("video"));
+      if (v && v.videoWidth > 0 && v.videoHeight > 0) return pipClamp(v.videoWidth / v.videoHeight);
+    }
+    const em = el.querySelector && el.querySelector("iframe.embed, video");
+    if (em && em.tagName === "VIDEO" && em.videoWidth > 0 && em.videoHeight > 0) return pipClamp(em.videoWidth / em.videoHeight);
+    if (em && em.tagName === "IFRAME") return pipClamp(16 / 9);   // (a tube's player: its films are nearly all this shape)
+    const r = el.getBoundingClientRect && el.getBoundingClientRect();
+    return r && r.width > 0 && r.height > 0 ? pipClamp(r.width / r.height) : 0;
+  }
   function pipHint() {
     const d = W.document;
-    const view = !!(d && d.querySelector && d.querySelector("[data-bcc-pip], #fhc-visor"));
-    return { mode: view ? "view" : String(W.CurrentScreen) === "ChatRoom" ? "room" : "game" };
+    const el = d && d.querySelector ? d.querySelector("[data-bcc-pip], #fhc-visor") : null;
+    if (el) { const aspect = safe(() => pipAspectOf(el)) || 0; return aspect ? { mode: "view", aspect } : { mode: "view" }; }
+    return { mode: String(W.CurrentScreen) === "ChatRoom" ? "room" : "game" };
   }
   let pipOn = "";
   function pip(d) {
     const doc = W.document; if (!doc || !doc.documentElement) return false;
     const on = !!(d && d.on);
     let st = doc.getElementById("bcc-pip-css");
-    if (!on) { if (st) st.remove(); doc.documentElement.removeAttribute("data-bcc-pip-mode"); pipOn = ""; return true; }
+    if (!on) { if (st) st.remove(); doc.documentElement.removeAttribute("data-bcc-pip-mode"); pipOn = ""; safe(pipChatDraw); return true; }
+    if ("chat" in (d || {})) pipChat = !!d.chat;
     const mode = pipHint().mode;
     if (!st) {
       st = doc.createElement("style"); st.id = "bcc-pip-css";
@@ -389,12 +410,88 @@
       st.textContent = `html[data-bcc-pip-mode] body > :not(canvas):not(${PIP_KEEP}) { display: none !important; }
 html[data-bcc-pip-mode] body > canvas:not(#MainCanvas) { display: none !important; }
 html[data-bcc-pip-mode="room"] #MainCanvas { --s: max(100vw, 100vh); width: calc(2 * var(--s)) !important; height: var(--s) !important; left: 0 !important; right: auto !important; top: calc((100vh - var(--s)) / 2) !important; bottom: auto !important; margin: 0 !important; }
-html[data-bcc-pip-mode] { cursor: none; }`;
+html[data-bcc-pip-mode="view"] #fhc-visor, html[data-bcc-pip-mode="view"] [data-bcc-pip] { position: fixed !important; left: 0 !important; top: 0 !important; right: auto !important; bottom: auto !important; width: 100vw !important; height: 100vh !important; margin: 0 !important; transform: none !important; }
+html[data-bcc-pip-mode="view"] #fhc-visor-wm, html[data-bcc-pip-mode="view"] #MainCanvas { visibility: hidden !important; }
+html[data-bcc-pip-mode] { cursor: none; background: #000 !important; }
+#bcc-pip-chat { position: fixed; left: 0; right: 0; bottom: 0; z-index: 2147483000; padding: 3vmin 3vmin 2.5vmin; pointer-events: none; color: #fff;
+  background: linear-gradient(rgba(0,0,0,0), rgba(0,0,0,.75) 35%); font: 500 clamp(8px, 6.2vmin, 17px)/1.28 system-ui, -apple-system, "Segoe UI", sans-serif; text-shadow: 0 1px 2px #000; }
+#bcc-pip-chat .l { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#bcc-pip-chat b { color: #ffc2e2; font-weight: 700; }
+#bcc-pip-chat .k-emote, #bcc-pip-chat .k-action, #bcc-pip-chat .k-activity { font-style: italic; color: #e8d6f4; }
+#bcc-pip-chat .k-whisper { color: #f6b6ea; } #bcc-pip-chat .k-beep { color: #ffe2a0; }`;
       (doc.head || doc.documentElement).appendChild(st);
     }
     doc.documentElement.setAttribute("data-bcc-pip-mode", mode);
     pipOn = mode;
+    safe(pipChatDraw);
     return mode;
+  }
+  // ── (v0.22) the small window's chat strip (Laynie, Jan 1, from the phone list: "picture in picture with a chat strip"):
+  // the last three lines of the room along the bottom of the small window, so someone out and about can follow what's
+  // going on. Only when the app asks for it (its "chat" in the pip ask); read from what the game shows, like the panel.
+  const pipLines = [];
+  let pipChat = false;
+  function pipLine(m) {
+    if (!m || m.old || !/^(chat|emote|action|activity|whisper|beep)$/.test(m.k) || !String(m.text || "").trim()) return;
+    const who = m.k === "whisper" ? (m.mine ? "→ " + (m.toName || "") : (m.name || "") + " 🤫") : m.k === "beep" ? (m.mine ? "🔔 → " + (m.toName || "") : "🔔 " + (m.name || "")) : m.k === "chat" ? String(m.name || "") : "";
+    pipLines.push({ who, text: String(m.text).replace(/\s+/g, " ").slice(0, 200), k: m.k });
+    if (pipLines.length > 3) pipLines.splice(0, pipLines.length - 3);
+    if (pipOn) safe(pipChatDraw);
+  }
+  function pipChatDraw() {
+    const doc = W.document; if (!doc || !doc.body || typeof doc.getElementById !== "function") return;
+    let box = doc.getElementById("bcc-pip-chat");
+    if (!pipOn || !pipChat || !pipLines.length) { if (box) box.remove(); return; }
+    if (!box) { box = doc.createElement("div"); box.id = "bcc-pip-chat"; doc.body.appendChild(box); }
+    while (box.firstChild) box.removeChild(box.firstChild);
+    for (const l of pipLines) {
+      const row = doc.createElement("div"); row.className = "l k-" + l.k;
+      if (l.who) { const b = doc.createElement("b"); b.textContent = l.who + (/^(chat|whisper|beep)$/.test(l.k) ? ": " : " "); row.appendChild(b); }
+      row.appendChild(doc.createTextNode(l.text));
+      box.appendChild(row);
+    }
+  }
+
+  // ── (v0.22) away (Laynie, Jan 1, from the phone list: "an away note while the app's in the background"). While the
+  // app's in the background it says so (the app's setting): the game's own away bubble (the Afk emoticon the game puts
+  // up by itself after five idle minutes) shows at once in a room, and, if she asked for it, whispers and beeps get her
+  // away note back, once a person every 20 minutes. Back in front, the bubble goes back to what it was.
+  const away = { on: false, note: "", reply: false, bubble: true, set: false, was: null, told: new Map() };
+  function awaySet(d) {
+    const on = !!(d && d.on);
+    away.note = String(d && d.note || "").replace(/\s+/g, " ").trim().slice(0, 200);
+    away.reply = !!(d && d.reply) && !!away.note;
+    away.bubble = !(d && d.bubble === false);
+    if (on !== away.on) { away.on = on; if (!on) { away.told.clear(); safe(() => awayBubble(false)); } }
+    awayTick();
+    return { ok: true, on };
+  }
+  function awayBubble(put) {
+    const P = W.Player; if (!P || typeof W.CharacterSetFacialExpression !== "function") return;
+    const cur = safe(() => { const it = W.InventoryGet(P, "Emoticon"); return it && it.Property ? it.Property.Expression || null : null; }) || null;
+    if (put) {
+      if (away.set || !inRoom()) return;
+      away.was = cur === "Afk" ? null : cur; away.set = true;
+      if (cur !== "Afk") W.CharacterSetFacialExpression(P, "Emoticon", "Afk");
+      return;
+    }
+    if (!away.set) return;
+    away.set = false;
+    // (the game's own idle timer may have put its bubble up over ours and kept "Afk" as what to go back to: it's told
+    // the real one, and puts it back itself at the first touch)
+    if (W.AfkTimerIsSet) { if (W.AfkTimerOldEmoticon === "Afk") W.AfkTimerOldEmoticon = away.was || null; }
+    else if (cur === "Afk") W.CharacterSetFacialExpression(P, "Emoticon", away.was || null);
+    away.was = null;
+  }
+  function awayTick() { if (away.on && away.bubble) safe(() => awayBubble(true)); }
+  setInterval(awayTick, 5000);
+  function awayAnswer(m) {
+    if (!away.on || !away.reply || !m || m.mine || m.old || (m.k !== "whisper" && m.k !== "beep") || !m.from) return;
+    if (/^\(away\)/i.test(String(m.text || ""))) return;   // (two people away don't answer each other's notes)
+    const now = Date.now();
+    if (now - (away.told.get(m.from) || 0) < 20 * 60000) return;
+    away.told.set(m.from, now);
+    setTimeout(() => safe(() => chatSay({ kind: m.k, to: m.from, text: "(away) " + away.note })), 1200);
   }
   // (while small, follow the page: the visor going on or off, or walking out of the room, changes what's shown)
   setInterval(() => { if (pipOn) { const m = safe(() => pipHint().mode); if (m && m !== pipOn) safe(() => pip({ on: true })); } }, 1000);
@@ -616,6 +713,7 @@ html[data-bcc-pip-mode] { cursor: none; }`;
     return out;
   }
   function chatPush(m) {
+    safe(() => pipLine(m)); safe(() => awayAnswer(m));
     chat.q.push(m);
     if (!chat.timer) chat.timer = setTimeout(chatSend, 150);
   }
@@ -900,6 +998,7 @@ html[data-bcc-pip-mode] { cursor: none; }`;
       case "toast": safe(() => W.ToastManager ? W.ToastManager.info(String(d.text)) : console.info("[BC Client]", d.text)); break;
       case "conf": if (d && typeof d.pumpMs === "number") conf.pumpMs = Math.max(0, Math.min(1000, d.pumpMs)); break;
       case "pip": bridge.answer(d.ask, safe(() => pip(d)) || false); break;
+      case "away": bridge.answer(d.ask, safe(() => awaySet(d)) || { ok: false }); break;
       case "fits-new": for (const f of fitsHeard) safe(() => f(String(d.stamp || ""))); break;
       case "provider": Promise.resolve().then(() => provAsk(d)).then((r) => bridge.answer(d.ask, r), (e) => bridge.answer(d.ask, { ok: false, why: String(e && e.message || e).slice(0, 200) })); break;
       case "quick": Promise.resolve().then(() => quick(d.q)).then((r) => bridge.answer(d.ask, r || { ok: false }), (e) => bridge.answer(d.ask, { ok: false, why: String(e && e.message || e).slice(0, 200) })); break;

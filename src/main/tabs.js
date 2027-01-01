@@ -185,50 +185,54 @@ html, body { margin: 0; height: 100%; background: #000; overflow: hidden; font: 
 button { -webkit-app-region: no-drag; border: 0; background: none; color: #ece6ef; font: inherit; font-size: 14px; width: 30px; cursor: pointer; }
 button:hover { background: #e0609e; color: #1a0e14; }
 </style></head><body><div class="bar"><div class="t">${title.replace(/[<&]/g, "")}</div><button title="${T("Back to full size").replace(/[<&"]/g, "")}" onclick="window.close()">⤢</button></div></body></html>`);
-  // the window's shape for what it shows: a room is square, the whole game twice as wide as it's tall, a view (the visor) as it was
-  function pipSize(mode, width, height) {
+  // the window's shape for what it shows: a room is square, the whole game twice as wide as it's tall, a view (the visor)
+  // its own shape when the page says it (v0.22: a film's), else as it was
+  function pipSize(mode, width, height, aspect) {
     const w = Math.max(180, Math.round(width));
     if (mode === "room") return { width: w, height: w + PIP_BAR };
     if (mode === "game") return { width: w, height: Math.round(w / 2) + PIP_BAR };
+    if (aspect > 0) return { width: w, height: Math.max(110, Math.round(w / aspect) + PIP_BAR) };
     return { width: w, height: Math.max(110, Math.round(height || w * 9 / 16 + PIP_BAR)) };
   }
+  const pipAsp = (a) => (Number.isFinite(Number(a)) && Number(a) >= 0.4 && Number(a) <= 2.4 ? Math.round(Number(a) * 100) / 100 : 0);
   // The game keeps its shape under the bar. Only the Mac's windows can hold a shape "plus a bar" while being dragged
   // bigger; on Windows and Linux the height is put right just after a resize instead.
   const pipModes = new WeakMap();
-  function pipAspect(win, mode) {
-    pipModes.set(win, mode);
+  function pipAspect(win, mode, aspect) {
+    pipModes.set(win, { mode, aspect: aspect || 0 });
     if (!PF.isMac) return;
     try {
       if (mode === "room") win.setAspectRatio(1, { width: 0, height: PIP_BAR });
       else if (mode === "game") win.setAspectRatio(2, { width: 0, height: PIP_BAR });
+      else if (aspect > 0) win.setAspectRatio(aspect, { width: 0, height: PIP_BAR });
       else win.setAspectRatio(0);
     } catch (err) { /* fine */ }
   }
   function pipKeepShape(win) {
     if (!alive(win)) return;
-    const mode = pipModes.get(win); if (mode !== "room" && mode !== "game") return;
-    const [w, h] = win.getContentSize(), want = pipSize(mode, w).height;
+    const m = pipModes.get(win) || {}; if (m.mode !== "room" && m.mode !== "game" && !(m.mode === "view" && m.aspect > 0)) return;
+    const [w, h] = win.getContentSize(), want = pipSize(m.mode, w, h, m.aspect).height;
     if (Math.abs(h - want) > 2) win.setContentSize(w, want);
   }
 
-  function pipOut(id, mode) {
+  function pipOut(id, mode, aspect) {
     const e = entries.get(id); if (!e || e.kind !== "game" || e.view.webContents.isDestroyed()) return false;
     if (alive(e.pip)) { e.pip.showInactive(); return true; }
     const from = hostOf(e);
     const area = screen.getDisplayMatching(alive(from) ? from.getBounds() : { x: 0, y: 0, width: 10, height: 10 }).workArea;
-    const m = mode === "room" || mode === "view" ? mode : "game";
-    const size = pipSize(m, m === "room" ? 360 : 520);
+    const m = mode === "room" || mode === "view" ? mode : "game", asp = m === "view" ? pipAsp(aspect) : 0;
+    const size = pipSize(m, m === "room" ? 360 : asp && asp < 1 ? Math.round(460 * asp) : 520, 0, asp);
     const win = new BrowserWindow({ ...size, x: area.x + area.width - size.width - 24, y: area.y + area.height - size.height - 24,
       useContentSize: true, minWidth: 180, minHeight: 110, frame: false, alwaysOnTop: true, maximizable: false, minimizable: true, fullscreenable: false, show: false,
       backgroundColor: "#000000", title: ctx.title(id), icon: ctx.icon, webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false } });
     win.setAlwaysOnTop(true, "floating");
     if (PF.isMac) { try { win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true }); } catch (err) { /* fine */ } }
-    pipAspect(win, m);
+    pipAspect(win, m, asp);
     if (!PF.isMac) { let t = null; win.on("resize", () => { clearTimeout(t); t = setTimeout(() => pipKeepShape(win), 250); }); }
     try { if (alive(from)) from.contentView.removeChildView(e.view); } catch (err) { /* fine */ }
     win.contentView.addChildView(e.view);
     e.pipFrom = alive(e.popped) ? "popped" : "home";
-    e.pip = win; e.pipMode = m;
+    e.pip = win; e.pipMode = m; e.pipAsp = asp;
     win.loadURL(pipPage(ctx.title(id)));
     win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     win.webContents.on("will-navigate", (ev) => ev.preventDefault());
@@ -259,12 +263,13 @@ button:hover { background: #e0609e; color: #1a0e14; }
   }
 
   // what the page shows changed (walked into a room, the visor came on): the little window takes that shape
-  function pipShape(id, mode) {
-    const e = entries.get(id); if (!e || !alive(e.pip) || !mode || mode === e.pipMode) return;
-    e.pipMode = mode;
+  function pipShape(id, mode, aspect) {
+    const asp = mode === "view" ? pipAsp(aspect) : 0;
+    const e = entries.get(id); if (!e || !alive(e.pip) || !mode || (mode === e.pipMode && Math.abs(asp - (e.pipAsp || 0)) <= 0.02)) return;
+    e.pipMode = mode; e.pipAsp = asp;
     const [w, h] = e.pip.getContentSize();
-    pipAspect(e.pip, mode);
-    const s = pipSize(mode, w, h);
+    pipAspect(e.pip, mode, asp);
+    const s = pipSize(mode, w, h, asp);
     e.pip.setContentSize(s.width, s.height);
     place(e);
   }

@@ -42,7 +42,17 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
     private var crashes: [TimeInterval] = []
     private var reloadWhenBack = false
     // the game's screen (from the home screen's settings)
-    private(set) var full = true, keepOn = true, landscape = false
+    private(set) var full = true, keepOn = true
+    // (v0.22, Laynie's phone list, Jan 1) which way up: "turn" with the phone, "sideways", or "upright" (a handheld: the
+    // room on top, the chat docked under it with a row of big buttons)
+    private(set) var orient = "turn"
+    var landscape: Bool { orient == "sideways" }
+    var upright: Bool { orient == "upright" }
+    private var phone: [String: Any] = [:]
+    private var docked = false, kbUp = false, awayOn = false
+    private var webBottom: NSLayoutConstraint?, webHeight: NSLayoutConstraint?, chatTop: NSLayoutConstraint?, chatUnder: NSLayoutConstraint?
+    private var awayWork: DispatchWorkItem?
+    private var lastScreen = ""
     var keepAlive: Bool { account["keepAlive"] as? Bool ?? false }
     // (an account set to keep running in the background: the home screen gives its helper a frame timer for that)
     var fullSpeed: Bool { (((boot["conf"] as? [String: Any])?["pumpMs"] as? NSNumber)?.intValue ?? 0) > 0 }
@@ -97,7 +107,9 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let screen = o["screen"] as? [String: Any]
         full = screen?["full"] as? Bool ?? true
         keepOn = screen?["keepOn"] as? Bool ?? true
-        landscape = screen?["landscape"] as? Bool ?? false
+        orient = screen?["orient"] as? String ?? ((screen?["landscape"] as? Bool ?? false) ? "sideways" : "turn")
+        if !["turn", "sideways", "upright"].contains(orient) { orient = "turn" }
+        phone = o["phone"] as? [String: Any] ?? [:]
         loadGm()
         return true
     }
@@ -125,8 +137,40 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
 
     override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
+        layoutScreen()
         placeMenuButton()
     }
+
+    // ── (v0.22) upright, a handheld: the game on top, the chat docked under it ─────────
+    // In a room the game's own chat steps aside (the helper's chat-fill) and the room fills a square on top; anywhere
+    // else the game keeps its whole picture, twice as wide as it's tall. While typing, the game shrinks to that too.
+    private func layoutScreen() {
+        guard let w = web, let c = chatWeb else { return }
+        let b = view.safeAreaLayoutGuide.layoutFrame
+        guard b.width > 0, b.height > 0 else { return }
+        let was = docked
+        docked = b.height > b.width * 1.15
+        if docked {
+            let room = (status["screen"] as? String) == "ChatRoom"
+            let gh = (kbUp || !room) ? (b.width / 2).rounded() : min(b.width, (b.height * 0.55).rounded())
+            webBottom?.isActive = false
+            if webHeight == nil { webHeight = w.heightAnchor.constraint(equalToConstant: gh) }
+            if webHeight?.constant != gh { webHeight?.constant = gh }
+            if webHeight?.isActive == false { webHeight?.isActive = true }
+            if chatUnder == nil { chatUnder = c.topAnchor.constraint(equalTo: w.bottomAnchor) }
+            if chatShown { chatUnder?.isActive = false; chatTop?.isActive = true } else { chatTop?.isActive = false; chatUnder?.isActive = true }
+            if c.isHidden { c.isHidden = false }
+        } else {
+            webHeight?.isActive = false
+            if webBottom?.isActive == false { webBottom?.isActive = true }
+            chatUnder?.isActive = false
+            if chatTop?.isActive == false { chatTop?.isActive = true }
+            if c.isHidden == chatShown { c.isHidden = !chatShown }
+        }
+        if was != docked { send("chat-fill", ["on": docked]); tellShown() }
+    }
+
+    private func tellShown() { chatPost(["t": "shown", "on": chatShown || docked, "dock": docked && !chatShown]) }
 
     // (the menu's little button: where she last dragged it, else the top left, in the black edge beside the game when
     // the phone has one)
@@ -181,10 +225,12 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
         w.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(w)
         let g = view.safeAreaLayoutGuide
+        let bottom = w.bottomAnchor.constraint(equalTo: g.bottomAnchor)
         NSLayoutConstraint.activate([
             w.leadingAnchor.constraint(equalTo: g.leadingAnchor), w.trailingAnchor.constraint(equalTo: g.trailingAnchor),
-            w.topAnchor.constraint(equalTo: g.topAnchor), w.bottomAnchor.constraint(equalTo: g.bottomAnchor),
+            w.topAnchor.constraint(equalTo: g.topAnchor), bottom,
         ])
+        webBottom = bottom
         web = w
         installScript()
     }
@@ -268,11 +314,13 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
         w.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(w)
         let bottom = w.bottomAnchor.constraint(equalTo: view.bottomAnchor)
+        let top = w.topAnchor.constraint(equalTo: view.topAnchor)
         NSLayoutConstraint.activate([
             w.leadingAnchor.constraint(equalTo: view.leadingAnchor), w.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            w.topAnchor.constraint(equalTo: view.topAnchor), bottom,
+            top, bottom,
         ])
         chatBottom = bottom
+        chatTop = top
         chatWeb = w
         chatReady = false
         NotificationCenter.default.addObserver(self, selector: #selector(keyboardMoved(_:)), name: UIResponder.keyboardWillChangeFrameNotification, object: nil)
@@ -285,6 +333,8 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
         let kb = view.convert(end, from: nil)
         let overlap = max(0, view.bounds.maxY - kb.minY)
         chatBottom?.constant = -overlap
+        kbUp = overlap > 0
+        layoutScreen()
         view.layoutIfNeeded()
     }
 
@@ -295,7 +345,8 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
         w.isHidden = false
         view.bringSubviewToFront(w)
         menuButton.isHidden = true
-        chatPost(["t": "shown", "on": true])
+        layoutScreen()
+        tellShown()
     }
 
     func hideChat() {
@@ -304,7 +355,8 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
         chatWeb?.isHidden = true
         menuButton.isHidden = false
         view.bringSubviewToFront(menuButton)
-        chatPost(["t": "shown", "on": false])
+        layoutScreen()
+        tellShown()
     }
 
     private func chatPost(_ o: [String: Any]) {
@@ -324,7 +376,7 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
         case "ready": chatBoot()
         case "ask":
             let id = m["id"] as? String ?? "", type = m["type"] as? String ?? ""
-            guard type == "chat-say" || type == "net-send" else { break }
+            guard type == "chat-say" || type == "net-send" || type == "quick" else { break }
             guard let w = web, Self.isGame(w.url) else { chatPost(["t": "answer", "id": id, "v": NSNull()]); break }
             ask(type, m["d"] as? [String: Any] ?? [:]) { [weak self] v in self?.chatPost(["t": "answer", "id": id, "v": v ?? NSNull()]) }
         case "save":
@@ -333,10 +385,16 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
             let f = chatDir.appendingPathComponent(name)
             if let text = m["text"] as? String, text.utf8.count <= 4 * 1048576 { try? Files.write(f, text) } else if m["text"] is NSNull { Files.removeTree(f) }
         case "notify":
-            if !chatShown || Games.front !== self || UIApplication.shared.applicationState != .active {
-                Notes.post(acct: acct, title: m["title"] as? String ?? "Chat", body: m["body"] as? String ?? "", chat: true)
+            if !(chatShown || docked) || Games.front !== self || UIApplication.shared.applicationState != .active {
+                // (v0.22) each with a Reply: whispers and beeps back, a private message through its chat server, the room's lines to the room
+                let kind = m["kind"] as? String ?? ""
+                let reply: [String: Any]? = kind.isEmpty ? nil : ["kind": kind, "to": m["from"] ?? 0, "host": m["host"] ?? 0]
+                if !(m["quiet"] as? Bool ?? false) || Games.front !== self || UIApplication.shared.applicationState != .active {
+                    Notes.post(acct: acct, title: m["title"] as? String ?? "Chat", body: m["body"] as? String ?? "", chat: true, reply: reply, quiet: m["quiet"] as? Bool ?? false)
+                }
             }
         case "hide": hideChat()
+        case "full": if m["on"] as? Bool ?? true { showChat() } else { hideChat() }
         case "open":
             if let u = URL(string: m["url"] as? String ?? ""), ["http", "https"].contains(u.scheme?.lowercased() ?? "") { UIApplication.shared.open(u) }
         case "test": NSLog("[BCC] %@ chat self-test: %@", label, Files.json(m["r"] ?? [:]))
@@ -356,8 +414,9 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
         chatQ = []
         chatReady = true
         // (v0.18) uiLang: the app's words as picked in its Settings ("" = the phone's language)
-        chatPost(["t": "boot", "acct": acct, "label": label, "shown": chatShown, "files": files, "uiLang": boot["uiLang"] as? String ?? ""])
+        chatPost(["t": "boot", "acct": acct, "label": label, "shown": chatShown || docked, "files": files, "uiLang": boot["uiLang"] as? String ?? "", "phone": phone])
         for s in q { chatWeb?.evaluateJavaScript("window.__bccChatIn&&window.__bccChatIn(" + Files.jsString(s) + ")", completionHandler: nil) }
+        tellShown()
         if chatWanted { chatWanted = false; showChat() }
     }
 
@@ -450,6 +509,9 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
     // ── where the game is, every couple of seconds ──────────────────
     private func onStatus(_ s: [String: Any]) {
         status = s
+        let screen = s["screen"] as? String ?? ""
+        if docked && (screen == "ChatRoom") != (lastScreen == "ChatRoom") { lastScreen = screen; view.setNeedsLayout() } else { lastScreen = screen }
+        if (s["fill"] as? Bool ?? false) != docked { send("chat-fill", ["on": docked]) }
         Games.changed(acct)
         signIn()
     }
@@ -524,6 +586,41 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
     func appBack() {
         if reloadWhenBack, let w = web { reloadWhenBack = false; restoreUntil = Date().timeIntervalSince1970 + 300; w.load(URLRequest(url: bootURL)) }
         hold(false)
+        awayWork?.cancel(); awayWork = nil
+        if awayOn { away(false) }
+        chatPost(["t": "app", "front": true])
+    }
+
+    // (v0.22) away: a while after the app leaves the screen the game says so (the app's Settings: the game's own away
+    // bubble, the note whispers and beeps get). On an iPhone only a game kept connected keeps running to do it.
+    func goneAway() {
+        chatPost(["t": "app", "front": false])
+        awayWork?.cancel(); awayWork = nil
+        let a = phone["away"] as? [String: Any] ?? [:]
+        guard keepAlive, (a["bubble"] as? Bool ?? true) || (a["reply"] as? Bool ?? false) else { return }
+        let work = DispatchWorkItem { [weak self] in self?.away(true) }
+        awayWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: work)
+    }
+
+    private func away(_ on: Bool) {
+        let a = phone["away"] as? [String: Any] ?? [:]
+        awayOn = on
+        ask("away", ["on": on, "note": a["note"] as? String ?? "", "reply": a["reply"] as? Bool ?? false, "bubble": a["bubble"] as? Bool ?? true])
+    }
+
+    // an answer typed on an alert's Reply (AppDelegate): said through the game's chat box, as the chat does
+    func replyFromAlert(_ r: [String: Any], _ text: String) {
+        let said = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !said.isEmpty else { return }
+        let kind = r["kind"] as? String ?? "", to = (r["to"] as? NSNumber)?.intValue ?? 0, host = (r["host"] as? NSNumber)?.intValue ?? 0
+        if kind == "dm" { chatPost(["t": "reply", "kind": "dm", "host": host, "to": to, "text": said]); return }
+        guard let w = web, Self.isGame(w.url) else { Notes.post(acct: acct, title: "That answer didn't go", body: "The game isn't ready: open it to answer."); return }
+        ask("chat-say", ["kind": kind == "mention" || kind == "room" ? "room" : kind, "to": to, "text": said]) { [weak self] v in
+            guard let self = self else { return }
+            let o = v as? [String: Any]
+            if !(o?["ok"] as? Bool ?? false) { Notes.post(acct: self.acct, title: "That answer didn't go", body: o?["why"] as? String ?? "the game didn't answer") }
+        }
     }
 
     // ── opened again from the home screen with new add-ons or settings: the page starts over with them ──
@@ -531,6 +628,8 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
         saveGm()
         guard readBoot() else { return }
         installScript()
+        chatPost(["t": "phone", "phone": phone])
+        Games.root?.setNeedsUpdateOfSupportedInterfaceOrientations()
         web?.load(URLRequest(url: bootURL))
     }
 
@@ -627,7 +726,10 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
     @objc func showMenu() {
         guard presentedViewController == nil else { return }
         let s = UIAlertController(title: label, message: nil, preferredStyle: .actionSheet)
-        if chatWeb != nil { s.addAction(UIAlertAction(title: "Chat", style: .default) { [weak self] _ in self?.showChat() }) }
+        if chatWeb != nil { s.addAction(UIAlertAction(title: docked ? "Chat, whole screen" : "Chat", style: .default) { [weak self] _ in self?.showChat() }) }
+        // (v0.22) which way up, till the game closes (Settings keeps it for good)
+        let upNow = view.bounds.height > view.bounds.width
+        s.addAction(UIAlertAction(title: upNow ? "Turn sideways" : "Turn upright (like a handheld)", style: .default) { [weak self] _ in self?.turn(upNow ? "sideways" : "upright") })
         if !menu.isEmpty { s.addAction(UIAlertAction(title: "Add-on commands…", style: .default) { [weak self] _ in self?.showAddonMenu() }) }
         s.addAction(UIAlertAction(title: "Reload the game", style: .default) { [weak self] _ in self?.reload() })
         s.addAction(UIAlertAction(title: "The app's home screen", style: .default) { _ in Games.showHome() })
@@ -636,6 +738,12 @@ final class GameController: UIViewController, WKNavigationDelegate, WKUIDelegate
         s.popoverPresentationController?.sourceView = menuButton
         s.popoverPresentationController?.sourceRect = menuButton.bounds
         present(s, animated: true)
+    }
+
+    private func turn(_ way: String) {
+        orient = way
+        Games.root?.setNeedsUpdateOfSupportedInterfaceOrientations()
+        view.window?.windowScene?.requestGeometryUpdate(.iOS(interfaceOrientations: way == "upright" ? .portrait : .landscape)) { e in NSLog("[BCC] couldn't turn: %@", e.localizedDescription) }
     }
 
     private func showAddonMenu() {

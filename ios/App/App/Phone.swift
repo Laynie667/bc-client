@@ -5,7 +5,9 @@ import UserNotifications
 // Alerts: an add-on's, or the app's own ("the saved password didn't work"). With notifications allowed they're the
 // phone's own; tapping one brings that game to the front. Without, a short note at the bottom of the screen.
 enum Notes {
-    static func post(acct: String, title: String, body: String, chat: Bool = false) {
+    // (v0.22) reply: an alert you can answer from ({kind, to, host}, AppDelegate hands the answer to its game); quiet: no sound
+    static let replyCategory = "bcc-chat-reply"
+    static func post(acct: String, title: String, body: String, chat: Bool = false, reply: [String: Any]? = nil, quiet: Bool = false) {
         UNUserNotificationCenter.current().getNotificationSettings { s in
             DispatchQueue.main.async {
                 guard s.authorizationStatus == .authorized || s.authorizationStatus == .provisional else {
@@ -15,9 +17,10 @@ enum Notes {
                 let c = UNMutableNotificationContent()
                 c.title = title
                 c.body = body
-                c.sound = .default
+                c.sound = quiet ? nil : .default
                 c.threadIdentifier = acct
                 c.userInfo = ["acct": acct, "chat": chat]   // (v0.14) a chat alert opens the chat
+                if let r = reply { c.userInfo["reply"] = r; c.categoryIdentifier = replyCategory }
                 let id = "bcc-" + acct + "-" + String(UInt(bitPattern: title.hashValue))
                 UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: c, trigger: nil))
             }
@@ -51,6 +54,8 @@ enum KeepAlive {
         guard !kept.isEmpty else { return }
         task = UIApplication.shared.beginBackgroundTask(withName: "bcc-keep-connected") { end() }
         kept.forEach { $0.hold(true) }
+        // (v0.22) away, for games kept running (the others pause)
+        kept.forEach { $0.goneAway() }
         do {
             let s = AVAudioSession.sharedInstance()
             try s.setCategory(.playback, options: [.mixWithOthers])

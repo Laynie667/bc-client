@@ -2,6 +2,9 @@
 // made-up account on the home screen, opens its game (the official game, from the game's own site) to the sign-in
 // screen, checks the client's bridge and helper are in the page, then leaves the game for the phone's home screen and
 // checks the game went into its small window (picture in picture) and showed the game's picture there.
+// (v0.22) It plays upright, the way a handheld does: the game on top, the chat docked under it with its row of big
+// buttons; the Back menu's whole-screen chat and back; and in the small window a beep shows in its chat strip and
+// comes up as an alert with a Reply. The chat bubble is tried too, and only logged (test phones differ there).
 //   node tools/android-smoke.js [outDir]       needs adb on PATH, a debug build installed, one device or emulator
 "use strict";
 const { execFileSync } = require("node:child_process");
@@ -69,6 +72,8 @@ async function main() {
   log("phone: " + JSON.stringify(info));
   shot("1-home");
 
+  // (v0.22) upright, a handheld
+  await H.eval("window.__bccSettings({ orient: 'upright', alerts: 'me' })");
   // a made-up account, no password, nothing switched on: the game only opens to its sign-in screen
   await H.eval(`(async () => {
     const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -111,6 +116,19 @@ async function main() {
   const selfTest = await C.eval("window.__bccChatSelfTest()");
   log("chat self-test: " + JSON.stringify(selfTest));
   if (!selfTest || !selfTest.ok) throw new Error("the chat's self-test failed: " + JSON.stringify(selfTest));
+
+  // (v0.22) upright: the chat docked under the game, with its buttons; the game's picture just fits on top
+  const dk = await until("the chat docked under the game", () => C.eval("(() => { const s = window.__bccChatState(); return s.docked && s.shown ? s : null; })()"), 20000);
+  log("docked: " + JSON.stringify({ docked: dk.docked, pad: dk.pad, quick: dk.quick }));
+  if (dk.pad !== 6 || dk.quick < 1) throw new Error("the docked chat has no buttons or quick replies (" + JSON.stringify(dk) + ")");
+  const shape = await P.eval("({ w: innerWidth, h: innerHeight, fill: document.documentElement.hasAttribute('data-bcc-fill') })");
+  log("the game's shape upright: " + JSON.stringify(shape));
+  if (!(shape.w / shape.h > 1.8 && shape.w / shape.h < 2.25)) throw new Error("upright, the game isn't its own shape on top (" + JSON.stringify(shape) + ")");
+  await sleep(1000);
+  shot("3a-handheld");
+  const q = await C.eval("window.__bccChatQuick({ kind: 'screen', screen: 'wardrobe' })");
+  log("a big button, through to the game: " + JSON.stringify(q));
+  if (!q || typeof q !== "object") throw new Error("the docked chat's buttons don't reach the game");
   adb("shell", "input", "keyevent", "KEYCODE_BACK");
   await sleep(1500);
   const tapText = (text) => {
@@ -123,21 +141,36 @@ async function main() {
   };
   // (a fresh test phone shows its own "Viewing full screen" tip over the game the first time, and Back goes to that:
   // "Got it", and Back again)
-  let menuUp = tapText("Chat");
+  const CHAT = "Chat, whole screen";
+  let menuUp = tapText(CHAT);
   for (let i = 0; !menuUp && i < 3; i++) {
     if (tapText("Got it")) { log("the phone's full-screen tip: Got it"); await sleep(1000); }
     adb("shell", "input", "keyevent", "KEYCODE_BACK");
     await sleep(1500);
-    menuUp = tapText("Chat");
+    menuUp = tapText(CHAT);
   }
-  if (!menuUp) { shot("3b-menu"); throw new Error("no Chat in the game's menu"); }
-  await until("the chat shown", () => C.eval("window.__bccChatState().shown"), 10000);
+  if (!menuUp) { shot("3b-menu"); throw new Error("no " + CHAT + " in the game's menu"); }
+  await until("the chat over the whole screen", () => C.eval("(() => { const s = window.__bccChatState(); return s.shown && !s.docked; })()"), 10000);
   await sleep(1000);
   shot("3c-chat");
   adb("shell", "input", "keyevent", "KEYCODE_BACK");
-  await until("the chat hidden by Back", async () => !(await C.eval("window.__bccChatState().shown")), 10000);
-  log("chat: shown from the menu, hidden by Back");
-  C.close();
+  await until("the chat docked again by Back", () => C.eval("window.__bccChatState().docked"), 10000);
+  log("chat: over the whole screen from the menu, docked again by Back");
+
+  // (v0.22) the chat popped out into a bubble: tried, and only logged
+  try { adb("shell", "cmd", "notification", "set_bubbles", PKG, "1"); } catch (e) { log("couldn't allow bubbles from here: " + String(e.message).split("\n")[0]); }
+  adb("shell", "input", "keyevent", "KEYCODE_BACK");
+  await sleep(1500);
+  if (tapText("Pop the chat out \\(a bubble over other apps\\)")) {
+    await sleep(3000);
+    shot("3d-bubble");
+    if (tapText("Not now")) log("bubble: this phone has bubbles off for the app (the app said how to turn them on)");
+    const pages2 = (await pages()).map((p) => p.url).filter((u) => /bubble=1/.test(u));
+    log("bubble: " + (pages2.length ? "its chat page is up" : "no bubble page (yet)"));
+    adb("shell", "input", "keyevent", "KEYCODE_BACK");
+    await sleep(1500);
+    if (!(await C.eval("window.__bccChatState().docked").catch(() => false))) { adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity"); await sleep(2000); await H.eval(`(() => { const b = [...document.querySelectorAll("main .card button.main")].find((x) => x.textContent === "Switch to"); if (b) b.click(); return !!b; })()`); await sleep(3000); }
+  } else { log("bubble: no menu item (older Android)"); adb("shell", "input", "keyevent", "KEYCODE_BACK"); await sleep(1000); }
 
   // leave the game: it should shrink into its small window, the game's whole picture (not in a room).
   // (Android gives the app a moment to draw its small window and gives up if it can't: a test phone still busy starting
@@ -159,6 +192,19 @@ async function main() {
   log("small window: " + pip);
   await sleep(1500);
   shot("4-pip");
+  // (v0.22) a beep while small: the strip along the small window shows it, and it's an alert with a Reply
+  await P.eval(`(() => { const L = window.FriendListBeepLog; if (!Array.isArray(L)) return false; L.push({ MemberNumber: 777, MemberName: "Smoke Friend", Message: "moo from the smoke test", Time: new Date() }); return true; })()`);
+  const strip = await until("the small window's chat strip", () => P.eval(`(() => { const e = document.getElementById("bcc-pip-chat"); return e ? e.textContent : null; })()`), 10000).catch((e) => "none: " + e.message);
+  log("small window's chat strip: " + JSON.stringify(strip));
+  await sleep(1000);
+  shot("4b-pip-chat");
+  if (pip === "game" && !/moo from the smoke test/.test(String(strip))) throw new Error("the small window's chat strip didn't show the beep");
+  const notes = await until("the beep's alert", async () => { const d = adb("shell", "dumpsys", "notification", "--noredact"); return /moo from the smoke test/.test(d) ? d : null; }, 15000).catch(() => "");
+  const ours = notes ? notes.split("\n").filter((l) => /Smoke Friend|moo from the smoke|Reply|bcc_reply|chat-alerts/.test(l)).slice(0, 12) : [];
+  log("the beep's alert: " + (ours.length ? "\n    " + ours.map((l) => l.trim().slice(0, 160)).join("\n    ") : "none"));
+  if (!notes) throw new Error("a beep while away didn't come up as an alert");
+  if (!/Reply/.test(notes)) throw new Error("the beep's alert has no Reply");
+  C.close();
   const dump = adb("shell", "dumpsys", "activity", "activities");
   const inPip = /mode=pinned|windowingMode=pinned|pinned/.test(dump);
   log("pinned window in the activity list: " + inPip);

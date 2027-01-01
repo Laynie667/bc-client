@@ -55,6 +55,8 @@
     US: BCC.mods.userscript, SRC: BCC.mods.addsource, hosts: BCC.mods.hosts, catalog: BCC.catalog,
     clientVersion: BCC.version, randomHex, fetchText, T,
   });
+  // (for the phone checks in CI, tools/android-smoke.js: a setting changed without tapping through the Settings tab)
+  window.__bccSettings = (f) => core.settings.set(f);
 
   // (v0.18) the app's own words: in the language picked in Settings, else the phone's own (i18n.js, its lists in
   // i18n-words.js)
@@ -316,8 +318,29 @@
       h("div", { class: "card" },
         tog("full", T("Full screen"), T("Hides the phone's bars while you play (swipe from the edge to see them).")),
         tog("keepOn", T("Keep the screen on"), T("While a game's in front.")),
-        tog("landscape", T("Sideways"), T("The game is twice as wide as it's tall, so it stays sideways. Off: it turns with the phone.")),
-        phone.pip === false ? null : tog("pipAuto", T("Small window when you leave the game"), T("Like a video: the game keeps playing in a little window over your other apps. In a room it shows just the room, no chat; with the farm's visor on, the visor. Back opens the game's menu, which has this too."))),
+        // (v0.22) which way the game turns: upright it's a handheld, the room on top and the chat under it
+        h("label", { class: "field" }, T("Which way up")),
+        h("select", { onchange: (e) => set({ orient: e.target.value }) },
+          [["turn", T("Turns with the phone (upright: like a handheld)")], ["sideways", T("Always sideways")], ["upright", T("Always upright (like a handheld)")]]
+            .map(([k, t]) => h("option", { value: k, selected: (s.orient || "turn") === k }, t))),
+        h("small", null, T("Upright, the room sits on top, the chat under it, and a row of big buttons at the bottom: kneel, emote, wardrobe, map and friends. Sideways, the whole game fills the screen.")),
+        phone.pip === false ? null : tog("pipAuto", T("Small window when you leave the game"), T("Like a video: the game keeps playing in a little window over your other apps. In a room it shows just the room, no chat; with the farm's visor on, the visor. Back opens the game's menu, which has this too.")),
+        phone.pip === false ? null : tog("pipChat", T("Chat lines in the small window"), T("The last three lines said in the room, along the bottom of the small window."))),
+      // (v0.22, Laynie's phone list, Jan 1) keeping up with the room while you're working or out
+      h("h2", null, T("When you're away from the game")),
+      h("div", { class: "card" },
+        h("label", { class: "field", style: "margin-top:0" }, T("What the phone tells you about")),
+        h("select", { onchange: (e) => set({ alerts: e.target.value }) },
+          [["me", T("Whispers, beeps, private messages and my name")], ["name", T("Only my name (busy)")], ["room", T("Everything said in the room")], ["off", T("Nothing")]]
+            .map(([k, t]) => h("option", { value: k, selected: (s.alerts || "me") === k }, t))),
+        h("small", null, isIos() ? T("While the app's open. Each alert has a Reply.") : T("Each alert has a Reply: answer from the notification without opening the game.")),
+        h("label", { class: "field" }, T("Quick replies (one a line, up to 8)")),
+        (() => { const e = h("textarea", { rows: 4, spellcheck: true, style: "font-family:inherit;font-size:15px" }); e.value = (s.quick || []).join("\n"); e.onchange = () => set({ quick: e.value.split("\n") }); return e; })(),
+        h("small", null, T("One tap on the chat, or on an alert's Reply.")),
+        tog("awayBubble", T("Show as away while you're in another app"), T("The game's own away bubble over your character, in a room, till you're back.")),
+        h("label", { class: "field" }, T("Away note")),
+        (() => { const e = h("input", { type: "text", maxlength: 200, placeholder: T("e.g. At work, back tonight") }); e.value = s.awayNote || ""; e.onchange = () => set({ awayNote: e.value }); return e; })(),
+        tog("awayReply", T("Answer whispers and beeps with the note"), T("While you're in another app, once a person every 20 minutes: \"(away) your note\"."))),
       h("h2", null, T("In the background")),
       h("div", { class: "card" },
         isIos() ? null : (() => { const e = sw("wakeLock", phone.wakeLock, T("Keep the phone awake for kept-connected games"), T("Stops the phone's deep sleep from dropping them. Uses more battery.")); e.querySelector("input").onchange = (ev) => G.setPrefs({ wakeLock: ev.target.checked }).then(() => { phone.wakeLock = ev.target.checked; toast(T("Saved. It takes effect the next time a kept game opens.")); }); return e; })(),

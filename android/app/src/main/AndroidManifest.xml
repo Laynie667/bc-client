@@ -52,6 +52,23 @@
             android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density" />
 
+        <!-- (v0.22) the room's chat in Android's floating bubble, over any app -->
+        <activity
+            android:name=".ChatBubbleActivity"
+            android:exported="false"
+            android:label="Chat"
+            android:theme="@style/GameTheme"
+            android:allowEmbedded="true"
+            android:documentLaunchMode="always"
+            android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode|navigation|density" />
+
+        <!-- (v0.22) an answer typed on a chat alert's Reply -->
+        <receiver
+            android:name=".ReplyReceiver"
+            android:exported="false" />
+
         <!-- keeps games you asked to keep connected alive while you're in another app -->
         <service
             android:name=".KeepAliveService"

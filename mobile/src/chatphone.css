@@ -23,3 +23,25 @@ body.phone .chat-menu button { padding: 10px 12px; font-size: 15px; }
 body.phone #toast { left: 12px; right: 12px; bottom: calc(70px + env(safe-area-inset-bottom)); text-align: center; }
 body.phone .srv-pane .row { flex-wrap: wrap; }
 body.phone .srv-pane .row input:not([type=checkbox]) { flex: 1 1 150px; }
+
+/* (v0.22, Laynie's phone list, Jan 1) quick replies under the box, one tap each */
+#quick { display: flex; gap: 6px; padding: 0 8px 6px; overflow-x: auto; scrollbar-width: none; flex: none; }
+#quick[hidden] { display: none; }
+#quick::-webkit-scrollbar { display: none; }
+#quick button { flex: none; max-width: 70vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 34px; padding: 6px 12px;
+  border: 1px solid #4a3d52; border-radius: 17px; background: #2b2331; color: #ece6ef; font: 14px system-ui, -apple-system, sans-serif; }
+#quick button:active { background: #e0609e; color: #1a0e14; }
+/* upright, docked under the game: the way back to the game is the game itself, and a handheld's row of big buttons */
+body.phone.docked, body.phone.bubble { padding-top: 0; }
+body.docked .chat-back, body.bubble .chat-back { display: none; }
+#pad { display: none; }
+body.docked #pad { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; flex: none; padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
+  background: #18121c; border-top: 1px solid #3a2f40; }
+#pad button { min-height: 54px; padding: 4px 2px; border: 0; border-radius: 12px; background: #2f2536; color: #f4eef6;
+  font: 600 11.5px/1.15 system-ui, -apple-system, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  overflow: hidden; text-overflow: ellipsis; -webkit-tap-highlight-color: transparent; }
+#pad button .i { font-size: 22px; line-height: 1; }
+#pad button:active { background: #e0609e; color: #1a0e14; }
+body.docked .chat-panel { --chat-font: 14px; }
+body.docked .chat-head { padding: 4px 8px; }
+body.docked #toast { bottom: calc(128px + env(safe-area-inset-bottom)); }

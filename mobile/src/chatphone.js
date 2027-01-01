@@ -7,10 +7,16 @@
 // (chatnode.js: chat.js, servers.js and the rest, on nodeshim.js). The game window it sits over (GameActivity on
 // Android, GameController on iPhones) carries messages between it and the game's page:
 //
-//   app → here:  boot {acct, label, files, prefs, uiLang?} · chat {b} (lines from the game's helper) · net {b} (a
-//                handshake the game delivered) · answer {id, v} · shown {on} · game {up}
-//   here → app:  ready · ask {id, type, d} (chat-say, net-send: for the game's helper) · save {name, text} · notify
-//                {title, body} · hide · open {url} · test {r} (the self-test's result)
+//   app → here:  boot {acct, label, files, prefs, uiLang?, phone?, bubble?} · chat {b} (lines from the game's helper) ·
+//                net {b} (a handshake the game delivered) · answer {id, v} · shown {on, dock?} · game {up} · app {front}
+//                · reply {kind: "dm", host, to, text} (an answer typed on an alert)
+//   here → app:  ready · ask {id, type, d} (chat-say, net-send, quick: for the game's helper) · save {name, text} ·
+//                notify {title, body, kind, from, name, text, host?, quiet?} · hide · full {on} · pop · open {url} ·
+//                test {r} (the self-test's result)
+//
+// (v0.22, Laynie's phone list, Jan 1) Upright, the app docks this page under the game (shown with dock): a row of big
+// buttons at the bottom does the game's own kneel, wardrobe, map and friends, and the quick replies sit under the box.
+// In Android's floating chat bubble (?bubble) it's the room's chat only: the chat servers stay with the game's own.
 //
 // A phone joins servers but doesn't host one: a phone sleeps, and its server would sleep with it.
 //
@@ -51,6 +57,10 @@
   Shim.persist.save = (p, text) => native.post({ t: "save", name: p.slice(ROOT.length + 1), text });
 
   let acct = "", label = "", prefs = {}, shown = true, gameUp = true, chat = null, servers = null, panel = null;
+  // (v0.22) the phone's own settings (the app's Settings: alerts, quick replies), docked under the game, in a bubble,
+  // and whether the app's in front at all
+  let phone = { alerts: "me", quick: [] }, docked = false, front = true;
+  const bubble = Q.has("bubble");
   const online = W.BccOnline ? W.BccOnline.createOnline() : null;
   // (v0.17) a phone translates online only (the on-computer translator is the computer client's)
   const phoneTr = () => { if (prefs.translate && typeof prefs.translate === "object" && prefs.translate.how !== "online") prefs.translate = { ...prefs.translate, how: "online" }; };
@@ -103,8 +113,11 @@
       case "chat": chatIn(m.b); break;
       case "net": if (servers && m.b) servers.fromGame(acct, m.b); break;
       case "answer": { const f = asks.get(m.id); if (f) { asks.delete(m.id); f(m.v); } break; }
-      case "shown": shown = !!m.on; if (shown && panel) { panel.refresh(); panel.focus && panel.focus(); } if (!shown) keepNow(); break;
+      case "shown": shown = !!m.on; dock(!!m.dock && shown); if (shown && panel) { panel.refresh(); if (!docked && panel.focus) panel.focus(); } if (!shown) keepNow(); break;
       case "game": gameUp = !!m.up; break;
+      case "app": front = !!m.front; if (!front) keepNow(); break;
+      case "reply": replied(m); break;
+      case "phone": if (m.phone && typeof m.phone === "object") { phone = { ...phone, ...m.phone, quick: Array.isArray(m.phone.quick) ? m.phone.quick.map(String).filter(Boolean).slice(0, 8) : phone.quick }; makeQuick(); } break;
       case "selftest": selfTest().then((r) => native.post({ t: "test", r })); break;
       default: break;
     }
@@ -119,7 +132,8 @@
     if (acct) return;
     acct = String(b.acct || "a0"); label = String(b.label || "Game");
     if (typeof b.uiLang === "string" && b.uiLang) useLang(b.uiLang);
-    const files = b.files && typeof b.files === "object" ? b.files : {};
+    if (b.phone && typeof b.phone === "object") phone = { ...phone, ...b.phone, quick: Array.isArray(b.phone.quick) ? b.phone.quick.map(String).filter(Boolean).slice(0, 8) : phone.quick };
+    const files = b.files && typeof b.files === "object" && !bubble ? b.files : {};
     try { prefs = typeof files["prefs.json"] === "string" ? JSON.parse(files["prefs.json"]) || {} : {}; } catch (e) { prefs = {}; }
     if (typeof prefs !== "object" || Array.isArray(prefs)) prefs = {};
     phoneTr();
@@ -127,11 +141,13 @@
     for (const [name, text] of Object.entries(files)) if (typeof text === "string" && /^servers\/(joined|keys)-[^/]+\.json$/.test(name)) Shim.load(ROOT + "/" + name, text);
     chat = createChat(ROOT);
     servers = makeServers(acct);
-    servers.boot([acct]);
+    if (!bubble) servers.boot([acct]);   // (a bubble leaves the chat servers to the game's own chat)
     S = state();
     panel = createChatPanel(document.getElementById("chat"), { mode: "phone" });
     changeFns.push(() => panel.refresh());
     panel.refresh();
+    document.body.classList.toggle("bubble", bubble);
+    makePad(); makeQuick();
     if (b.selftest) selfTest().then((r) => native.post({ t: "test", r }));
   }
   function state() {
@@ -150,14 +166,79 @@
     const d = { msgs: fresh, ...chat.meta(acct) };
     for (const f of chatFns) { try { f(acct, d); } catch (e) { /* the panel's */ } }
     if (d.room !== lastRoom) { lastRoom = d.room; changed(); }
-    // a whisper or a beep to you, while the chat isn't up: the phone says so
-    if (!shown) for (const x of fresh) if (!x.mine && !x.old && (x.k === "whisper" || x.k === "beep")) native.post({ t: "notify", title: x.k === "beep" ? "🔔 " + T("A beep from {0}", x.name || "#" + x.from) : "🤫 " + T("A whisper from {0}", x.name || "#" + x.from), body: String(x.text || "").slice(0, 200) });
+    // what's for you, while the chat isn't up or the app's in the background: the phone says so (v0.22: as much as
+    // the app's Settings say, each with a Reply; "room" lines go quietly into one alert that keeps the last few)
+    if (!shown || !front) for (const x of fresh) { const n = alertFor(x, d); if (n) native.post({ t: "notify", ...n }); }
+  }
+  function alertFor(x, d) {
+    const level = phone.alerts || "me";
+    if (level === "off" || !x || x.mine || x.old || !x.from) return null;
+    const who = x.name || "#" + x.from, text = String(x.text || "").slice(0, 300);
+    if (x.k === "whisper" || x.k === "beep") {
+      if (level === "name") return null;
+      return { kind: x.k, from: x.from, name: who, text, body: text, title: x.k === "beep" ? "🔔 " + T("A beep from {0}", who) : "🤫 " + T("A whisper from {0}", who) };
+    }
+    if (!/^(chat|emote|action|activity)$/.test(x.k)) return null;
+    const mine = W.ChatCore && d && d.me ? !!W.ChatCore.mentions(x, d.me, prefs.words) : false;
+    if (mine) return { kind: "mention", from: x.from, name: who, text, body: text, room: d.room || "", title: "💬 " + T("{0} said your name", who) };
+    if (level === "room" && x.k !== "activity") return { kind: "room", from: x.from, name: who, text: x.k === "chat" ? text : "*" + text, body: text, room: d.room || "", title: d.room || label, quiet: true };
+    return null;
   }
   // a server's news: a private message while the chat isn't up, the phone says so
   function srvNews(d) {
-    if (shown || !d || !d.dm) return;
-    native.post({ t: "notify", title: "✉️ " + T("A private message from {0}", d.dm.name || "#" + d.dm.from), body: T("On a chat server. Open the chat to read it.") });
+    if ((shown && front) || !d || !d.dm || phone.alerts === "name" || phone.alerts === "off") return;
+    native.post({ t: "notify", kind: "dm", host: Number(d.host) || 0, from: Number(d.dm.from) || 0, name: d.dm.name || "#" + d.dm.from, text: "", title: "✉️ " + T("A private message from {0}", d.dm.name || "#" + d.dm.from), body: T("On a chat server. Open the chat to read it.") });
   }
+  // an answer typed on an alert for a private message: through the chat server it came from
+  async function replied(m) {
+    if (!servers || m.kind !== "dm" || !m.host || !m.to || !String(m.text || "").trim()) return;
+    const r = await Promise.resolve(servers.sendDm(acct, Number(m.host), Number(m.to), String(m.text).slice(0, 1000))).catch((e) => ({ ok: false, why: String(e && e.message || e) }));
+    if (!r || !r.ok) toast(T("That answer didn't go: {0}", (r && r.why) || "?"));
+  }
+
+  // ── (v0.22) docked under the game, upright: big buttons for the game's own, and the quick replies ──
+  function dock(on) {
+    docked = on;
+    document.body.classList.toggle("docked", on);
+  }
+  async function quickAsk(q) {
+    const r = await askGame("quick", { q });
+    if (!r || !r.ok) toast(r && r.why ? r.why : gameUp ? T("the game didn't answer") : T("the game isn't open"));
+    return r;
+  }
+  function chatBox() { return document.querySelector("#chat .chat-input"); }
+  function makePad() {
+    const pad = document.getElementById("pad"); if (!pad || pad.childElementCount) return;
+    const b = (icon, name, fn) => { const e = document.createElement("button"); e.type = "button"; const i = document.createElement("span"); i.className = "i"; i.textContent = icon; e.append(i, document.createTextNode(name)); e.onclick = fn; return e; };
+    pad.append(
+      b("🧎", T("Kneel"), () => quickAsk({ kind: "room", action: "Kneel" })),
+      b("✳️", T("Emote"), () => { const i = chatBox(); if (!i) return; if (!i.value) i.value = "*"; i.focus(); try { i.setSelectionRange(i.value.length, i.value.length); } catch (e) { /* fine */ } }),
+      b("👗", T("Wardrobe"), () => quickAsk({ kind: "screen", screen: "wardrobe" })),
+      b("🗺️", T("Map"), () => quickAsk({ kind: "room", action: "MapView" })),
+      b("👥", T("Friends"), () => quickAsk({ kind: "screen", screen: "friends" })),
+      b("⤢", T("Full chat"), () => native.post({ t: "full", on: true })));
+    pad.querySelector("button:last-child").title = T("The chat over the whole screen (Back brings the game back)");
+  }
+  function makeQuick() {
+    const row = document.getElementById("quick"); if (!row) return;
+    row.replaceChildren();
+    for (const q of phone.quick || []) {
+      const e = document.createElement("button"); e.type = "button"; e.textContent = q; e.title = T("Say it");
+      e.onclick = () => sayQuick(q);
+      row.append(e);
+    }
+    row.hidden = !row.childElementCount;
+  }
+  // a quick reply: said where the chat's box says (the room, or whoever it's set to)
+  function sayQuick(text) {
+    const i = chatBox(), foot = i && i.closest(".chat-foot"), send = foot && [...foot.querySelectorAll("button")].pop();
+    if (!i || !send) return;
+    const draft = i.value;
+    i.value = text; i.dispatchEvent(new Event("input", { bubbles: true }));
+    send.click();
+    if (draft && !i.value) setTimeout(() => { if (!i.value) { i.value = draft; i.dispatchEvent(new Event("input", { bubbles: true })); } }, 50);
+  }
+  // (toast: common.js's)
 
   // ── the client, as the chat panel knows it ──
   W.bcc = {
@@ -274,7 +355,11 @@
   }
   W.__bccChatSelfTest = selfTest;
   // (for the phone checks: where the page has got to)
-  W.__bccChatState = () => ({ acct, label, shown, gameUp, servers: !!servers, panel: !!panel, secure: !!W.isSecureContext, webrtc: typeof RTCPeerConnection === "function", room: chat ? chat.meta(acct).room : "" });
+  W.__bccChatState = () => ({ acct, label, shown, gameUp, servers: !!servers, panel: !!panel, secure: !!W.isSecureContext, webrtc: typeof RTCPeerConnection === "function", room: chat ? chat.meta(acct).room : "",
+    docked, bubble, front, alerts: phone.alerts, quick: (phone.quick || []).length, pad: document.querySelectorAll("#pad button").length });
+  // (for the phone checks: what would the phone say about this line, and a quick button pressed)
+  W.__bccChatAlertFor = (x) => alertFor(x, chat ? chat.meta(acct) : {});
+  W.__bccChatQuick = (q) => quickAsk(q);
 
   // ── opened in a plain browser: a made-up game, to look at the page (nothing leaves the page) ──
   function previewApp(take) {
@@ -285,7 +370,8 @@
       post(o) {
         if (o.t === "ready") {
           setTimeout(() => {
-            take({ t: "boot", acct: "aPreview", label: "Pip (preview)", prefs: {}, files: {}, shown: true, selftest: Q.has("selftest") });
+            take({ t: "boot", acct: "aPreview", label: "Pip (preview)", prefs: {}, files: {}, shown: true, selftest: Q.has("selftest"), phone: { alerts: "me", quick: ["brb", "On my phone, slow to answer", "*waves*", "♥"] } });
+            if (Q.has("dock")) take({ t: "shown", on: true, dock: true });
             say({ me, room: "The Barn", people: [{ member: 500, name: "Moo", color: "#e0a0c0", b: ["friend"] }, { member: 600, name: "Hana", color: "#a0c0e0", b: [] }],
               msgs: [{ k: "enter", text: "Moo entered.", from: 500, name: "Moo" },
                 { k: "chat", text: "Morning, everyone!", from: 500, name: "Moo", color: "#e0a0c0" },
@@ -296,9 +382,11 @@
         }
         if (o.t === "ask") {
           if (o.type === "chat-say") { const d = o.d || {}; setTimeout(() => take({ t: "answer", id: o.id, v: { ok: true } }), 30); say({ msgs: [{ k: d.kind === "beep" ? "beep" : d.kind === "whisper" ? "whisper" : "chat", text: d.text, from: 4242, name: "Pip", mine: true, to: d.to || 0 }] }); }
+          else if (o.type === "quick") setTimeout(() => take({ t: "answer", id: o.id, v: { ok: false, why: T("a preview: no game here") + " (" + JSON.stringify(o.d.q) + ")" } }), 30);
           else setTimeout(() => take({ t: "answer", id: o.id, v: { ok: false, why: T("a preview: no game here") } }), 30);
         }
         if (o.t === "hide") toast(T("(back to the game)"));
+        if (o.t === "full") take({ t: "shown", on: true, dock: false });
         if (o.t === "test") { lines.push(o.r); console.log("[BC Client] self-test:", JSON.stringify(o.r)); W.__bccSelfTestResult = o.r; }
       },
     };

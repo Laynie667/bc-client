@@ -45,7 +45,16 @@
   }
 
   // (the game is twice as wide as it's tall: sideways by default; v0.18 uiLang: the app's own words, "" = the phone's language)
-  const SETTINGS = { site: "elementfx", ver: "", verAt: 0, verSite: "", full: true, keepOn: true, landscape: true, pipAuto: true, bgFps: 10, uiLang: "" };
+  // (v0.22, Laynie's phone list, Jan 1: orient "turn" = sideways the whole game, upright a handheld (the room on top, the
+  // chat under it, a row of buttons); "sideways" and "upright" stay put. pipChat: the last lines of the room along the
+  // small window. alerts: what the phone says out loud ("me": whispers, beeps, private messages and your name; "name":
+  // only your name, for when you're busy; "room": every line too; "off"). quick: quick replies, on the chat and on an
+  // alert's Reply. away: while the app's in the background, the game's away bubble, and the note whispers and beeps get)
+  const QUICK = ["brb", "On my phone, slow to answer", "*waves*", "♥"];
+  const SETTINGS = { site: "elementfx", ver: "", verAt: 0, verSite: "", full: true, keepOn: true, landscape: true, pipAuto: true, bgFps: 10, uiLang: "",
+    orient: "turn", pipChat: true, alerts: "me", quick: QUICK.slice(), awayBubble: true, awayNote: "", awayReply: false };
+  const ORIENTS = ["turn", "sideways", "upright"], ALERTS = ["me", "name", "room", "off"];
+  const quickList = (l) => (Array.isArray(l) ? l : []).map((x) => txt(String(x || "").replace(/\s+/g, " ").trim(), 120)).filter(Boolean).slice(0, 8);
   let state = { v: 1, accounts: [], settings: { ...SETTINGS } };
   let list = [];
 
@@ -106,7 +115,11 @@
     async set(f) {
       const s = state.settings, x = f || {};
       if (typeof x.site === "string" && hosts.SITES[x.site]) s.site = x.site;
-      for (const k of ["full", "keepOn", "landscape", "pipAuto"]) if (typeof x[k] === "boolean") s[k] = x[k];
+      for (const k of ["full", "keepOn", "landscape", "pipAuto", "pipChat", "awayBubble", "awayReply"]) if (typeof x[k] === "boolean") s[k] = x[k];
+      if (ORIENTS.includes(x.orient)) s.orient = x.orient;
+      if (ALERTS.includes(x.alerts)) s.alerts = x.alerts;
+      if (Array.isArray(x.quick)) s.quick = quickList(x.quick);
+      if (typeof x.awayNote === "string") s.awayNote = txt(x.awayNote.replace(/\s+/g, " ").trim(), 200);
       if (typeof x.bgFps === "number") s.bgFps = Math.max(1, Math.min(60, Math.round(x.bgFps)));
       if (typeof x.uiLang === "string" && /^([a-z]{2}(-[A-Za-z]{2,4})?)?$/.test(x.uiLang)) s.uiLang = x.uiLang;
       await saveState();
@@ -319,7 +332,9 @@
         acct: { id: a.id, label: a.label, loginName: a.loginName, autoLogin: a.autoLogin, autoRelog: a.autoRelog, rejoin: a.rejoin, keepAlive: a.keepAlive },
         url, safe, tokens: page.tokens, fetchers: page.fetchers, entries: page.entries,
         conf: { pumpMs: a.fullSpeed ? Math.round(1000 / Math.max(1, Math.min(60, s.bgFps || 10))) : 0 },
-        screen: { full: s.full, keepOn: s.keepOn, landscape: s.landscape, pipAuto: s.pipAuto },
+        screen: { full: s.full, keepOn: s.keepOn, landscape: s.landscape, pipAuto: s.pipAuto, orient: ORIENTS.includes(s.orient) ? s.orient : "turn", pipChat: s.pipChat !== false },
+        // (v0.22) the chat's phone settings, for the game window to pass to its chat page and to act on itself
+        phone: { alerts: ALERTS.includes(s.alerts) ? s.alerts : "me", quick: quickList(s.quick), away: { bubble: s.awayBubble !== false, note: s.awayNote || "", reply: !!s.awayReply && !!s.awayNote } },
         uiLang: s.uiLang || "",   // (v0.18) the app's words as picked in Settings, for the chat page's boot ("" = the phone's)
       },
       skipped: page.skipped, ver,

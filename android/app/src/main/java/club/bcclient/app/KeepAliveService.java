@@ -53,6 +53,14 @@ public class KeepAliveService extends Service {
         NotificationChannel alerts = new NotificationChannel(GameActivity.ALERTS, "Add-on alerts", NotificationManager.IMPORTANCE_DEFAULT);
         alerts.setDescription("Alerts your add-ons send (for example the farm's).");
         nm.createNotificationChannel(alerts);
+        // (v0.22) the chat's alerts, each with a Reply, and its bubble; every line of the room, quietly, in its own
+        NotificationChannel chat = new NotificationChannel(GameActivity.CHAT_ALERTS, "Chat: whispers, beeps, your name", NotificationManager.IMPORTANCE_HIGH);
+        chat.setDescription("Whispers, beeps and private messages to you, and lines with your name, while you're away from the game. Each has a Reply.");
+        if (Build.VERSION.SDK_INT >= 29) chat.setAllowBubbles(true);
+        nm.createNotificationChannel(chat);
+        NotificationChannel room = new NotificationChannel(GameActivity.ROOM_ALERTS, "Chat: everything said in the room", NotificationManager.IMPORTANCE_LOW);
+        room.setDescription("Every line of the room, quietly, when the chat's set to tell you everything.");
+        nm.createNotificationChannel(room);
     }
 
     private Notification build(String text) {

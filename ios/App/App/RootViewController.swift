@@ -89,6 +89,10 @@ final class RootViewController: UIViewController {
         if let g = front, g.landscape, let scene = view.window?.windowScene, !scene.interfaceOrientation.isLandscape {
             scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscape)) { e in NSLog("[BCC] couldn't turn sideways: %@", e.localizedDescription) }
         }
+        // (v0.22) upright, like a handheld, when its settings say so
+        if let g = front, g.upright, let scene = view.window?.windowScene, scene.interfaceOrientation.isLandscape {
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .portrait)) { e in NSLog("[BCC] couldn't turn upright: %@", e.localizedDescription) }
+        }
     }
 
     override var childForStatusBarHidden: UIViewController? { front ?? home }
@@ -97,6 +101,7 @@ final class RootViewController: UIViewController {
     override var childForScreenEdgesDeferringSystemGestures: UIViewController? { front }
     override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
         if let g = front, g.landscape { return .landscape }
+        if let g = front, g.upright { return .portrait }
         return UIDevice.current.userInterfaceIdiom == .pad ? .all : .allButUpsideDown
     }
 

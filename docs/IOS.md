@@ -28,6 +28,12 @@ Your Apple ID is only ever given to the sideloading tool, never to the BC Client
 - **In the background.** iOS pauses apps a little while after you leave them. A game you keep connected stays
   connected as long as iOS allows, and signs back in when you come back to the app. A bot is best kept on a computer.
 - **No small window** (picture in picture) for the game: iOS only gives that to videos.
+- **Upright, like a handheld** (v0.22) works the same (Settings → "Which way up", or the ⋯ menu): the room on top, the
+  chat docked under it with its big buttons and quick replies.
+- **Alerts you can answer** (v0.22): whispers, beeps, private messages and your name come with a Reply (press and hold
+  the alert, or pull it down). As with the chat, it only reaches the game while iOS still has it running.
+- **No chat bubble**: floating bubbles are Android's.
+- **Away** (v0.22): the away bubble and away note, for a game kept connected, as long as iOS keeps it running.
 - **No battery page.** "The app's settings" opens the iPhone's own settings for the app (notifications and the like).
 - **iOS 16** can't keep accounts apart: they share one sign-in. iOS 17 and later keep each account in its own space.
 - **The chat** (v0.14, the ⋯ menu → Chat) is the same as Android's, but it only works while the app's on screen: iOS

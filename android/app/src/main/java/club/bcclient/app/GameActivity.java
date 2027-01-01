@@ -2,11 +2,13 @@ package club.bcclient.app;
 
 import android.Manifest;
 import android.app.ActivityManager;
+import android.app.Notification;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.app.PictureInPictureParams;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
@@ -16,6 +18,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.util.Log;
 import android.util.Rational;
 import android.view.View;
@@ -41,6 +44,11 @@ import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.app.ActivityCompat;
 import androidx.core.app.NotificationCompat;
+import androidx.core.app.Person;
+import androidx.core.app.RemoteInput;
+import androidx.core.content.pm.ShortcutInfoCompat;
+import androidx.core.content.pm.ShortcutManagerCompat;
+import androidx.core.graphics.drawable.IconCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -114,6 +122,23 @@ public class GameActivity extends AppCompatActivity {
 
     private boolean full, keepOn, pipAuto, inPip;
     private String pipMode = "game";
+    // (v0.22, Laynie's phone list, Jan 1) which way up ("turn", "sideways", "upright"); upright the game is a handheld:
+    // the room on top, the chat docked under it with a row of big buttons. pipChat: the room's last lines along the
+    // small window. phone: the chat's phone settings (alerts, quick replies, away), from the app's Settings.
+    private String orient = "turn";
+    private boolean pipChat = true, docked = false, imeUp = false, awayOn = false;
+    private int turned = -1;   // (the Back menu's "turn": this window held one way till it closes)
+    private JSONObject phone = new JSONObject();
+    // alerts with a Reply, one conversation each (a person's whispers, beeps or private messages; the room's lines)
+    private final Map<String, Conv> convs = new HashMap<>();
+    static final String CHAT_ALERTS = "chat-alerts", ROOM_ALERTS = "chat-room";
+    static final class Conv { String kind = "", name = "", room = ""; int from, host; final java.util.ArrayList<Object[]> lines = new java.util.ArrayList<>(); }
+    // (v0.22) the floating chat bubble (ChatBubbleActivity): it's fed what the chat page gets, and starts from the last lines
+    private java.lang.ref.WeakReference<ChatBubbleActivity> bubble;
+    private final java.util.ArrayList<JSONObject> lately = new java.util.ArrayList<>();
+    private Object lastMe, lastRoom, lastPeople;
+    // (v0.22) a view's own shape (the visor's film), from the page: the small window takes it
+    private double pipAspect = 0;
     private ValueCallback<Uri[]> fileCb;
     private ActivityResultLauncher<Intent> filePick;
 
@@ -158,12 +183,15 @@ public class GameActivity extends AppCompatActivity {
             Insets cut = ins.getInsets(WindowInsetsCompat.Type.displayCutout());
             Insets sys = full ? Insets.NONE : ins.getInsets(WindowInsetsCompat.Type.systemBars());
             Insets ime = ins.getInsets(WindowInsetsCompat.Type.ime());
+            boolean typing = ime.bottom > 0;
+            if (typing != imeUp) { imeUp = typing; ui.post(this::layoutScreen); }
             if (inPip) v.setPadding(0, 0, 0, 0);
             else v.setPadding(Math.max(cut.left, sys.left), Math.max(cut.top, sys.top), Math.max(cut.right, sys.right),
                     Math.max(Math.max(cut.bottom, sys.bottom), ime.bottom));
             return WindowInsetsCompat.CONSUMED;
         });
         applyScreen();
+        frame.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> { if (r - l != or - ol || b - t != ob - ot) ui.post(this::layoutScreen); });
 
         filePick = registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), r -> {
             if (fileCb != null) { fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(r.getResultCode(), r.getData())); fileCb = null; }
@@ -198,13 +226,25 @@ public class GameActivity extends AppCompatActivity {
             full = screen != null && screen.optBoolean("full", true);
             keepOn = screen == null || screen.optBoolean("keepOn", true);
             pipAuto = screen == null || screen.optBoolean("pipAuto", true);
-            if (screen != null && screen.optBoolean("landscape", false)) setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
+            orient = screen == null ? "turn" : screen.optString("orient", screen.optBoolean("landscape", false) ? "sideways" : "turn");
+            pipChat = screen == null || screen.optBoolean("pipChat", true);
+            JSONObject ph = boot.optJSONObject("phone");
+            phone = ph == null ? new JSONObject() : ph;
+            turned = -1;
+            applyOrient();
             loadGm();
             return true;
         } catch (Exception e) {
             Log.w(TAG, "couldn't read what this game gets", e);
             return false;
         }
+    }
+
+    // (turns with the phone, minding its rotation lock: with the lock on, Android offers its own rotate button)
+    private void applyOrient() {
+        int o = turned >= 0 ? turned : "sideways".equals(orient) ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                : "upright".equals(orient) ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT : ActivityInfo.SCREEN_ORIENTATION_FULL_USER;
+        setRequestedOrientation(o);
     }
 
     private void applyScreen() {
@@ -281,6 +321,7 @@ public class GameActivity extends AppCompatActivity {
         });
         frame.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         if (chatShown && chatWeb != null) chatWeb.bringToFront();
+        ui.post(this::layoutScreen);
     }
 
     // what goes into the page first: the bridge (with this account's add-on storage and keys), the helper, the add-ons
@@ -330,6 +371,49 @@ public class GameActivity extends AppCompatActivity {
             case "net": chatRelay("net", m.opt("b")); break;
             default: break;
         }
+    }
+
+    // ── (v0.22) upright, a handheld: the game on top, the chat docked under it ──────────
+    // In a room the game's own chat steps aside (the helper's chat-fill, as on the computer with its chat panel open) and
+    // the room fills a square on top; anywhere else the game keeps its whole picture, twice as wide as it's tall, and
+    // the chat has the rest. While typing, the game shrinks to its whole picture, so the chat keeps room to read.
+    private void layoutScreen() {
+        if (frame == null || web == null || isFinishing()) return;
+        int w = frame.getWidth() - frame.getPaddingLeft() - frame.getPaddingRight();
+        int h = frame.getHeight() - frame.getPaddingTop() - frame.getPaddingBottom();
+        if (w <= 0 || h <= 0) return;
+        boolean up = !inPip && chatWeb != null && h > w * 1.15;
+        boolean was = docked;
+        docked = up;
+        int gh = ViewGroup.LayoutParams.MATCH_PARENT, top = 0;
+        if (docked) {
+            boolean room = "ChatRoom".equals(status.optString("screen"));
+            gh = imeUp || !room ? Math.round(w / 2f) : Math.min(w, Math.round(h * 0.55f));
+            top = chatShown ? 0 : gh;
+        }
+        place(web, gh, 0);
+        if (chatWeb != null) place(chatWeb, ViewGroup.LayoutParams.MATCH_PARENT, top);
+        if (was != docked) {
+            JSONObject d = new JSONObject();
+            try { d.put("on", docked); } catch (Exception ignored) { /* plain value */ }
+            send("chat-fill", d);
+            tellShown();
+        }
+    }
+
+    private static void place(View v, int height, int top) {
+        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) v.getLayoutParams();
+        if (p == null) return;
+        if (p.height == height && p.topMargin == top && p.width == ViewGroup.LayoutParams.MATCH_PARENT) return;
+        p.width = ViewGroup.LayoutParams.MATCH_PARENT; p.height = height; p.topMargin = top; p.gravity = android.view.Gravity.TOP;
+        v.setLayoutParams(p);
+    }
+
+    // what the chat page is told: up (over the game, or docked under it) or not
+    private void tellShown() {
+        JSONObject o = new JSONObject();
+        try { o.put("t", "shown"); o.put("on", chatShown || docked); o.put("dock", docked && !chatShown); } catch (Exception ignored) { return; }
+        chatSendRaw(o.toString());
     }
 
     // ── (v0.14) the chat over the game ───────────────────────────────
@@ -391,6 +475,7 @@ public class GameActivity extends AppCompatActivity {
         // (behind the game, till it's asked for)
         frame.addView(chatWeb, 0, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         chatWeb.loadUrl(CHAT_URL);
+        ui.post(this::layoutScreen);
     }
 
     private void showChat() {
@@ -398,7 +483,8 @@ public class GameActivity extends AppCompatActivity {
         chatShown = true;
         chatWeb.bringToFront();
         chatWeb.requestFocus();
-        chatPost(new JSONObject(), "shown", true);
+        layoutScreen();
+        tellShown();
     }
 
     private void hideChat() {
@@ -408,17 +494,29 @@ public class GameActivity extends AppCompatActivity {
             if (im != null) im.hideSoftInputFromWindow(chatWeb.getWindowToken(), 0);
         }
         if (web != null) { web.bringToFront(); web.requestFocus(); }
-        chatPost(new JSONObject(), "shown", false);
+        layoutScreen();
+        tellShown();
     }
 
     private void chatPost(JSONObject o, String t, Object v) {
-        try { o.put("t", t); if (v != null && !"shown".equals(t)) o.put("b", v); if ("shown".equals(t)) o.put("on", v); } catch (Exception ignored) { return; }
+        try { o.put("t", t); if ("app".equals(t)) o.put("front", resumed); else if (v != null && !"shown".equals(t)) o.put("b", v); if ("shown".equals(t)) o.put("on", v); } catch (Exception ignored) { return; }
         chatSendRaw(o.toString());
     }
 
     private void chatRelay(String type, Object b) {
         if (b == null) return;
         chatPost(new JSONObject(), type, b);
+        if ("chat".equals(type) && b instanceof JSONObject) {
+            JSONObject x = (JSONObject) b;
+            if (x.has("me")) lastMe = x.opt("me");
+            if (x.has("room")) lastRoom = x.opt("room");
+            if (x.has("people")) lastPeople = x.opt("people");
+            JSONArray ms = x.optJSONArray("msgs");
+            if (ms != null) for (int i = 0; i < ms.length(); i++) { JSONObject m = ms.optJSONObject(i); if (m != null) lately.add(m); }
+            while (lately.size() > 150) lately.remove(0);
+            ChatBubbleActivity bb = bubble == null ? null : bubble.get();
+            if (bb != null) { JSONObject o = new JSONObject(); try { o.put("t", "chat"); o.put("b", b); } catch (Exception ignored) { return; } bb.post(o.toString()); }
+        }
     }
 
     private void chatSendRaw(String s) {
@@ -437,7 +535,7 @@ public class GameActivity extends AppCompatActivity {
         switch (t) {
             case "ask": {
                 final String id = m.optString("id"), type = m.optString("type");
-                if (!"chat-say".equals(type) && !"net-send".equals(type)) break;
+                if (!"chat-say".equals(type) && !"net-send".equals(type) && !"quick".equals(type)) break;
                 JSONObject d = m.optJSONObject("d");
                 if (d == null) d = new JSONObject();
                 if (reply == null) { chatAnswer(id, null); break; }
@@ -446,9 +544,11 @@ public class GameActivity extends AppCompatActivity {
             }
             case "save": chatSave(m.optString("name"), m.isNull("text") ? null : m.optString("text", null)); break;
             case "notify":
-                if (!chatShown || !resumed) note(m.optString("title", "Chat"), m.optString("body", ""), true);
+                if (!(chatShown || docked) || !resumed) chatNote(m);
                 break;
             case "hide": hideChat(); break;
+            case "full": if (m.optBoolean("on", true)) showChat(); else hideChat(); break;
+            case "pop": popBubble(); break;
             case "open": openOutside(Uri.parse(m.optString("url"))); break;
             case "test": Log.i(TAG, label + " chat self-test: " + m.opt("r")); break;
             default: break;
@@ -480,13 +580,16 @@ public class GameActivity extends AppCompatActivity {
             JSONObject b = new JSONObject();
             try { b.put("t", "boot"); b.put("acct", a); b.put("label", l); b.put("shown", sh); b.put("files", files);
                 // (v0.18) the app's words as picked in its Settings ("" = the phone's language)
-                b.put("uiLang", boot != null ? boot.optString("uiLang", "") : ""); } catch (Exception ignored) { return; }
+                b.put("uiLang", boot != null ? boot.optString("uiLang", "") : "");
+                b.put("phone", phone); } catch (Exception ignored) { return; }
             ui.post(() -> {
                 if (chatReply == null) return;
                 java.util.ArrayList<String> q = new java.util.ArrayList<>(chatQ);
                 chatQ.clear();
                 try { chatReply.postMessage(b.toString()); } catch (Exception e) { chatReply = null; return; }
                 for (String s : q) chatSendRaw(s);
+                tellShown();
+                chatPost(new JSONObject(), "app", null);
                 if (chatWanted) { chatWanted = false; showChat(); }
             });
         });
@@ -510,8 +613,33 @@ public class GameActivity extends AppCompatActivity {
         try { startActivity(new Intent(Intent.ACTION_VIEW, u)); } catch (ActivityNotFoundException ignored) { /* nothing opens it */ }
     }
 
-    @Override protected void onResume() { super.onResume(); resumed = true; }
-    @Override protected void onPause() { resumed = false; super.onPause(); }
+    // (v0.22) away: a while after the app goes to the background the game says so (the app's Settings: the game's own
+    // away bubble, the note whispers and beeps get); back in front, at once. The wait keeps a quick look at another
+    // app from flicking the bubble on and off in the room.
+    private final Runnable goAway = () -> away(true);
+    @Override protected void onResume() {
+        super.onResume(); resumed = true;
+        ui.removeCallbacks(goAway);
+        if (awayOn) away(false);
+        chatPost(new JSONObject(), "app", null);
+    }
+    @Override protected void onPause() {
+        resumed = false; super.onPause();
+        chatPost(new JSONObject(), "app", null);
+        if (!isFinishing()) { ui.removeCallbacks(goAway); ui.postDelayed(goAway, 20000); }
+    }
+
+    private void away(boolean on) {
+        JSONObject a = phone.optJSONObject("away");
+        if (on && (a == null || (!a.optBoolean("bubble", true) && !a.optBoolean("reply", false)))) return;
+        awayOn = on;
+        JSONObject d = new JSONObject();
+        try {
+            d.put("on", on);
+            if (a != null) { d.put("note", a.optString("note", "")); d.put("reply", a.optBoolean("reply", false)); d.put("bubble", a.optBoolean("bubble", true)); }
+        } catch (Exception ignored) { return; }
+        ask("away", d, null);
+    }
 
     private void send(String type, JSONObject d) {
         if (reply == null || !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;
@@ -586,12 +714,19 @@ public class GameActivity extends AppCompatActivity {
     }
 
     // ── where the game is, every couple of seconds ──────────────────
+    private String lastScreen = "";
     private void onStatus(JSONObject s) {
         status = s;
         Games.status(acct, s);
         JSONObject p = s.optJSONObject("pip");
         String mode = p == null ? "game" : p.optString("mode", "game");
-        if (!mode.equals(pipMode)) { pipMode = mode; updatePip(); }
+        double aspect = p == null ? 0 : p.optDouble("aspect", 0);
+        if (Double.isNaN(aspect) || aspect < 0.4 || aspect > 2.4) aspect = 0;
+        if (!mode.equals(pipMode) || Math.abs(aspect - pipAspect) > 0.02) { pipMode = mode; pipAspect = aspect; updatePip(); }
+        boolean room = "ChatRoom".equals(s.optString("screen")), wasRoom = "ChatRoom".equals(lastScreen);
+        lastScreen = s.optString("screen");
+        if (docked && room != wasRoom) layoutScreen();
+        if (s.optBoolean("fill", false) != docked) { JSONObject d = new JSONObject(); try { d.put("on", docked); } catch (Exception ignored) { /* plain value */ } send("chat-fill", d); }
         signIn();
     }
 
@@ -673,7 +808,11 @@ public class GameActivity extends AppCompatActivity {
     private PictureInPictureParams pipParams() {
         Rational r;
         if ("room".equals(pipMode)) r = new Rational(1, 1);
-        else if ("view".equals(pipMode) && frame != null && frame.getWidth() > 0 && frame.getHeight() > 0) {
+        else if ("view".equals(pipMode) && pipAspect > 0) {
+            // (the film's own shape, so it fills the little window: Android takes 1:2.39 to 2.39:1)
+            double a = Math.max(1 / 2.35, Math.min(2.35, pipAspect));
+            r = new Rational((int) Math.round(a * 1000), 1000);
+        } else if ("view".equals(pipMode) && frame != null && frame.getWidth() > 0 && frame.getHeight() > 0) {
             double a = Math.max(1 / 2.3, Math.min(2.3, (double) frame.getWidth() / frame.getHeight()));
             r = new Rational((int) Math.round(a * 1000), 1000);
         } else r = new Rational(2, 1);
@@ -699,7 +838,7 @@ public class GameActivity extends AppCompatActivity {
         if (!pipOk()) { Toast.makeText(this, "This phone doesn't do picture in picture.", Toast.LENGTH_SHORT).show(); return; }
         // the page goes small first, so the first picture in the little window is already the right one
         JSONObject d = new JSONObject();
-        try { d.put("on", true); } catch (Exception ignored) { /* plain value */ }
+        try { d.put("on", true); d.put("chat", pipChat); } catch (Exception ignored) { /* plain value */ }
         ask("pip", d, null);
         try { enterPictureInPictureMode(pipParams()); } catch (Exception e) { Log.w(TAG, "picture in picture", e); }
     }
@@ -716,18 +855,23 @@ public class GameActivity extends AppCompatActivity {
         // (v0.14) the small window shows the game, even with the chat up; the chat's back over it on return
         if (chatWeb != null && chatShown) { if (isIn) { if (web != null) web.bringToFront(); } else chatWeb.bringToFront(); }
         JSONObject d = new JSONObject();
-        try { d.put("on", isIn); } catch (Exception ignored) { /* plain value */ }
+        try { d.put("on", isIn); d.put("chat", pipChat); } catch (Exception ignored) { /* plain value */ }
         ask("pip", d, null);
         if (!isIn) applyScreen();
         ViewCompat.requestApplyInsets(frame);
+        layoutScreen();
     }
 
     // ── Back: the client's menu ────────────────────────────────────
     private void showMenu() {
         final java.util.List<String> items = new java.util.ArrayList<>();
         final java.util.List<Runnable> acts = new java.util.ArrayList<>();
-        if (chatWeb != null) { items.add("Chat"); acts.add(this::showChat); }
+        if (chatWeb != null) { items.add(docked ? "Chat, whole screen" : "Chat"); acts.add(this::showChat); }
+        if (chatWeb != null && Build.VERSION.SDK_INT >= 30) { items.add("Pop the chat out (a bubble over other apps)"); acts.add(this::popBubble); }
         if (pipOk()) { items.add("Picture in picture"); acts.add(this::enterPip); }
+        boolean tall = frame != null && frame.getHeight() > frame.getWidth();
+        items.add(tall ? "Turn sideways" : "Turn upright (like a handheld)");
+        acts.add(() -> { turned = tall ? ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE : ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT; applyOrient(); });
         if (menu.length() > 0) { items.add("Add-on commands…"); acts.add(this::showAddonMenu); }
         items.add("Reload the game"); acts.add(() -> { if (web != null) web.reload(); });
         items.add("The app's home screen"); acts.add(() -> startActivity(new Intent(this, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
@@ -793,6 +937,196 @@ public class GameActivity extends AppCompatActivity {
                 .build());
     }
 
+    // ── (v0.22) the chat's alerts, each with a Reply (Laynie's phone list, Jan 1) ──────────────
+    // A person's whispers, beeps or private messages are one conversation; the room's lines (your name, and with
+    // "everything" every line, quietly) another. Replying whispers back, beeps back, or says it in the room, through the
+    // game's own chat box as the chat does (a private message: through the chat server it came from).
+    private void chatNote(JSONObject m) {
+        String kind = m.optString("kind", "");
+        if (kind.isEmpty()) { note(m.optString("title", "Chat"), m.optString("body", ""), true); return; }
+        KeepAliveService.channels(this);
+        if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            final String t = m.optString("title", "Chat"), b = m.optString("body", "");
+            if (!m.optBoolean("quiet", false)) ui.post(() -> Toast.makeText(this, t + (b.isEmpty() ? "" : ": " + b), Toast.LENGTH_LONG).show());
+            return;
+        }
+        boolean roomy = "room".equals(kind) || "mention".equals(kind);
+        int from = m.optInt("from", 0), host = m.optInt("host", 0);
+        String key = acct + "|" + (roomy ? "room" : kind + "|" + from + "|" + host);
+        Conv c = convs.get(key);
+        if (c == null) { c = new Conv(); convs.put(key, c); }
+        c.kind = roomy ? "room" : kind; c.from = from; c.host = host;
+        if (!roomy) c.name = m.optString("name", "");
+        else if (!m.optString("room", "").isEmpty()) c.room = m.optString("room", "");
+        String text = m.optString("text", "");
+        if (text.isEmpty()) text = m.optString("body", "");
+        c.lines.add(new Object[] { m.optString("name", ""), text, System.currentTimeMillis(), from });
+        while (c.lines.size() > 8) c.lines.remove(0);
+        postConv(key, c, m.optBoolean("quiet", false));
+    }
+
+    private String myName() { return lastMe instanceof JSONObject ? ((JSONObject) lastMe).optString("name", "") : ""; }
+
+    private String[] quickReplies() {
+        JSONArray q = phone.optJSONArray("quick");
+        if (q == null) return new String[0];
+        java.util.ArrayList<String> out = new java.util.ArrayList<>();
+        for (int i = 0; i < q.length() && out.size() < 8; i++) { String x = q.optString(i, "").trim(); if (!x.isEmpty()) out.add(x); }
+        return out.toArray(new String[0]);
+    }
+
+    private Intent backIntent(boolean toChat) {
+        return new Intent(this, GameActivity.class).setData(getIntent().getData()).putExtra(EXTRA_ACCT, acct)
+                .putExtra(EXTRA_CHAT, toChat).addFlags(Intent.FLAG_ACTIVITY_NEW_DOCUMENT);
+    }
+
+    private void postConv(String key, Conv c, boolean quiet) {
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        String me = myName();
+        NotificationCompat.MessagingStyle st = new NotificationCompat.MessagingStyle(new Person.Builder().setName(me.isEmpty() ? "You" : me).setKey("me").build());
+        boolean room = "room".equals(c.kind);
+        String icon = "beep".equals(c.kind) ? "🔔 " : "whisper".equals(c.kind) ? "🤫 " : "dm".equals(c.kind) ? "✉️ " : "💬 ";
+        st.setConversationTitle(icon + (room ? (c.room.isEmpty() ? label : c.room) : c.name));
+        st.setGroupConversation(true);
+        for (Object[] l : c.lines) {
+            boolean mine = "\u0001me".equals(l[0]);
+            Person p = mine ? null : new Person.Builder().setName(String.valueOf(l[0])).setKey("m" + l[3]).build();
+            st.addMessage(String.valueOf(l[1]), (Long) l[2], p);
+        }
+        PendingIntent open = PendingIntent.getActivity(this, acct.hashCode() + 1, backIntent(true), PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
+        NotificationCompat.Builder nb = new NotificationCompat.Builder(this, quiet ? ROOM_ALERTS : CHAT_ALERTS)
+                .setSmallIcon(R.drawable.ic_stat_bcc).setStyle(st).setContentIntent(open).setAutoCancel(true)
+                .setCategory(NotificationCompat.CATEGORY_MESSAGE).setOnlyAlertOnce(quiet).setSilent(quiet).setGroup("bcc-chat-" + acct);
+        RemoteInput.Builder rb = new RemoteInput.Builder(ReplyReceiver.KEY)
+                .setLabel(room ? "Say it in the room" : "beep".equals(c.kind) ? "Beep back" : "whisper".equals(c.kind) ? "Whisper back" : "Answer");
+        String[] quick = quickReplies();
+        if (quick.length > 0) rb.setChoices(quick);
+        Intent ri = new Intent(this, ReplyReceiver.class).setAction("club.bcclient.app.REPLY." + key.hashCode())
+                .putExtra(EXTRA_ACCT, acct).putExtra(ReplyReceiver.CONV, key);
+        int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+        PendingIntent rpi = PendingIntent.getBroadcast(this, key.hashCode(), ri, fl);
+        nb.addAction(new NotificationCompat.Action.Builder(R.drawable.ic_stat_bcc, room ? "Reply in the room" : "Reply", rpi)
+                .addRemoteInput(rb.build()).setAllowGeneratedReplies(true)
+                .setSemanticAction(NotificationCompat.Action.SEMANTIC_ACTION_REPLY).setShowsUserInterface(false).build());
+        try { nm.notify(key.hashCode(), nb.build()); } catch (Exception e) { Log.w(TAG, "a chat alert", e); }
+    }
+
+    // an answer typed on an alert (ReplyReceiver): said, then the alert shows it (or why it didn't go)
+    void replyFromAlert(String key, String text) {
+        final Conv c = convs.get(key);
+        if (c == null || text == null || text.trim().isEmpty()) return;
+        final String said = text.trim();
+        if ("dm".equals(c.kind)) {
+            JSONObject o = new JSONObject();
+            try { o.put("t", "reply"); o.put("kind", "dm"); o.put("host", c.host); o.put("to", c.from); o.put("text", said); } catch (Exception ignored) { return; }
+            chatSendRaw(o.toString());
+            replied(key, c, said, null);
+            return;
+        }
+        if (reply == null) { replied(key, c, said, "the game isn't ready"); return; }
+        JSONObject d = new JSONObject();
+        try { d.put("kind", c.kind); d.put("to", c.from); d.put("text", said); } catch (Exception ignored) { return; }
+        final boolean[] done = { false };
+        ask("chat-say", d, v -> {
+            if (done[0]) return;
+            done[0] = true;
+            JSONObject r = v instanceof JSONObject ? (JSONObject) v : null;
+            replied(key, c, said, r != null && r.optBoolean("ok", false) ? null : r == null ? "the game didn't answer" : r.optString("why", "it didn't go"));
+        });
+        ui.postDelayed(() -> { if (!done[0]) { done[0] = true; replied(key, c, said, "the game didn't answer"); } }, 12000);
+    }
+
+    private void replied(String key, Conv c, String said, String why) {
+        c.lines.add(new Object[] { "\u0001me", why == null ? said : said + "  (it didn't go: " + why + ")", System.currentTimeMillis(), 0 });
+        while (c.lines.size() > 8) c.lines.remove(0);
+        postConv(key, c, true);
+    }
+
+    // ── (v0.22) the chat popped out: Android's floating bubble (Android 11 and up), over any app ──────────
+    // (Laynie, Jan 1: "if our chat could pop out and be on screen, so if someone is working or out and about, they can
+    // at least be able to respond to what is going on in the room")
+    void popBubble() {
+        if (Build.VERSION.SDK_INT < 30 || chatWeb == null) { Toast.makeText(this, "Chat bubbles need Android 11 or newer.", Toast.LENGTH_LONG).show(); return; }
+        KeepAliveService.channels(this);
+        NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+        if (nm == null) return;
+        if (!nm.areNotificationsEnabled()) {
+            if (Build.VERSION.SDK_INT >= 33) ActivityCompat.requestPermissions(this, new String[] { Manifest.permission.POST_NOTIFICATIONS }, 2);
+            Toast.makeText(this, "Allow the app's notifications first: a bubble is one.", Toast.LENGTH_LONG).show();
+            return;
+        }
+        String sid = "chat-" + acct, title = label + " chat";
+        Intent open = new Intent(this, ChatBubbleActivity.class).setAction(Intent.ACTION_VIEW).setData(Uri.parse("bcc-chat://" + acct)).putExtra(EXTRA_ACCT, acct);
+        IconCompat icon = IconCompat.createWithResource(this, R.mipmap.ic_launcher);
+        Person them = new Person.Builder().setName(title).setKey(sid).setImportant(true).setIcon(icon).build();
+        try {
+            ShortcutManagerCompat.pushDynamicShortcut(this, new ShortcutInfoCompat.Builder(this, sid).setLongLived(true).setShortLabel(title)
+                    .setIcon(icon).setIntent(open).setPerson(them).build());
+        } catch (Exception e) { Log.w(TAG, "the chat bubble's shortcut", e); }
+        PendingIntent bpi = PendingIntent.getActivity(this, sid.hashCode(), open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_MUTABLE);
+        NotificationCompat.BubbleMetadata bm = new NotificationCompat.BubbleMetadata.Builder(bpi, icon)
+                .setDesiredHeight(600).setAutoExpandBubble(true).setSuppressNotification(true).build();
+        String me = myName(), where = lastRoom instanceof String && !((String) lastRoom).isEmpty() ? (String) lastRoom : label;
+        NotificationCompat.MessagingStyle st = new NotificationCompat.MessagingStyle(new Person.Builder().setName(me.isEmpty() ? "You" : me).build());
+        st.addMessage("The chat of " + where + ", over your other apps", System.currentTimeMillis(), them);
+        Notification n = new NotificationCompat.Builder(this, CHAT_ALERTS).setSmallIcon(R.drawable.ic_stat_bcc).setContentTitle(title)
+                .setStyle(st).setShortcutId(sid).addPerson(them).setBubbleMetadata(bm).setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                .setContentIntent(bpi).setSilent(true).setOnlyAlertOnce(true).build();
+        try { nm.notify(sid.hashCode(), n); } catch (Exception e) { Log.w(TAG, "the chat bubble", e); }
+        int pref = Build.VERSION.SDK_INT >= 31 ? nm.getBubblePreference() : (nm.areBubblesAllowed() ? 1 : 0);
+        if (pref == 0) {
+            new AlertDialog.Builder(this).setTitle("Let the chat bubble")
+                    .setMessage("Android has bubbles turned off for this app. Turn them on for it (all conversations, or just this chat), then pop the chat out again.")
+                    .setPositiveButton("Open the setting", (dlg, w) -> {
+                        try { startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_BUBBLE_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName())); }
+                        catch (ActivityNotFoundException e) { Toast.makeText(this, "Look for Bubbles in this app's notification settings.", Toast.LENGTH_LONG).show(); }
+                    })
+                    .setNegativeButton("Not now", null).show();
+        } else {
+            Toast.makeText(this, pref == 1 ? "The chat's in a bubble: it stays over your other apps. Drag it to the X to close it."
+                    : "The chat's in a bubble. If it shows as a notification instead, tap its bubble button.", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    void attachBubble(ChatBubbleActivity b) { bubble = new java.lang.ref.WeakReference<>(b); }
+    void detachBubble(ChatBubbleActivity b) { if (bubble != null && bubble.get() == b) bubble = null; }
+
+    // what the bubble's page gets first: whose chat, the phone's settings, and the room so far (the last 150 lines)
+    private void bubbleBoot(ChatBubbleActivity b) {
+        JSONObject o = new JSONObject(), c = new JSONObject(), bb = new JSONObject();
+        try {
+            o.put("t", "boot"); o.put("acct", acct); o.put("label", label); o.put("shown", true); o.put("files", new JSONObject()); o.put("bubble", true);
+            o.put("uiLang", boot != null ? boot.optString("uiLang", "") : ""); o.put("phone", phone);
+            if (lastMe != null) bb.put("me", lastMe);
+            if (lastRoom != null) bb.put("room", lastRoom);
+            if (lastPeople != null) bb.put("people", lastPeople);
+            JSONArray ms = new JSONArray();
+            for (JSONObject m : lately) ms.put(m);
+            bb.put("msgs", ms);
+            c.put("t", "chat"); c.put("b", bb);
+        } catch (Exception ignored) { return; }
+        b.post(o.toString());
+        b.post(c.toString());
+    }
+
+    // the bubble's page asks, through this game's page; its answers go back to the bubble
+    void fromBubble(ChatBubbleActivity b, JSONObject m) {
+        switch (m.optString("t")) {
+            case "ready": bubbleBoot(b); break;
+            case "ask": {
+                final String id = m.optString("id"), type = m.optString("type");
+                JSONObject d = m.optJSONObject("d");
+                if ((!"chat-say".equals(type) && !"quick".equals(type)) || reply == null) { b.answer(id, null); break; }
+                ask(type, d == null ? new JSONObject() : d, v -> b.answer(id, v));
+                break;
+            }
+            case "open": openOutside(Uri.parse(m.optString("url"))); break;
+            case "full": startActivity(backIntent(true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); break;
+            default: break;   // (its saves and alerts: the game's own chat page does those)
+        }
+    }
+
     // ── opened again from the home screen ───────────────────────────
     @Override protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
@@ -806,6 +1140,9 @@ public class GameActivity extends AppCompatActivity {
         Games.put(this, acct, this, label, account.optBoolean("keepAlive", false));
         installScript();
         updatePip();
+        JSONObject ph = new JSONObject();
+        try { ph.put("t", "phone"); ph.put("phone", phone); } catch (Exception ignored) { /* plain value */ }
+        chatSendRaw(ph.toString());
         if (web != null) web.loadUrl(boot.optString("url"));
     }
 

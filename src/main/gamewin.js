@@ -330,7 +330,7 @@ function createGameWindows(ctx) {
     if (was.room !== s.room || was.member !== s.member || was.screen !== s.screen) setTitle();
     if (w.fusam && s.fusam && typeof s.fusam === "object") fusamSeen(w, s.fusam);
     if (s.fps && typeof s.fps === "object") w.fps = { max: Number(s.fps.max) || 0, unfocused: Number(s.fps.unfocused) || 0, now: Number(s.fps.now) || 0 };
-    if (s.pip && typeof s.pip === "object" && ctx.tabs.inPip(w.id)) ctx.tabs.pipShape(w.id, String(s.pip.mode || ""));
+    if (s.pip && typeof s.pip === "object" && ctx.tabs.inPip(w.id)) ctx.tabs.pipShape(w.id, String(s.pip.mode || ""), Number(s.pip.aspect) || 0);
     // (v0.9.1) the client's chat showing this game: the page hides its own (said again if the page came back without it)
     if (ctx.chatFill) { const want = !!ctx.chatFill(w.id); if (!!s.fill !== want) { w.fill = want; send(w, "chat-fill", { on: want }); } }
     // (v0.12) whispers across the map: the page told whether it may send and hear them (again if it came back without it)
@@ -343,8 +343,8 @@ function createGameWindows(ctx) {
   function pip(w, on) {
     if (!alive(w)) return false;
     if (!on) return ctx.tabs.pipBack(w.id);
-    const mode = w.status && w.status.pip && w.status.pip.mode || "game";
-    return ctx.tabs.pipOut(w.id, mode);
+    const p = w.status && w.status.pip || {};
+    return ctx.tabs.pipOut(w.id, p.mode || "game", Number(p.aspect) || 0);
   }
   // (tabs.js says when it went in or came out, however that happened: tell the page)
   function pipChanged(id, on) {
