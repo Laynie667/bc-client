@@ -165,8 +165,17 @@ async function main() {
     await sleep(3000);
     shot("3d-bubble");
     if (tapText("Not now")) log("bubble: this phone has bubbles off for the app (the app said how to turn them on)");
-    const pages2 = (await pages()).map((p) => p.url).filter((u) => /bubble=1/.test(u));
-    log("bubble: " + (pages2.length ? "its chat page is up" : "no bubble page (yet)"));
+    const bp = (await pages()).find((p) => /bubble=1/.test(p.url));
+    log("bubble: " + (bp ? "its chat page is up" : "no bubble page (yet)"));
+    if (bp) {
+      const B = await connect(bp);
+      const bs = await until("the bubble chat started", () => B.eval("(() => { const s = window.__bccChatState && window.__bccChatState(); return s && s.panel ? s : null; })()"), 15000).catch((e) => "not started: " + e.message);
+      log("bubble chat: " + JSON.stringify(bs));
+      log("bubble page: " + JSON.stringify(await B.eval("({ w: innerWidth, h: innerHeight, bg: getComputedStyle(document.body).backgroundColor, vis: document.visibilityState, lines: document.querySelectorAll(\".chat-line, .line\").length })").catch((e) => String(e.message))));
+      B.close();
+    }
+    await sleep(3000);
+    shot("3e-bubble-later");
     adb("shell", "input", "keyevent", "KEYCODE_BACK");
     await sleep(1500);
     if (!(await C.eval("window.__bccChatState().docked").catch(() => false))) { adb("shell", "am", "start", "-W", "-n", PKG + "/.MainActivity"); await sleep(2000); await H.eval(`(() => { const b = [...document.querySelectorAll("main .card button.main")].find((x) => x.textContent === "Switch to"); if (b) b.click(); return !!b; })()`); await sleep(3000); }

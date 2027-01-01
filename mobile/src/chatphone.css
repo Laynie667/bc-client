@@ -38,7 +38,7 @@ body.docked .chat-back, body.bubble .chat-back { display: none; }
 body.docked #pad { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; flex: none; padding: 6px 8px calc(6px + env(safe-area-inset-bottom));
   background: #18121c; border-top: 1px solid #3a2f40; }
 #pad button { min-height: 54px; padding: 4px 2px; border: 0; border-radius: 12px; background: #2f2536; color: #f4eef6;
-  font: 600 11.5px/1.15 system-ui, -apple-system, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  font: 600 clamp(9.5px, 3.1vw, 12px)/1.15 system-ui, -apple-system, sans-serif; letter-spacing: -0.01em; white-space: nowrap; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
   overflow: hidden; text-overflow: ellipsis; -webkit-tap-highlight-color: transparent; }
 #pad button .i { font-size: 22px; line-height: 1; }
 #pad button:active { background: #e0609e; color: #1a0e14; }
